@@ -187,7 +187,7 @@ test("admin API is disabled without a configured token and requires token authen
 });
 
 test("admin merchant actions validate status transitions and audit changes", () => {
-  assert.match(source, /status\?\s*\|\|\s*"pending"/);
+  assert.match(source, /url\.searchParams\.get\("status"\) \|\| "pending"/);
   assert.match(source, /\["pending", "active", "suspended"\]/);
   assert.match(source, /WHERE id=\? AND status=\?/);
   assert.match(source, /merchant\.approved|merchant\." \+ action/);

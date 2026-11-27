@@ -345,8 +345,9 @@ test("provider payment references are unique and public checkout exposes offer m
 test("dashboard and hosted checkout inline scripts compile", async () => {
   const dashboard=await readFile(new URL("../../dashboard/index.html",import.meta.url),"utf8");
   const checkout=await readFile(new URL("../../dashboard/checkout.html",import.meta.url),"utf8");
+  const admin=await readFile(new URL("../../dashboard/admin.html",import.meta.url),"utf8");
   const extract=html=>[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]);
-  for(const [label,script] of [["dashboard",extract(dashboard)[0]],["checkout",extract(checkout)[0]]]) { try { new Function(script); } catch(e) { throw new Error(label+" inline script: "+e.message); } }
+  for(const [label,script] of [["dashboard",extract(dashboard)[0]],["checkout",extract(checkout)[0]],["admin",extract(admin)[0]]]) { try { new Function(script); } catch(e) { throw new Error(label+" inline script: "+e.message); } }
 });
 
 test("digital product delivery confirmation is merchant-scoped, status-checked and audited", () => {

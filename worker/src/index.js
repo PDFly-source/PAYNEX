@@ -5,6 +5,8 @@ const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(d
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+    "access-control-max-age": "600",
+    "vary": "Origin",
     "cache-control": "no-store"
   }
 });
@@ -142,7 +144,18 @@ function corsOrigin(request, env) {
 export default {
   async fetch(request, env) {
     const origin = corsOrigin(request, env);
-    if (request.method === "OPTIONS") return json({}, 204, origin);
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": origin,
+          "access-control-allow-methods": "GET,POST,OPTIONS",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+          "access-control-max-age": "600",
+          "vary": "Origin"
+        }
+      });
+    }
     const url = new URL(request.url);
     try {
       if (request.method === "GET" && url.pathname === "/health") {

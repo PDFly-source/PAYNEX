@@ -314,3 +314,23 @@ test("customer entitlement lookup is authenticated, merchant-scoped and expiry-a
   assert.match(source, /WHERE " \+ clauses\.join/);
   assert.match(source, /active_subscription_count/);
 });
+
+test("authorised UPI partner webhook requires raw-body HMAC and settled status before verification", () => {
+  const i=source.indexOf('/api/providers/upi-partner/webhook');
+  const route=source.slice(i,i+5200);
+  assert.match(route,/UPI_PROVIDER_WEBHOOK_SECRET/);
+  assert.match(route,/verifyHmacSha256Hex\(secret,rawBody,signature\)/);
+  assert.match(route,/payment\.status!=="settled"/);
+  assert.match(route,/amount_minor/);
+  assert.match(route,/status='verified'/);
+  assert.match(route,/provider='upi_partner'/);
+});
+test("subscription renewals extend from the latest active expiry and merchant can cancel", () => {
+  assert.match(source,/MAX\(CASE WHEN expires_at>datetime\('now'\) THEN expires_at END\)/);
+  assert.match(source,/subscription\.cancelled/);
+  assert.match(source,/status='cancelled'.*expires_at>datetime\('now'\)/);
+});
+test("fulfilment is claimed atomically to avoid duplicate purchase audit events", () => {
+  assert.match(source,/const claimed=results\[results\.length-1\]\?\.meta\?\.changes===1/);
+  assert.match(source,/already_fulfilled:!claimed/);
+});

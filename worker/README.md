@@ -31,7 +31,7 @@ The schema is tracked in `schema.sql`. Run migrations deliberately; do not run d
 
 - `GET /health`
 - `GET /api/pay/:linkId`
-- `POST /api/pay/:linkId/initiate`
+- `POST /api/pay/:linkId/initiate` — creates a pending UPI-intent transaction; accepts optional `Idempotency-Key` to safely reuse the same initiation response for retries
 - `POST /api/v1/payment-links` (merchant API key required)
 - `GET /api/v1/payment-links` — list merchant payment links (merchant API key required)
 - `POST /api/v1/payment-links/:linkId/disable` — disable an active payment link (merchant API key required)

@@ -276,6 +276,22 @@ export default {
           .bind(makeId(), merchantId, "webhook.created", endpointId).run();
         return json({ id: endpointId, url: target.toString(), enabled: true, signing_secret: secret, warning: "Copy the signing secret now. It will not be returned again." }, 201, origin);
       }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/webhooks/") && url.pathname.endsWith("/disable")) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const endpointId = url.pathname.split("/")[4];
+        const result = await env.DB.prepare(
+          "UPDATE webhook_endpoints SET enabled=0 WHERE id=? AND merchant_id=? AND enabled=1"
+        ).bind(endpointId, merchantId).run();
+        if (!result.meta?.changes) return json({ error: "Enabled webhook endpoint not found" }, 404, origin);
+        await env.DB.prepare(
+          "UPDATE webhook_deliveries SET status='failed',next_attempt_at=NULL WHERE endpoint_id=? AND status='queued'"
+        ).bind(endpointId).run();
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'webhook_endpoint',?)"
+        ).bind(makeId(), merchantId, "webhook.disabled", endpointId).run();
+        return json({ id: endpointId, enabled: false }, 200, origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/v1/webhooks") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

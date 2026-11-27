@@ -107,3 +107,26 @@ npx wrangler d1 execute paynex-db --remote --file=./migrations/0002_provider_eve
 ```
 
 Then configure `RAZORPAY_WEBHOOK_SECRET` with Wrangler. The GitHub deploy workflow intentionally does not run D1 migrations because the deployment token currently lacks D1 write/import permission. This adapter does not create Razorpay Orders or Checkout sessions and does not populate the transaction mapping note; implement a trusted server-side order-creation flow before attempting end-to-end test payments. Never expose Razorpay key secrets in dashboard/browser code. Use Razorpay test mode only until the complete flow, reconciliation, and compliance requirements are verified.
+
+
+## Universal offers, subscriptions and automatic fulfilment
+
+The universal offer API lets an authenticated merchant create one-time products and subscription/membership offers without a third-party platform fee. Supported offer kinds are `subscription`, `product`, `digital_product`, `booking`, `wallet_topup`, `membership`, `donation`, `invoice` and `custom`. Subscription and membership offers require `duration_days` (1–3660). Amounts are integer minor units; INR ₹69 is `6900`.
+
+- `POST /api/v1/offers` — create an offer and hosted payment-link record.
+- `GET /api/v1/offers` — list this merchant's offers.
+- `POST /api/v1/offers/:id/disable` — disable an offer and its checkout link.
+- `GET /api/v1/subscriptions` — list activated subscriptions.
+- `GET /api/v1/purchases` — list fulfilled purchases.
+
+Example request:
+```json
+{"title":"Basic Pack","kind":"subscription","amount_minor":6900,"currency":"INR","duration_days":30}
+```
+
+A public checkout initiation may include `customer_ref` and `customer_email`. The resulting transaction remains pending. Only the signed Razorpay `payment.captured` adapter currently marks it verified and invokes idempotent fulfilment. Subscription rows and purchase records are created only after that trusted verification. A UPI intent/QR return, screenshot, client callback or SMS/Gmail alert does not activate access.
+
+This is the first backend layer, not a complete subscription billing product: automatic recurring mandates/renewals, cancellation/refund orchestration, customer-facing hosted checkout UI, provider order creation, and production bank/PSP verification are not yet implemented. The existing Razorpay adapter still requires a trusted order-creation flow and D1 provider migration. Apply the new schema migration before using these routes:
+```sh
+npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_offers_and_fulfillment.sql
+```

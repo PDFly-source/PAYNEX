@@ -204,3 +204,31 @@ test("admin dashboard keeps admin token in memory and supports merchant review",
   assert.match(dashboard, /adminToken=""/);
   assert.match(dashboard, /One-time merchant API key/);
 });
+
+test("webhook delivery history is authenticated, merchant-scoped and paginated", () => {
+  const start = source.indexOf('/api/v1/webhook-deliveries');
+  const route = source.slice(start, start + 2600);
+  assert.match(route, /authenticate\(request, env\)/);
+  assert.match(route, /e\.merchant_id=\?/);
+  assert.match(route, /limitRaw > 100/);
+  assert.match(route, /offsetRaw > 10000/);
+});
+
+test("webhook retry only requeues failed deliveries for the owning merchant enabled endpoint", () => {
+  const start = source.indexOf('/api/v1/webhook-deliveries/');
+  const route = source.slice(start, start + 1900);
+  assert.match(route, /status='failed'/);
+  assert.match(route, /merchant_id=\?/);
+  assert.match(route, /enabled=1/);
+  assert.match(route, /webhook\.delivery_retried/);
+});
+
+test("merchant dashboard supports endpoint creation, disable, secret reveal and delivery retry", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+  assert.match(dashboard, /id="createWebhook"/);
+  assert.match(dashboard, /api\("\/api\/v1\/webhooks"/);
+  assert.match(dashboard, /id="webhookSecret"/);
+  assert.match(dashboard, /data-disable-webhook/);
+  assert.match(dashboard, /api\("\/api\/v1\/webhook-deliveries\?limit=20"\)/);
+  assert.match(dashboard, /data-retry-delivery/);
+});

@@ -335,6 +335,38 @@ export default {
         const rows = await env.DB.prepare("SELECT id,url,enabled,created_at FROM webhook_endpoints WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
         return json({ webhooks: rows.results || [] }, 200, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/summary") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const [transactionStats, linkStats, recent] = await Promise.all([
+          env.DB.prepare(
+            "SELECT COUNT(*) AS total_transactions, SUM(CASE WHEN status='verified' THEN 1 ELSE 0 END) AS verified_count, SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending_count, SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed_count, SUM(CASE WHEN status='refunded' THEN 1 ELSE 0 END) AS refunded_count, COALESCE(SUM(CASE WHEN status='verified' THEN amount_minor ELSE 0 END),0) AS verified_volume_minor FROM transactions WHERE merchant_id=?"
+          ).bind(merchantId).first(),
+          env.DB.prepare(
+            "SELECT COUNT(*) AS total_links, SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active_links, SUM(CASE WHEN status='disabled' THEN 1 ELSE 0 END) AS disabled_links FROM payment_links WHERE merchant_id=?"
+          ).bind(merchantId).first(),
+          env.DB.prepare(
+            "SELECT id,payment_link_id,amount_minor,currency,status,created_at FROM transactions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 5"
+          ).bind(merchantId).all()
+        ]);
+        return json({
+          transactions: {
+            total: transactionStats?.total_transactions || 0,
+            verified: transactionStats?.verified_count || 0,
+            pending: transactionStats?.pending_count || 0,
+            failed: transactionStats?.failed_count || 0,
+            refunded: transactionStats?.refunded_count || 0,
+            verified_volume_minor: transactionStats?.verified_volume_minor || 0
+          },
+          payment_links: {
+            total: linkStats?.total_links || 0,
+            active: linkStats?.active_links || 0,
+            disabled: linkStats?.disabled_links || 0
+          },
+          recent_transactions: recent.results || [],
+          currency_note: "verified_volume_minor is expressed in the smallest currency unit and should be grouped by currency before cross-currency totals are shown."
+        }, 200, origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/v1/transactions") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

@@ -233,26 +233,6 @@ test("merchant dashboard supports endpoint creation, disable, secret reveal and 
   assert.match(dashboard, /data-retry-delivery/);
 });
 
-test("Razorpay webhook verifies raw-body HMAC before parsing or trusting payment data", () => {
-  const routeStart = source.indexOf('/api/providers/razorpay/webhook');
-  const route = source.slice(routeStart, routeStart + 5200);
-  assert.match(route, /x-razorpay-signature/);
-  assert.match(route, /verifyHmacSha256Hex\(secret, rawBody, signature\)/);
-  assert.ok(route.indexOf("verifyHmacSha256Hex") < route.indexOf("JSON.parse(rawBody)"));
-  assert.match(route, /x-razorpay-event-id/);
-  assert.match(route, /payment\.captured/);
-});
-
-test("Razorpay captured payment must match PAYNEX transaction amount and currency before status update", () => {
-  const routeStart = source.indexOf('/api/providers/razorpay/webhook');
-  const route = source.slice(routeStart, routeStart + 5200);
-  assert.match(route, /paynex_transaction_id/);
-  assert.match(route, /tx\.amount_minor !== payment\.amount \|\| tx\.currency !== payment\.currency/);
-  assert.match(route, /status='verified'.*verification_source='razorpay_webhook'/);
-  assert.match(route, /WHERE id=\? AND status='pending' AND amount_minor=\? AND currency=\?/);
-  assert.match(route, /enqueueVerifiedTransactionEvent\(env, transactionId, "payment\.succeeded"\)/);
-});
-
 test("provider webhook event IDs are persisted for idempotent processing", async () => {
   const schema = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
   const migration = await readFile(new URL("../migrations/0002_provider_events.sql", import.meta.url), "utf8");

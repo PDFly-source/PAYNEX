@@ -42,3 +42,20 @@ There is no public merchant registration or API-key provisioning endpoint yet. T
 UPI intents are only payment initiation. The API intentionally keeps transactions in `pending`; no browser callback, screenshot, or UPI deep-link return can mark a transaction as paid. Integrate an authorised provider's signed server-to-server verification and reconciliation before any live payment use.
 
 Do not expose API keys in frontend JavaScript. Restrict CORS to known origins, add rate limits and abuse controls, and configure signed webhook delivery before production.
+
+
+## Provision the first merchant
+
+Merchant provisioning is intentionally an operator-only local task; there is no public unauthenticated signup endpoint.
+
+From the repository root:
+
+```bash
+node scripts/provision-merchant.mjs "Your Business" "owner@example.com" "yourname@upi"
+```
+
+The script prints a random API key once and SQL containing only its SHA-256 hash. Copy the API key into a secure password manager/server-side secret store, then apply the printed SQL to D1 using Wrangler. Never paste the key into frontend JavaScript, chat, or Git. Do not apply sample business details; use the actual merchant's verified details.
+
+After provisioning, authenticated API calls use `x-api-key: <key>` or `Authorization: Bearer <key>`. The API key must only be used from a trusted server environment.
+
+The provisioning script does not verify ownership of an email address or UPI ID and does not perform KYC. Complete applicable merchant verification outside this prototype before activating real collections.

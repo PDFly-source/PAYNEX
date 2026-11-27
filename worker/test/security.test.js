@@ -365,3 +365,10 @@ test("dashboard and hosted checkout inline scripts compile", async () => {
   const extract=html=>[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]);
   for(const script of [...extract(dashboard),...extract(checkout)]) new Function(script);
 });
+
+test("digital product delivery confirmation is merchant-scoped, status-checked and audited", () => {
+  assert.match(source,/url\.pathname\.endsWith\("\/mark-delivered"\)/);
+  assert.match(source,/kind!=="digital_product"/);
+  assert.match(source,/digital_product\.delivered/);
+  assert.match(source,/status='review'/);
+});

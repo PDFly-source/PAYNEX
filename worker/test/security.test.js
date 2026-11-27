@@ -347,8 +347,8 @@ test("wallet top-ups and digital goods are held for manual fulfilment review", (
 test("paid bookings are created after verified fulfilment and merchant scoped for management", () => {
   assert.match(source,/INSERT OR IGNORE INTO booking_reservations/);
   assert.match(source,/url\.pathname === "\/api\/v1\/bookings"/);
-  assert.match(source,/"booking\." \+ action/);
-  assert.match(source,/"booking\." \+ action/);
+  assert.ok(source.includes('"booking."+action'));
+  assert.ok(source.includes('"booking."+action'));
   assert.match(source,/WHERE id=\? AND merchant_id=\?/);
 });
 test("provider payment references are unique and public checkout exposes offer metadata", async () => {

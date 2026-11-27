@@ -1,5 +1,9 @@
 name = "paynex-api"
 main = "src/index.js"
+
+[assets]
+directory = "../dashboard"
+binding = "ASSETS"
 compatibility_date = "2026-11-27"
 
 [[d1_databases]]

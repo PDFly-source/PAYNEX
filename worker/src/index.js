@@ -173,6 +173,10 @@ export default {
       });
     }
     const url = new URL(request.url);
+    if (request.method === "GET" && ["/", "/dashboard", "/dashboard/"].includes(url.pathname) && env.ASSETS) {
+      const assetUrl = new URL("/index.html", request.url);
+      return env.ASSETS.fetch(new Request(assetUrl, request));
+    }
     if (url.pathname.startsWith("/api/")) {
       const rate = await enforceRateLimit(env, request, url);
       if (rate.limited) {

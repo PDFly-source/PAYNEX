@@ -151,3 +151,5 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - Wallet top-ups and digital products are deliberately placed into `review` after payment verification. PAYNEX does not create stored-value balances or claim digital content was delivered. Wallet crediting requires a legally appropriate structure and ledger; digital delivery requires a merchant-configured secure asset/delivery integration.
 - A unique partial index prevents reuse of a non-empty provider payment reference for the same payment method.
 - Apply migration `migrations/0006_booking_and_provider_reference.sql` to existing D1 databases. It has been applied to the configured production database.
+
+- After the merchant has actually delivered a digital product through their own secure delivery channel, they can confirm it with `POST /api/v1/purchases/:id/mark-delivered`. The operation is merchant-scoped, only applies to digital-product review records, and is audited. PAYNEX does not host or expose the digital asset itself.

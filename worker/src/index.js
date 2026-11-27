@@ -526,6 +526,20 @@ export default {
         const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,CASE WHEN status='active' AND expires_at<=datetime('now') THEN 'expired' ELSE status END AS status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({subscriptions:rows.results || []},200,origin);
       }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/purchases/") && url.pathname.endsWith("/mark-delivered")) {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const purchaseId=url.pathname.split("/")[4];
+        const purchase=await env.DB.prepare("SELECT id,transaction_id,kind,status FROM purchase_records WHERE id=? AND merchant_id=?").bind(purchaseId,merchantId).first();
+        if(!purchase || purchase.kind!=="digital_product" || purchase.status!=="review") return json({error:"Digital product awaiting merchant delivery was not found"},404,origin);
+        const result=await env.DB.batch([
+          env.DB.prepare("UPDATE purchase_records SET status='fulfilled',fulfilled_at=datetime('now') WHERE id=? AND merchant_id=? AND kind='digital_product' AND status='review'").bind(purchaseId,merchantId),
+          env.DB.prepare("UPDATE payment_fulfillments SET status='fulfilled',fulfilled_at=datetime('now') WHERE transaction_id=? AND merchant_id=? AND status='review'").bind(purchase.transaction_id,merchantId)
+        ]);
+        if(result[0]?.meta?.changes!==1) return json({error:"Purchase delivery status changed; refresh and retry"},409,origin);
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'purchase',?)").bind(makeId(),merchantId,"digital_product.delivered",purchaseId).run();
+        return json({id:purchaseId,status:"fulfilled"},200,origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/v1/bookings") {
         const merchantId=await authenticate(request,env);
         if(!merchantId) return json({error:"Unauthorised"},401,origin);

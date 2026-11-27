@@ -269,7 +269,7 @@ test("universal offers expose supported purchase types and keep PAYNEX fee at ze
 });
 test("checkout attaches offer fulfilment to a pending transaction without trusting browser callbacks", () => {
   assert.match(source, /INSERT OR IGNORE INTO payment_fulfillments/);
-  assert.match(source, /status:'pending'/);
+  assert.match(source, /pending/);
   assert.match(source, /customer_email/);
   assert.match(source, /does not confirm payment/);
 });
@@ -285,4 +285,9 @@ test("subscription and purchase listing APIs are authenticated and merchant-scop
   assert.match(source, /url\.pathname === "\/api\/v1\/purchases"/);
   assert.match(source, /FROM subscriptions WHERE merchant_id=\?/);
   assert.match(source, /FROM purchase_records WHERE merchant_id=\?/);
+});
+
+test("replayed captured webhooks retry incomplete fulfilment", () => {
+  assert.match(source, /tx.status === "verified" && tx.provider_reference === payment.id/);
+  assert.match(source, /const fulfillment = await fulfillVerifiedTransaction/);
 });

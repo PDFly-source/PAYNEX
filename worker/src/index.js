@@ -438,6 +438,33 @@ export default {
         const rows = await env.DB.prepare("SELECT id,url,enabled,created_at FROM webhook_endpoints WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
         return json({ webhooks: rows.results || [] }, 200, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/webhook-deliveries") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const limitRaw = Number(url.searchParams.get("limit") || 25);
+        const offsetRaw = Number(url.searchParams.get("offset") || 0);
+        if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 ||
+            !Number.isInteger(offsetRaw) || offsetRaw < 0 || offsetRaw > 10000) {
+          return json({ error: "limit must be 1–100 and offset 0–10000" }, 400, origin);
+        }
+        const rows = await env.DB.prepare(
+          "SELECT d.id,d.event_type,d.status,d.attempts,d.last_response_code,d.next_attempt_at,d.created_at,e.url,e.enabled AS endpoint_enabled,t.id AS transaction_id FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id=d.endpoint_id JOIN transactions t ON t.id=d.transaction_id WHERE e.merchant_id=? ORDER BY d.created_at DESC LIMIT ? OFFSET ?"
+        ).bind(merchantId, limitRaw, offsetRaw).all();
+        return json({ deliveries: rows.results || [], pagination: { limit: limitRaw, offset: offsetRaw, has_more: (rows.results || []).length === limitRaw } }, 200, origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/webhook-deliveries/") && url.pathname.endsWith("/retry")) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const deliveryId = url.pathname.split("/")[4];
+        const result = await env.DB.prepare(
+          "UPDATE webhook_deliveries SET status='queued',attempts=0,last_response_code=NULL,next_attempt_at=datetime('now') WHERE id=? AND status='failed' AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE merchant_id=? AND enabled=1)"
+        ).bind(deliveryId, merchantId).run();
+        if (!result.meta?.changes) return json({ error: "Failed delivery or enabled endpoint not found" }, 404, origin);
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'webhook_delivery',?)"
+        ).bind(makeId(), merchantId, "webhook.delivery_retried", deliveryId).run();
+        return json({ id: deliveryId, status: "queued" }, 200, origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/v1/summary") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

@@ -52,6 +52,19 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
   </section>
   <section class="section">
+   <div class="section-head"><h2>Payment links</h2><button class="btn" id="loadLinks">↻ Refresh links</button></div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Create a payment link</div>
+     <label class="metric-label" for="linkTitle">Title</label><input class="field" id="linkTitle" maxlength="120" placeholder="Order payment" style="width:100%;margin:6px 0 10px">
+     <label class="metric-label" for="linkDescription">Description (optional)</label><input class="field" id="linkDescription" maxlength="500" placeholder="What is this payment for?" style="width:100%;margin:6px 0 10px">
+     <div style="display:grid;grid-template-columns:1fr 110px;gap:8px"><div><label class="metric-label" for="linkAmount">Amount (₹)</label><input class="field" id="linkAmount" type="number" min="1" max="1000000" step=".01" placeholder="499.00" style="width:100%;margin-top:6px"></div><div><label class="metric-label" for="linkExpiry">Expires</label><input class="field" id="linkExpiry" type="date" style="width:100%;margin-top:6px"></div></div>
+     <button class="btn primary" id="createLink" style="margin-top:13px">＋ Create payment link</button><div class="error" id="linkError"></div><div id="createdLink" class="muted" style="margin-top:10px;overflow-wrap:anywhere"></div>
+    </article>
+    <article class="card"><div class="metric-label">Your recent payment links</div><div id="paymentLinks"><div class="empty">Loading links…</div></div></article>
+   </div>
+  </section>
+  <section class="section">
    <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Daily verified volume · minor units</div><div id="chart" class="chart"><div class="empty">No analytics loaded.</div></div></article>
@@ -70,8 +83,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  const $=id=>document.getElementById(id);
  const fmt=n=>Number(n||0).toLocaleString("en-IN");
  const dateParam=()=>({from:$("from").value,to:$("to").value});
- async function api(path){
-  const res=await fetch(path,{headers:{"x-api-key":apiKey,"accept":"application/json"},cache:"no-store"});
+ async function api(path,options={}){
+  const headers={"x-api-key":apiKey,"accept":"application/json",...(options.headers||{})};
+  if(options.body)headers["content-type"]="application/json";
+  const res=await fetch(path,{...options,headers,cache:"no-store"});
   const data=await res.json().catch(()=>({error:"Invalid server response"}));
   if(!res.ok) throw new Error(data.error||("Request failed ("+res.status+")"));
   return data;
@@ -80,10 +95,11 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics]=await Promise.all([
+   const [summary,tx,analytics,links]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
-    api("/api/v1/analytics?"+new URLSearchParams(dateParam()))
+    api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
+    api("/api/v1/payment-links")
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -95,11 +111,33 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    $("prev").disabled=offset===0;$("next").disabled=!tx.pagination.has_more;
    renderTransactions(tx.transactions||[]);
    renderAnalytics(analytics);
+   renderLinks(links.payment_links||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }
  function renderTransactions(rows){
   $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+esc(t.currency||"")+" "+fmt(t.amount_minor)+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td></tr>').join(""):'<tr><td colspan="6" class="empty">No transactions match these filters.</td></tr>';
+ }
+ function renderLinks(rows){
+  $("paymentLinks").innerHTML=rows.length?rows.map(link=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(link.title)+'</strong><br><small class="muted">'+esc(link.currency)+' '+fmt(link.amount_minor)+' · '+esc(link.status)+' · '+esc(link.created_at)+'</small><br><small class="muted">/api/pay/'+esc(link.id)+'</small></div><div style="display:flex;gap:5px;flex-direction:column"><button class="btn" data-copy="'+esc("/api/pay/"+link.id)+'">Copy path</button>'+(link.status==="active"?'<button class="btn" data-disable="'+esc(link.id)+'">Disable</button>':'')+'</div></div>').join(""):'<div class="empty">No payment links yet.</div>';
+  $("paymentLinks").querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(location.origin+b.dataset.copy);b.textContent="Copied";}catch{b.textContent="Copy unavailable";}}));
+  $("paymentLinks").querySelectorAll("[data-disable]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this payment link?"))return;b.disabled=true;try{await api("/api/v1/payment-links/"+encodeURIComponent(b.dataset.disable)+"/disable",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
+ }
+ async function createPaymentLink(){
+  error("linkError","");$("createdLink").textContent="";
+  const title=$("linkTitle").value.trim(),amount=Number($("linkAmount").value);
+  if(!title||!Number.isFinite(amount)||amount<1||amount>1000000){error("linkError","Enter a title and a valid amount between ₹1 and ₹10,00,000.");return;}
+  const payload={title,description:$("linkDescription").value.trim(),amount_minor:Math.round(amount*100),currency:"INR"};
+  if($("linkExpiry").value)payload.expires_at=$("linkExpiry").value+"T23:59:59";
+  $("createLink").disabled=true;
+  try{
+   const result=await api("/api/v1/payment-links",{method:"POST",body:JSON.stringify(payload)});
+   $("createdLink").textContent="Created: "+location.origin+result.url;
+   await navigator.clipboard?.writeText(location.origin+result.url).catch(()=>{});
+   $("linkTitle").value="";$("linkDescription").value="";$("linkAmount").value="";$("linkExpiry").value="";
+   await load();
+  }catch(e){error("linkError",e.message)}
+  finally{$("createLink").disabled=false;}
  }
  function renderAnalytics(a){
   const days=a.daily||[],max=Math.max(1,...days.map(d=>Number(d.verified_volume_minor||0)));
@@ -120,6 +158,8 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
  $("logout").addEventListener("click",()=>{apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";});
  $("refresh").addEventListener("click",load);
+ $("loadLinks").addEventListener("click",load);
+ $("createLink").addEventListener("click",createPaymentLink);
  $("filter").addEventListener("click",()=>{offset=0;load()});
  $("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
  $("next").addEventListener("click",()=>{offset+=limit;load()});

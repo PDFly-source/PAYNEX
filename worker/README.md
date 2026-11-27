@@ -36,6 +36,7 @@ The schema is tracked in `schema.sql`. Run migrations deliberately; do not run d
 - `GET /api/v1/payment-links` — list merchant payment links (merchant API key required)
 - `POST /api/v1/payment-links/:linkId/disable` — disable an active payment link (merchant API key required)
 - `GET /api/v1/transactions` (merchant API key required)
+- `GET /api/v1/summary` — merchant-scoped transaction and payment-link KPIs plus five recent transactions (merchant API key required)
 - `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `POST /api/v1/api-keys/:keyId/revoke` (merchant API key required; new keys are shown once)
 - `POST /api/v1/webhooks` and `GET /api/v1/webhooks` (merchant API key required)
 - `POST /api/v1/webhooks/:endpointId/disable` — disable a merchant-owned endpoint and stop its queued deliveries (merchant API key required)

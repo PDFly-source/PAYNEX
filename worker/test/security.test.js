@@ -296,7 +296,7 @@ test("hosted checkout is served from static assets and shows pending until provi
   const checkout = await readFile(new URL("../../dashboard/checkout.html", import.meta.url), "utf8");
   assert.match(source, /url\.pathname\.startsWith\("\/checkout\/"\)/);
   assert.match(source, /url\.pathname\.startsWith\("\/api\/pay\/status\/"\)/);
-  assert.match(checkout, /Continue to UPI payment/);
+  assert.match(checkout, /Create payment request/);
   assert.match(checkout, /Payment is not complete when you open or return from a UPI app/);
   assert.match(checkout, /fulfillment_status==="fulfilled"/);
 });

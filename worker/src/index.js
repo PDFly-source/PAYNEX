@@ -260,6 +260,39 @@ export default {
         }
         return json({ error: "Admin route not found" }, 404, origin);
       }
+      if (request.method === "POST" && url.pathname === "/api/providers/upi-partner/webhook") {
+        const secret=env.UPI_PROVIDER_WEBHOOK_SECRET || "";
+        if(!secret) return json({error:"Authorised UPI partner webhook is not configured"},503,origin);
+        const rawBody=await request.text();
+        if(rawBody.length>1024*1024) return json({error:"Webhook payload too large"},413,origin);
+        const signature=request.headers.get("x-paynex-bank-signature") || "";
+        if(!await verifyHmacSha256Hex(secret,rawBody,signature)) return json({error:"Invalid bank/PSP signature"},401,origin);
+        let payload;
+        try{payload=JSON.parse(rawBody)}catch{return json({error:"Invalid JSON payload"},400,origin)}
+        const eventId=request.headers.get("x-paynex-bank-event-id") || "";
+        const payment=payload.data || {};
+        const transactionId=String(payment.transaction_id || "");
+        const providerReference=String(payment.payment_id || "");
+        if(!eventId || eventId.length>200 || payload.event!=="payment.success" || payment.status!=="settled" || !transactionId || !providerReference || !Number.isSafeInteger(payment.amount_minor) || typeof payment.currency!=="string") return json({error:"Expected a settled payment.success event with transaction, payment ID, amount and currency"},400,origin);
+        const prior=await env.DB.prepare("SELECT provider_event_id FROM provider_events WHERE provider='upi_partner' AND provider_event_id=?").bind(eventId).first();
+        const tx=await env.DB.prepare("SELECT id,amount_minor,currency,status,provider_reference FROM transactions WHERE id=?").bind(transactionId).first();
+        if(!tx) return json({error:"PAYNEX transaction not found"},404,origin);
+        if(tx.amount_minor!==payment.amount_minor || tx.currency!==payment.currency) return json({error:"Bank/PSP amount or currency mismatch"},409,origin);
+        if(tx.status==="verified" && tx.provider_reference===providerReference){
+          const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
+          if(!prior) await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
+          await enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded");
+          return json({received:true,duplicate:true,fulfillment},200,origin);
+        }
+        if(prior) return json({received:true,duplicate:true},200,origin);
+        if(tx.status!=="pending" || tx.provider_reference && tx.provider_reference!==providerReference) return json({error:"Transaction is not eligible for verification"},409,origin);
+        const updated=await env.DB.prepare("UPDATE transactions SET status='verified',method='upi_partner',provider_reference=?,verification_source='authorised_upi_partner_webhook',verified_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending' AND amount_minor=? AND currency=?").bind(providerReference,transactionId,payment.amount_minor,payment.currency).run();
+        if(!updated.meta?.changes) return json({error:"Transaction changed during verification"},409,origin);
+        const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
+        await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
+        await enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded");
+        return json({received:true,transaction_id:transactionId,status:"verified",fulfillment},200,origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/providers/razorpay/webhook") {
         const secret = env.RAZORPAY_WEBHOOK_SECRET || "";
         if (!secret) return json({ error: "Razorpay webhook is not configured" }, 503, origin);

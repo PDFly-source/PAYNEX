@@ -113,7 +113,7 @@ Example request:
 
 A public checkout initiation may include `customer_ref` and `customer_email`. The resulting transaction remains pending. Only an authorised bank/PSP server-to-server integration using the PAYNEX UPI partner webhook contract can mark it verified and invoke idempotent fulfilment. Subscription rows and purchase records are created only after that trusted verification. A UPI intent/QR return, screenshot, client callback or SMS/Gmail alert does not activate access.
 
-This is the first backend layer, not a complete subscription billing product: automatic recurring mandates/renewals, cancellation/refund orchestration, customer-facing hosted checkout UI, provider order creation, and production bank/PSP verification are not yet implemented. The bank/PSP adapter remains inactive until a real authorised partner provides the agreed webhook signing arrangement and the matching secret is configured. Apply the new schema migration before using these routes:
+The hosted checkout and merchant subscription dashboard are implemented. This is not yet a complete recurring billing product: UPI AutoPay mandates/automatic renewal charges and refund orchestration are not implemented. Production automatic verification remains inactive until an authorised bank/PSP partner provides a real webhook signing arrangement and the matching secret is configured. Apply both migrations on a fresh or previously un-migrated database before using these routes:
 ```sh
 npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_offers_and_fulfillment.sql
 ```

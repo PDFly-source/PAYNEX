@@ -108,21 +108,25 @@ async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
   }
 }
 async function fulfillVerifiedTransaction(env, transactionId) {
- const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,f.status AS fulfillment_status,o.id AS offer_id,o.kind,o.duration_days FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified'").bind(transactionId).first();
+ const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,f.status AS fulfillment_status,o.id AS offer_id,o.kind,o.duration_days,o.metadata_json FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified'").bind(transactionId).first();
  if (!row) return { fulfilled:false, reason:'no_active_offer' };
  if (row.fulfillment_status === "fulfilled") return {fulfilled:true,already_fulfilled:true,kind:row.kind,offer_id:row.offer_id};
  const statements = [];
  if (row.kind === "subscription" || row.kind === "membership") {
   const days=Number(row.duration_days||0);
   if(!Number.isInteger(days)||days<1||days>3660) throw new Error("Invalid subscription duration");
-  statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) SELECT ?,?,?,?,?,?,'active',COALESCE(MAX(CASE WHEN expires_at>datetime('now') THEN expires_at END),datetime('now')),datetime(COALESCE(MAX(CASE WHEN expires_at>datetime('now') THEN expires_at END),datetime('now')),'+' || ? || ' days') FROM subscriptions WHERE merchant_id=? AND offer_id=? AND status='active' AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,days,row.merchant_id,row.offer_id,row.customer_ref,row.customer_ref,row.customer_email,row.customer_email));
+  const renewalFilter="merchant_id=? AND offer_id=? AND status='active' AND expires_at>datetime('now') AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))";
+  const renewalArgs=[row.merchant_id,row.offer_id,row.customer_ref,row.customer_ref,row.customer_email,row.customer_email];
+  statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) SELECT ?,?,?,?,?,?,'active',COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),'+' || ? || ' days')").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,...renewalArgs,...renewalArgs,days));
  }
- statements.push(env.DB.prepare("INSERT OR IGNORE INTO purchase_records (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at) VALUES (?,?,?,?,?,?,?,'fulfilled',datetime('now'))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.kind));
- statements.push(env.DB.prepare("UPDATE payment_fulfillments SET status='fulfilled',fulfilled_at=COALESCE(fulfilled_at,datetime('now')) WHERE transaction_id=? AND status='pending'").bind(transactionId));
+ const needsReview=row.kind==="wallet_topup";
+ const purchaseStatus=needsReview?"review":"fulfilled";
+ statements.push(env.DB.prepare("INSERT OR IGNORE INTO purchase_records (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at) VALUES (?,?,?,?,?,?,?, ?,CASE WHEN ?='fulfilled' THEN datetime('now') ELSE NULL END)").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.kind,purchaseStatus,purchaseStatus));
+ statements.push(env.DB.prepare("UPDATE payment_fulfillments SET status=?,fulfilled_at=CASE WHEN ?='fulfilled' THEN COALESCE(fulfilled_at,datetime('now')) ELSE NULL END WHERE transaction_id=? AND status='pending'").bind(purchaseStatus,purchaseStatus,transactionId));
  const results=await env.DB.batch(statements);
  const claimed=results[results.length-1]?.meta?.changes===1;
  if(claimed) await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'transaction',?,?)").bind(makeId(),row.merchant_id,"purchase.fulfilled",transactionId,JSON.stringify({offer_id:row.offer_id,kind:row.kind})).run();
- return {fulfilled:true,already_fulfilled:!claimed,kind:row.kind,offer_id:row.offer_id};
+ return {fulfilled:!needsReview,requires_review:needsReview,already_fulfilled:!claimed,kind:row.kind,offer_id:row.offer_id};
 }
 async function deliverWebhookBatch(env) {
   const maxAttempts = 8;

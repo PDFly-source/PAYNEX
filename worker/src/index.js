@@ -37,7 +37,7 @@ async function authenticate(request, env) {
   if (!key) return null;
   const keyHash = await sha256(key);
   const row = await env.DB.prepare(
-    "SELECT merchant_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL"
+    "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
   ).bind(keyHash).first();
   if (row) {
     await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")

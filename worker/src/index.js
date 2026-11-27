@@ -1,0 +1,110 @@
+const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
+  status,
+  headers: {
+    "content-type": "application/json; charset=utf-8",
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+    "cache-control": "no-store"
+  }
+});
+const makeId = () => crypto.randomUUID();
+const sha256 = async (value) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+async function authenticate(request, env) {
+  let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
+  if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
+  if (!key) return null;
+  const keyHash = await sha256(key);
+  const row = await env.DB.prepare(
+    "SELECT merchant_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL"
+  ).bind(keyHash).first();
+  if (row) {
+    await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
+      .bind(keyHash).run();
+  }
+  return row?.merchant_id || null;
+}
+function corsOrigin(request, env) {
+  const origin = request.headers.get("origin") || "*";
+  const configured = env.CORS_ORIGIN || "*";
+  return configured === "*" || configured.split(",").map(x => x.trim()).includes(origin) ? origin : "null";
+}
+export default {
+  async fetch(request, env) {
+    const origin = corsOrigin(request, env);
+    if (request.method === "OPTIONS") return json({}, 204, origin);
+    const url = new URL(request.url);
+    try {
+      if (request.method === "GET" && url.pathname === "/health") {
+        return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/api/pay/")) {
+        const linkId = url.pathname.split("/").pop();
+        const row = await env.DB.prepare(
+          "SELECT p.id,p.title,p.description,p.amount_minor,p.currency,p.status,p.expires_at,m.business_name,m.upi_id FROM payment_links p JOIN merchants m ON m.id=p.merchant_id WHERE p.id=? AND p.status='active' AND m.status='active'"
+        ).bind(linkId).first();
+        if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
+        if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
+        return json({ payment_link: row, verification: "Payment remains pending until confirmed by an authorised provider." }, 200, origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate")) {
+        const linkId = url.pathname.split("/")[3];
+        const row = await env.DB.prepare(
+          "SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name FROM payment_links p JOIN merchants m ON m.id=p.merchant_id WHERE p.id=? AND p.status='active' AND m.status='active'"
+        ).bind(linkId).first();
+        if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
+        if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
+        const transactionId = makeId();
+        await env.DB.prepare(
+          "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) VALUES (?,?,?,?,?,'pending','upi_intent','unverified')"
+        ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency).run();
+        const upiIntent = row.upi_id
+          ? "upi://pay?pa=" + encodeURIComponent(row.upi_id) +
+            "&pn=" + encodeURIComponent(row.business_name) +
+            "&am=" + (row.amount_minor / 100).toFixed(2) +
+            "&cu=" + encodeURIComponent(row.currency) +
+            "&tn=" + encodeURIComponent("PAYNEX " + transactionId)
+          : null;
+        return json({
+          transaction_id: transactionId,
+          status: "pending",
+          upi_intent: upiIntent,
+          message: "Opening a UPI app or returning from it does not confirm payment."
+        }, 201, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const body = await request.json();
+        const title = String(body.title || "").trim().slice(0, 120);
+        const amountMinor = Number(body.amount_minor);
+        const currency = String(body.currency || "INR").toUpperCase();
+        if (!title || !Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > 100000000 || !/^[A-Z]{3}$/.test(currency)) {
+          return json({ error: "Valid title, amount_minor and ISO currency are required." }, 400, origin);
+        }
+        const linkId = makeId().replaceAll("-", "");
+        await env.DB.prepare(
+          "INSERT INTO payment_links (id,merchant_id,title,description,amount_minor,currency,expires_at) VALUES (?,?,?,?,?,?,?)"
+        ).bind(linkId, merchantId, title, String(body.description || "").slice(0, 500), amountMinor, currency, body.expires_at || null).run();
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'payment_link',?)"
+        ).bind(makeId(), merchantId, "payment_link.created", linkId).run();
+        return json({ id: linkId, url: "/api/pay/" + linkId, status: "active" }, 201, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/transactions") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const rows = await env.DB.prepare(
+          "SELECT id,payment_link_id,amount_minor,currency,status,method,verification_source,created_at,updated_at FROM transactions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100"
+        ).bind(merchantId).all();
+        return json({ transactions: rows.results || [] }, 200, origin);
+      }
+      return json({ error: "Not found" }, 404, origin);
+    } catch {
+      return json({ error: "Internal server error", request_id: makeId() }, 500, origin);
+    }
+  }
+};

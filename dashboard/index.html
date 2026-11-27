@@ -125,7 +125,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries]=await Promise.all([
+   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
@@ -149,7 +149,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderKeys(keys.api_keys||[]);
    renderAudit(audit.audit_logs||[]);
    renderWebhooks(webhooks.webhooks||[]);
-   renderWebhookDeliveries(deliveries.deliveries||[]);
+   renderWebhookDeliveries(deliveries.deliveries||[]);\n   renderOffers(offers.offers||[]);\n   renderSubscriptions(subscriptions.subscriptions||[]);\n   renderPurchases(purchases.purchases||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }
@@ -177,7 +177,29 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   }catch(e){error("linkError",e.message)}
   finally{$("createLink").disabled=false;}
  }
- function renderKeys(rows){
+
+ function renderOffers(rows){
+  $("offersList").innerHTML=rows.length?rows.map(o=>'<div class="currency-row"><div><strong>'+esc(o.title)+'</strong><br><small class="muted">'+esc(o.kind)+' · '+fmt(o.amount_minor)+' '+esc(o.currency)+(o.duration_days?' · '+o.duration_days+' days':'')+' · '+esc(o.status)+'</small><br><small class="muted">'+esc(o.payment_link_id||'')+'</small></div>'+(o.status==='active'?'<button class="btn" data-disable-offer="'+esc(o.id)+'">Disable</button>':'')+'</div>').join(''):'<div class="empty">No offers created yet.</div>';
+  $("offersList").querySelectorAll("[data-disable-offer]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this offer and checkout link?"))return;b.disabled=true;try{await api("/api/v1/offers/"+encodeURIComponent(b.dataset.disableOffer)+"/disable",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
+ }
+ function renderSubscriptions(rows){
+  $("subscriptionsList").innerHTML=rows.length?rows.map(x=>'<div class="currency-row"><div><strong>'+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · expires '+esc(x.expires_at)+'</small></div><small>'+esc(x.offer_id.slice(0,8))+'</small></div>').join(''):'<div class="empty">No activated subscriptions yet.</div>';
+ }
+ function renderPurchases(rows){
+  $("purchasesList").innerHTML=rows.length?rows.slice(0,20).map(x=>'<div class="currency-row"><div><strong>'+esc(x.kind)+' · '+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · '+esc(x.fulfilled_at||'')+'</small></div><small>'+esc(x.transaction_id.slice(0,8))+'</small></div>').join(''):'<div class="empty">No fulfilled purchases yet.</div>';
+ }
+ async function createOffer(){
+  error("offerError","");$("createdOffer").textContent="";
+  const title=$("offerTitle").value.trim(),kind=$("offerKind").value,amount=Number($("offerAmount").value),days=Number($("offerDays").value);
+  if(!title||!Number.isFinite(amount)||amount<=0||amount>1000000){error("offerError","Enter an offer name and a valid price.");return;}
+  const payload={title,kind,amount_minor:Math.round(amount*100),currency:"INR"};
+  if(kind==="subscription"||kind==="membership"){if(!Number.isInteger(days)||days<1||days>3660){error("offerError","Duration must be between 1 and 3660 days.");return;}payload.duration_days=days;}
+  $("createOffer").disabled=true;
+  try{const result=await api("/api/v1/offers",{method:"POST",body:JSON.stringify(payload)});const url=location.origin+result.checkout_url;$("createdOffer").textContent="Checkout created: "+url;await navigator.clipboard?.writeText(url).catch(()=>{});$("offerTitle").value="";$("offerAmount").value="";await load();}
+  catch(e){error("offerError",e.message)}
+  finally{$("createOffer").disabled=false;}
+ }
+\n function renderKeys(rows){
   $("apiKeys").innerHTML=rows.length?rows.map(k=>'<div class="currency-row" style="align-items:center"><div><strong>'+esc(k.label)+'</strong><br><small class="muted">Created '+esc(k.created_at)+' · Last used '+esc(k.last_used_at||"Never")+'</small></div><button class="btn" data-revoke-key="'+esc(k.id)+'">Revoke</button></div>').join(""):'<div class="empty">No active API keys.</div>';
   $("apiKeys").querySelectorAll("[data-revoke-key]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Revoke this API key immediately? Any integration using it will stop working."))return;b.disabled=true;try{await api("/api/v1/api-keys/"+encodeURIComponent(b.dataset.revokeKey)+"/revoke",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
  }
@@ -242,7 +264,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("copyWebhookSecret").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("webhookSecret").textContent);$("copyWebhookSecret").textContent="Copied"}catch{$("copyWebhookSecret").textContent="Copy unavailable"}});
  $("createKey").addEventListener("click",createApiKey);
  $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("newKey").textContent);$("copyKey").textContent="Copied";}catch{$("copyKey").textContent="Copy unavailable";}});
- $("createLink").addEventListener("click",createPaymentLink);
+ $("createLink").addEventListener("click",createPaymentLink);\n $("createOffer").addEventListener("click",createOffer);\n $("refreshOffers").addEventListener("click",load);
  $("filter").addEventListener("click",()=>{offset=0;load()});
  $("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
  $("next").addEventListener("click",()=>{offset+=limit;load()});

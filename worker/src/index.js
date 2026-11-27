@@ -52,6 +52,24 @@ async function signWebhook(secret, timestamp, body) {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + body)));
   return [...signature].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
+async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
+  const allowedEvents = new Set(["payment.succeeded", "payment.failed", "payment.refunded"]);
+  if (!allowedEvents.has(eventType)) throw new Error("Unsupported webhook event type");
+  const tx = await env.DB.prepare("SELECT id,merchant_id,status FROM transactions WHERE id=?")
+    .bind(transactionId).first();
+  if (!tx || tx.status !== "verified" && eventType === "payment.succeeded") {
+    throw new Error("Only verified transactions can emit payment.succeeded");
+  }
+  if (!tx) throw new Error("Transaction not found");
+  const endpoints = await env.DB.prepare("SELECT id FROM webhook_endpoints WHERE merchant_id=? AND enabled=1")
+    .bind(tx.merchant_id).all();
+  for (const endpoint of endpoints.results || []) {
+    const deliveryId = makeId();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO webhook_deliveries (id,endpoint_id,transaction_id,event_type,status,next_attempt_at) VALUES (?,?,?,?,'queued',datetime('now'))"
+    ).bind(deliveryId, endpoint.id, transactionId, eventType).run();
+  }
+}
 async function deliverWebhookBatch(env) {
   const maxAttempts = 8;
   const batch = await env.DB.prepare(

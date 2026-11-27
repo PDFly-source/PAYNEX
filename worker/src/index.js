@@ -4,7 +4,7 @@ const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(d
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -30,6 +30,15 @@ async function enforceRateLimit(env, request, url) {
   } catch {
     return { limited: false, unavailable: true };
   }
+}
+async function authenticateAdmin(request, env) {
+  const supplied = request.headers.get("x-admin-token") || "";
+  const expected = env.ADMIN_API_TOKEN || "";
+  if (!expected || !supplied || supplied.length > 512) return false;
+  const [a, b] = await Promise.all([sha256(supplied), sha256(expected)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
@@ -193,6 +202,37 @@ export default {
       }
     }
     try {
+      if (url.pathname.startsWith("/api/admin/")) {
+        if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
+        if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/merchants") {
+          const status = url.searchParams.get("status") || "pending";
+          if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);
+          const rows = await env.DB.prepare(
+            "SELECT m.id,m.business_name,m.email,m.upi_id,m.currency,m.status,m.created_at,(SELECT COUNT(*) FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_key_count FROM merchants m WHERE m.status=? ORDER BY m.created_at DESC LIMIT 100"
+          ).bind(status).all();
+          return json({ merchants: rows.results || [] }, 200, origin);
+        }
+        const match = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/(approve|suspend|reactivate)$/i);
+        if (request.method === "POST" && match) {
+          const [, merchantId, action] = match;
+          const nextStatus = action === "approve" || action === "reactivate" ? "active" : "suspended";
+          const expectedStatus = action === "approve" ? "pending" : action === "suspend" ? "active" : "suspended";
+          const updated = await env.DB.prepare("UPDATE merchants SET status=? WHERE id=? AND status=?")
+            .bind(nextStatus, merchantId, expectedStatus).run();
+          if (!updated.meta?.changes) return json({ error: "Merchant not found or status has changed" }, 409, origin);
+          let issuedKey = null;
+          if (action === "approve") {
+            issuedKey = "pn_live_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+            await env.DB.prepare("INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,'Initial admin-approved key')")
+              .bind(makeId(), merchantId, await sha256(issuedKey)).run();
+          }
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) VALUES (?,?,'admin',?,'merchant',?)")
+            .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
+          return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
+        }
+        return json({ error: "Admin route not found" }, 404, origin);
+      }
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);
       }

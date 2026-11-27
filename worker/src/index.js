@@ -73,7 +73,7 @@ async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
 async function deliverWebhookBatch(env) {
   const maxAttempts = 8;
   const batch = await env.DB.prepare(
-    "SELECT d.id AS delivery_id,d.event_type,d.attempts,t.id AS transaction_id,t.merchant_id,t.amount_minor,t.currency,t.status,t.payment_link_id,t.created_at AS transaction_created,e.id AS endpoint_id,e.url,e.secret_encrypted FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id=d.endpoint_id JOIN transactions t ON t.id=d.transaction_id WHERE d.status='queued' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= datetime('now')) AND e.enabled=1 AND d.attempts < ? AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= datetime('now')) ORDER BY d.created_at ASC LIMIT 20"
+    "SELECT d.id AS delivery_id,d.event_type,d.attempts,t.id AS transaction_id,t.merchant_id,t.amount_minor,t.currency,t.status,t.payment_link_id,t.created_at AS transaction_created,e.id AS endpoint_id,e.url,e.secret_encrypted FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id=d.endpoint_id JOIN transactions t ON t.id=d.transaction_id WHERE d.status='queued' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= datetime('now')) AND e.enabled=1 AND d.attempts < ? ORDER BY d.created_at ASC LIMIT 20"
   ).bind(maxAttempts).all();
   const allowedHosts = (env.WEBHOOK_ALLOWED_HOSTS || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
   for (const item of batch.results || []) {

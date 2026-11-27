@@ -29,3 +29,22 @@ test("merchant-owned resources are scoped by authenticated merchant id", () => {
   assert.match(source, /WHERE merchant_id=\?/);
   assert.match(source, /WHERE id=\? AND merchant_id=\?/);
 });
+
+test("webhook delivery signs payloads and refuses redirects", () => {
+  assert.match(source, /signWebhook\(secret, timestamp, body\)/);
+  assert.match(source, /redirect:\s*"manual"/);
+  assert.match(source, /x-paynex-signature/);
+  assert.match(source, /WEBHOOK_ALLOWED_HOSTS/);
+});
+
+test("webhook delivery retries with bounded exponential backoff", () => {
+  assert.match(source, /maxAttempts = 8/);
+  assert.match(source, /Math\.min\(3600, 30 \* \(2 \*\* \(attempt - 1\)\)\)/);
+  assert.match(source, /status='delivered'/);
+  assert.match(source, /status='failed'/);
+});
+
+test("only verified payment success can be queued for webhook delivery", () => {
+  assert.match(source, /enqueueVerifiedTransactionEvent/);
+  assert.match(source, /Only verified transactions can emit payment\.succeeded/);
+});

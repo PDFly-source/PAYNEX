@@ -48,3 +48,9 @@ test("only verified payment success can be queued for webhook delivery", () => {
   assert.match(source, /enqueueVerifiedTransactionEvent/);
   assert.match(source, /Only verified transactions can emit payment\.succeeded/);
 });
+
+test("merchants can disable only their own webhook endpoints", () => {
+  assert.match(source, /UPDATE webhook_endpoints SET enabled=0 WHERE id=\? AND merchant_id=\? AND enabled=1/);
+  assert.match(source, /webhook\.disabled/);
+  assert.match(source, /UPDATE webhook_deliveries SET status='failed'.*WHERE endpoint_id=\?/);
+});

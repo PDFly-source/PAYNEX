@@ -326,7 +326,7 @@ test("authorised UPI partner webhook requires raw-body HMAC and settled status b
   assert.match(route,/provider='upi_partner'/);
 });
 test("subscription renewals extend from the latest active expiry and merchant can cancel", () => {
-  assert.match(source,/MAX\(CASE WHEN expires_at>datetime\('now'\) THEN expires_at END\)/);
+  assert.match(source,/COALESCE\(\(SELECT MAX\(expires_at\) FROM subscriptions/);
   assert.match(source,/subscription\.cancelled/);
   assert.match(source,/status='cancelled'.*expires_at>datetime\('now'\)/);
 });

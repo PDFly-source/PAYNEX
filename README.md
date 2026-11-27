@@ -106,3 +106,13 @@ The Worker exposes `POST /api/providers/razorpay/webhook`. Configure `RAZORPAY_W
 This is the signed inbound verification adapter only. It does **not** yet create Razorpay Orders/Checkout sessions or populate the transaction mapping notes; a trusted server-side order-creation flow must do that before real payments can use this callback. Do not expose Razorpay key secrets in the browser. Configure secrets with `npx wrangler secret put RAZORPAY_WEBHOOK_SECRET --config worker/wrangler.toml`. The deployment workflow applies the idempotent provider-events migration before publishing the Worker. Use Razorpay test mode and test credentials first.
 
 Stripe is not integrated yet. No provider credentials are committed to this repository.
+
+### Applying provider-events migration
+
+The initial automatic migration attempt was blocked because the configured Cloudflare API token does not have permission to import/write to the D1 database (Cloudflare API error 10000). The Worker deploy workflow therefore does not run D1 migrations automatically. Before enabling `RAZORPAY_WEBHOOK_SECRET`, use a Cloudflare API token with D1 Edit permissions and run from `worker/`:
+
+```sh
+npx wrangler d1 execute paynex-db --remote --file=./migrations/0002_provider_events.sql
+```
+
+Then configure the Razorpay webhook secret. Until the migration and secret are configured, the Razorpay callback must not be treated as operational.

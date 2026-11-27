@@ -118,6 +118,26 @@ export default {
       if (request.method === "GET" && url.pathname === "/api/v1/transactions") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const allowedStatuses = new Set(["pending", "verified", "failed", "expired", "refunded"]);
+        const status = url.searchParams.get("status");
+        if (status && !allowedStatuses.has(status)) return json({ error: "Invalid status filter" }, 400, origin);
+        const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get("limit") || "25", 10) || 25, 1), 100);
+        const offset = Math.max(Number.parseInt(url.searchParams.get("offset") || "0", 10) || 0, 0);
+        const search = (url.searchParams.get("q") || "").trim().slice(0, 80);
+        const clauses = ["merchant_id = ?"];
+        const binds = [merchantId];
+        if (status) { clauses.push("status = ?"); binds.push(status); }
+        if (search) { clauses.push("(id LIKE ? OR payer_reference LIKE ? OR provider_reference LIKE ?)"); const term = "%" + search.replaceAll("%", "\\%").replaceAll("_", "\\_") + "%"; binds.push(term, term, term); }
+        const where = clauses.join(" AND ");
+        const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM transactions WHERE " + where).bind(...binds).first();
+        const rows = await env.DB.prepare(
+          "SELECT id,payment_link_id,amount_minor,currency,status,method,verification_source,payer_reference,provider_reference,created_at,updated_at FROM transactions WHERE " + where + " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+        ).bind(...binds, limit, offset).all();
+        return json({ transactions: rows.results || [], pagination: { total: count?.total || 0, limit, offset, has_more: offset + limit < (count?.total || 0) } }, 200, origin);
+      }
+
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
         const rows = await env.DB.prepare(
           "SELECT id,payment_link_id,amount_minor,currency,status,method,verification_source,created_at,updated_at FROM transactions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100"
         ).bind(merchantId).all();

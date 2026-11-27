@@ -8,7 +8,8 @@
     "deploy": "wrangler deploy",
     "db:apply:remote": "wrangler d1 execute paynex-db --remote --file=./schema.sql",
     "test": "node --test",
-    "db:migrate:bookings": "wrangler d1 execute paynex-db --remote --file=./migrations/0006_booking_and_provider_reference.sql"
+    "db:migrate:bookings": "wrangler d1 execute paynex-db --remote --file=./migrations/0006_booking_and_provider_reference.sql",
+    "db:migrate:refunds": "wrangler d1 execute paynex-db --remote --file=./migrations/0007_refund_requests.sql"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

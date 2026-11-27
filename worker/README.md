@@ -133,3 +133,13 @@ npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_of
 
 - `GET /api/v1/customer-entitlements?customer_ref=...` (or `customer_email=...`) — returns only unexpired active subscriptions belonging to the authenticated merchant. Use this server-side to gate access; never trust a browser-only success flag.
 - The subscription listing derives `expired` when the stored expiry timestamp has passed. Paid offers are still fulfilled if an administrator disables the offer after the customer has already initiated payment.
+
+## Authorised UPI bank / PSP adapter
+
+`POST /api/providers/upi-partner/webhook` is an integration contract for a bank or PSP that is authorised to provide server-to-server payment status events. Configure `UPI_PROVIDER_WEBHOOK_SECRET` as a Worker secret. The adapter verifies HMAC-SHA256 over the exact raw request body using `x-paynex-bank-signature`, requires `x-paynex-bank-event-id`, and only accepts `payment.success` with `data.status="settled"`, the PAYNEX transaction ID, provider payment ID, exact integer `amount_minor`, and matching currency. It is idempotent by provider event ID and only then marks the transaction verified and fulfils an attached offer.
+
+This is an adapter contract, not an existing bank connection. A bank/PSP must agree to send this exact contract or an adapter must be written for its official API/webhook. A UPI intent, QR scan, screenshot, SMS, email, or return-to-app is not settlement proof. Do not configure a secret or call this endpoint as though a bank connection exists unless an authorised partner has supplied the signing arrangement.
+
+## Subscription lifecycle
+
+Verified renewal purchases for the same merchant, offer and customer identity extend from the latest unexpired subscription end date instead of starting overlapping periods. Merchants can cancel active subscriptions using `POST /api/v1/subscriptions/:id/cancel`; cancellation revokes entitlement immediately. This does not create a UPI AutoPay mandate or automatically charge a renewal. Each renewal still needs a new payment and authoritative verification.

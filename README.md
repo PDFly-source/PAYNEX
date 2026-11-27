@@ -89,3 +89,12 @@ Public self-service registration is intentionally not enabled. New merchant reco
 5. Verify the merchant status and API-key row in D1 before delivering the one-time plaintext key through an approved secret-delivery channel.
 
 Both scripts only print SQL; neither connects to or mutates D1 automatically. Treat the one-time API key as a secret. If approval SQL does not change the pending row, no key is inserted; do not deliver the printed key unless D1 verification confirms successful activation and key creation. This is an operator workflow, not a substitute for a formal KYC provider, sanctions screening, legal review, or production compliance controls.
+
+## Admin merchant control center
+
+A separate restricted admin UI is available at `/admin.html`. It is protected by the Worker secret `ADMIN_API_TOKEN`, sent as `x-admin-token` only while the page remains open. The UI keeps the token in tab memory and clears it on disconnect; do not share the token or use the admin page on untrusted devices.
+
+Configure a strong, randomly generated secret using an authorised Cloudflare account:
+`npx wrangler secret put ADMIN_API_TOKEN --config worker/wrangler.toml`
+
+The admin API is disabled with HTTP 503 until this secret exists. Admin endpoints support listing pending/active/suspended merchants, approving a pending merchant (which activates it and creates a one-time API key), suspending an active merchant, and reactivating a suspended merchant. Status transitions are conditional and recorded in merchant audit history. Deliver a newly issued key only through an approved secret-delivery channel and verify the merchant's KYC/business review before approval. The admin token is a shared bearer secret; production deployments should additionally restrict access through Cloudflare Access or an equivalent identity-aware gateway and rotate the token periodically.

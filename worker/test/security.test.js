@@ -162,3 +162,19 @@ test("merchant approval is conditional, audited and issues only hashed API keys"
   assert.match(script, /BEGIN IMMEDIATE/);
   assert.match(script, /COMMIT/);
 });
+
+test("audit log API is authenticated, merchant-scoped and bounded", () => {
+  const route = source.slice(source.indexOf('/api/v1/audit-logs'), source.indexOf('/api/v1/audit-logs') + 1500);
+  assert.match(route, /authenticate\(request, env\)/);
+  assert.match(route, /WHERE merchant_id=\?/);
+  assert.match(route, /limitRaw > 100/);
+  assert.match(route, /offsetRaw > 10000/);
+  assert.match(route, /ORDER BY created_at DESC,id DESC/);
+});
+
+test("dashboard renders merchant security activity history", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+  assert.match(dashboard, /id="refreshAudit"/);
+  assert.match(dashboard, /api\("\/api\/v1\/audit-logs\?limit=30"\)/);
+  assert.match(dashboard, /function renderAudit/);
+});

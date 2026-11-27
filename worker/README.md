@@ -86,3 +86,9 @@ npx wrangler d1 execute paynex-db --remote --file=./migrations/0004_api_rate_lim
 ```
 
 The Worker uses an atomic D1 counter keyed by a SHA-256 hash of the client IP and route class. Current limits are 120 API requests per IP per 60-second window and 20 payment-initiation requests per IP per 60-second window. Exceeded requests receive HTTP 429 and a `Retry-After` header. The counters are stored as hashes rather than raw IP addresses. The current implementation is a per-IP fixed-window abuse control, not a substitute for account-level quotas, bot detection, or a dedicated edge rate-limiting product. During migration rollout, D1 errors fail open to avoid taking the collection API offline; monitor D1 errors and confirm the migration is applied before treating rate limiting as active.
+
+## Transaction filtering and analytics API
+
+Authenticated merchants can filter `GET /api/v1/transactions` with optional `from=YYYY-MM-DD` and `to=YYYY-MM-DD` inclusive date parameters, alongside the existing status, search, and pagination parameters. Invalid calendar dates, reversed ranges, and ranges longer than 367 calendar days are rejected.
+
+`GET /api/v1/analytics` accepts the same optional date parameters and returns daily transaction counts/verified volume, verified totals grouped by currency, and status breakdowns. All queries are scoped to the authenticated merchant. Monetary values are in the smallest currency unit and must not be summed across currencies.

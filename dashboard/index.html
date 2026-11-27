@@ -166,7 +166,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderKeys(keys.api_keys||[]);
    renderAudit(audit.audit_logs||[]);
    renderWebhooks(webhooks.webhooks||[]);
-   renderWebhookDeliveries(deliveries.deliveries||[]);\n   renderOffers(offers.offers||[]);\n   renderSubscriptions(subscriptions.subscriptions||[]);\n   renderPurchases(purchases.purchases||[]);
+   renderWebhookDeliveries(deliveries.deliveries||[]);
+   renderOffers(offers.offers||[]);
+   renderSubscriptions(subscriptions.subscriptions||[]);
+   renderPurchases(purchases.purchases||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }

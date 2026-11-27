@@ -108,7 +108,7 @@ async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
   }
 }
 async function fulfillVerifiedTransaction(env, transactionId) {
- const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,o.id AS offer_id,o.kind,o.duration_days FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified' AND o.status='active'").bind(transactionId).first();
+ const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,f.status AS fulfillment_status,o.id AS offer_id,o.kind,o.duration_days FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified' AND o.status='active'").bind(transactionId).first();
  if (!row) return { fulfilled:false, reason:'no_active_offer' };
  if (row.kind === 'subscription' || row.kind === 'membership') {
   const days=Number(row.duration_days||0); if(!Number.isInteger(days)||days<1||days>3660) throw new Error('Invalid subscription duration');

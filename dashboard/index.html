@@ -75,7 +75,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     </article>
     <article class="card"><div class="metric-label">Offers</div><div id="offersList"><div class="empty">No offers yet.</div></div></article>
    </div>
-   <div class="analytics-grid" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article></div>
+   <div class="analytics-grid" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Refund requests</div><div id="refundsList"><div class="empty">None yet.</div></div></article></div>
   </section>
   
   <section class="section">
@@ -139,7 +139,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings]=await Promise.all([
+   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings,refunds]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
@@ -151,7 +151,8 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     api("/api/v1/offers").catch(()=>({offers:[]})),
     api("/api/v1/subscriptions").catch(()=>({subscriptions:[]})),
     api("/api/v1/purchases").catch(()=>({purchases:[]})),
-    api("/api/v1/bookings").catch(()=>({bookings:[]}))
+    api("/api/v1/bookings").catch(()=>({bookings:[]})),
+    api("/api/v1/refunds").catch(()=>({refunds:[]}))
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -172,11 +173,13 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderSubscriptions(subscriptions.subscriptions||[]);
    renderPurchases(purchases.purchases||[]);
    renderBookings(bookings.bookings||[]);
+   renderRefunds(refunds.refunds||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }
  function renderTransactions(rows){
-  $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+money(t.amount_minor,t.currency||"INR")+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td></tr>').join(""):'<tr><td colspan="6" class="empty">No transactions match these filters.</td></tr>';
+  $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+money(t.amount_minor,t.currency||"INR")+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td><td>'+(t.status==="verified"?'<button class="btn" data-refund="'+esc(t.id)+'">Request full refund</button>':'—')+'</td></tr>').join(""):'<tr><td colspan="7" class="empty">No transactions match these filters.</td></tr>';
+  $("transactions").querySelectorAll("[data-refund]").forEach(b=>b.addEventListener("click",async()=>{const reason=prompt("Why is a full refund requested?");if(!reason||!reason.trim())return;b.disabled=true;try{await api("/api/v1/refunds",{method:"POST",body:JSON.stringify({transaction_id:b.dataset.refund,reason:reason.trim()})});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
  }
  function renderLinks(rows){
   $("paymentLinks").innerHTML=rows.length?rows.map(link=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(link.title)+'</strong><br><small class="muted">'+money(link.amount_minor,link.currency)+' · '+esc(link.status)+' · '+esc(link.created_at)+'</small><br><small class="muted">/api/pay/'+esc(link.id)+'</small></div><div style="display:flex;gap:5px;flex-direction:column"><button class="btn" data-copy="'+esc("/checkout/"+link.id)+'">Copy path</button>'+(link.status==="active"?'<button class="btn" data-disable="'+esc(link.id)+'">Disable</button>':'')+'</div></div>').join(""):'<div class="empty">No payment links yet.</div>';
@@ -212,6 +215,9 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  function renderPurchases(rows){
   $("purchasesList").innerHTML=rows.length?rows.slice(0,20).map(x=>'<div class="currency-row"><div><strong>'+esc(x.kind)+' · '+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · '+esc(x.fulfilled_at||'')+'</small><br><small>'+esc(x.transaction_id.slice(0,8))+'</small></div>'+(x.kind==='digital_product'&&x.status==='review'?'<button class="btn" data-mark-delivered="'+esc(x.id)+'">Mark delivered</button>':'')+'</div>').join(''):'<div class="empty">No fulfilled purchases yet.</div>';
   $("purchasesList").querySelectorAll("[data-mark-delivered]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Confirm you have delivered this digital product to the customer?"))return;b.disabled=true;try{await api("/api/v1/purchases/"+encodeURIComponent(b.dataset.markDelivered)+"/mark-delivered",{method:"POST"});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
+ }
+ function renderRefunds(rows){
+  $("refundsList").innerHTML=rows.length?rows.map(r=>'<div class="currency-row"><div><strong>'+money(r.amount_minor,r.currency)+' · '+esc(r.status)+'</strong><br><small class="muted">'+esc(r.transaction_id.slice(0,8))+' · '+esc(r.reason)+'</small></div></div>').join(''):'<div class="empty">No refund requests yet.</div>';
  }
  function renderBookings(rows){
   $("bookingsList").innerHTML=rows.length?rows.map(x=>'<div class="currency-row"><div><strong>'+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · '+esc(x.created_at)+'</small><br><small class="muted">'+esc(x.transaction_id.slice(0,8))+'</small></div><div style="display:flex;gap:6px">'+(x.status==='pending_schedule'?'<button class="btn" data-booking-confirm="'+esc(x.id)+'">Confirm</button>':'')+(x.status!=='cancelled'?'<button class="btn" data-booking-cancel="'+esc(x.id)+'">Cancel</button>':'')+'</div></div>').join(''):'<div class="empty">No paid bookings yet.</div>';

@@ -71,10 +71,13 @@ export default {
         if (idempotencyKey && (idempotencyKey.length > 200 || !/^[\\x21-\\x7E]+$/.test(idempotencyKey))) {
           return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
         }
-        if (idempotencyKey) {
+        const idempotencyRecordKey = idempotencyKey
+          ? await sha256(row.merchant_id + ":" + idempotencyKey)
+          : null;
+        if (idempotencyRecordKey) {
           const prior = await env.DB.prepare(
             "SELECT response_json FROM idempotency_keys WHERE key=? AND merchant_id=?"
-          ).bind(idempotencyKey, row.merchant_id).first();
+          ).bind(idempotencyRecordKey, row.merchant_id).first();
           if (prior) return json(JSON.parse(prior.response_json), 200, origin);
         }
         const transactionId = makeId();
@@ -94,10 +97,10 @@ export default {
           upi_intent: upiIntent,
           message: "Opening a UPI app or returning from it does not confirm payment."
         };
-        if (idempotencyKey) {
+        if (idempotencyRecordKey) {
           await env.DB.prepare(
             "INSERT INTO idempotency_keys (key,merchant_id,response_json) VALUES (?,?,?)"
-          ).bind(idempotencyKey, row.merchant_id, JSON.stringify(responseBody)).run();
+          ).bind(idempotencyRecordKey, row.merchant_id, JSON.stringify(responseBody)).run();
         }
         return json(responseBody, 201, origin);
       }

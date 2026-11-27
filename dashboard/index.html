@@ -65,6 +65,20 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
   </section>
   <section class="section">
+   <div class="section-head"><h2>Universal offers & subscriptions</h2><button class="btn" id="refreshOffers">↻ Refresh offers</button></div>
+   <div class="analytics-grid">
+    <article class="card"><div class="metric-label">Create offer / subscription pack</div>
+     <label class="metric-label" for="offerTitle">Offer name</label><input class="field" id="offerTitle" maxlength="120" placeholder="Basic Pack" style="width:100%;margin:6px 0">
+     <label class="metric-label" for="offerKind">Purchase type</label><select class="field" id="offerKind" style="width:100%;margin:6px 0"><option value="subscription">Subscription</option><option value="product">One-time product</option><option value="digital_product">Digital product</option><option value="booking">Booking</option><option value="wallet_topup">Wallet top-up</option><option value="membership">Membership</option><option value="donation">Donation</option><option value="invoice">Invoice</option><option value="custom">Custom payment</option></select>
+     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><label class="metric-label" for="offerAmount">Price (₹)</label><input class="field" id="offerAmount" type="number" min=".01" step=".01" placeholder="69" style="width:100%;margin-top:6px"></div><div><label class="metric-label" for="offerDays">Duration (days)</label><input class="field" id="offerDays" type="number" min="1" max="3660" value="30" style="width:100%;margin-top:6px"></div></div>
+     <button class="btn primary" id="createOffer" style="margin-top:12px">＋ Create offer & checkout</button><div class="error" id="offerError"></div><div id="createdOffer" class="muted" style="margin-top:8px;overflow-wrap:anywhere"></div><small class="muted">PAYNEX platform fee: 0%. Access activates only after verified payment.</small>
+    </article>
+    <article class="card"><div class="metric-label">Offers</div><div id="offersList"><div class="empty">No offers yet.</div></div></article>
+   </div>
+   <div class="analytics-grid" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article></div>
+  </section>
+  
+  <section class="section">
    <div class="section-head"><h2>API key management</h2><button class="btn" id="refreshKeys">↻ Refresh keys</button></div>
    <div class="analytics-grid">
     <article class="card">
@@ -133,7 +147,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     api("/api/v1/api-keys"),
     api("/api/v1/audit-logs?limit=30"),
     api("/api/v1/webhooks"),
-    api("/api/v1/webhook-deliveries?limit=20")
+    api("/api/v1/webhook-deliveries?limit=20"),
+    api("/api/v1/offers").catch(()=>({offers:[]})),
+    api("/api/v1/subscriptions").catch(()=>({subscriptions:[]})),
+    api("/api/v1/purchases").catch(()=>({purchases:[]}))
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);

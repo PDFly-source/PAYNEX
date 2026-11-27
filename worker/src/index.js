@@ -108,7 +108,7 @@ async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
   }
 }
 async function fulfillVerifiedTransaction(env, transactionId) {
- const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,f.status AS fulfillment_status,o.id AS offer_id,o.kind,o.duration_days FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified' AND o.status='active'").bind(transactionId).first();
+ const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,f.status AS fulfillment_status,o.id AS offer_id,o.kind,o.duration_days FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified'").bind(transactionId).first();
  if (!row) return { fulfilled:false, reason:'no_active_offer' };
  if (row.kind === 'subscription' || row.kind === 'membership') {
   const days=Number(row.duration_days||0); if(!Number.isInteger(days)||days<1||days>3660) throw new Error('Invalid subscription duration');
@@ -478,8 +478,23 @@ export default {
       if (request.method === "GET" && url.pathname === "/api/v1/subscriptions") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
-        const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,CASE WHEN status='active' AND expires_at<=datetime('now') THEN 'expired' ELSE status END AS status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({subscriptions:rows.results || []},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/customer-entitlements") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const customerRef = String(url.searchParams.get("customer_ref") || "").trim().slice(0,120);
+        const customerEmail = String(url.searchParams.get("customer_email") || "").trim().slice(0,254);
+        if (!customerRef && !customerEmail) return json({error:"customer_ref or customer_email is required"},400,origin);
+        const clauses = ["merchant_id=?","status='active'","expires_at>datetime('now')"];
+        const binds = [merchantId];
+        const identity = [];
+        if (customerRef) { identity.push("customer_ref=?"); binds.push(customerRef); }
+        if (customerEmail) { identity.push("customer_email=?"); binds.push(customerEmail); }
+        clauses.push("(" + identity.join(" OR ") + ")");
+        const rows = await env.DB.prepare("SELECT id,offer_id,starts_at,expires_at FROM subscriptions WHERE " + clauses.join(" AND ") + " ORDER BY expires_at DESC").bind(...binds).all();
+        return json({entitlements:rows.results || [],active_subscription_count:(rows.results || []).length},200,origin);
       }
       if (request.method === "GET" && url.pathname === "/api/v1/purchases") {
         const merchantId = await authenticate(request, env);

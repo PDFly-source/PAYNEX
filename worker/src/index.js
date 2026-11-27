@@ -135,14 +135,6 @@ export default {
         ).bind(...binds, limit, offset).all();
         return json({ transactions: rows.results || [], pagination: { total: count?.total || 0, limit, offset, has_more: offset + limit < (count?.total || 0) } }, 200, origin);
       }
-
-        const merchantId = await authenticate(request, env);
-        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
-        const rows = await env.DB.prepare(
-          "SELECT id,payment_link_id,amount_minor,currency,status,method,verification_source,created_at,updated_at FROM transactions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100"
-        ).bind(merchantId).all();
-        return json({ transactions: rows.results || [] }, 200, origin);
-      }
       return json({ error: "Not found" }, 404, origin);
     } catch {
       return json({ error: "Internal server error", request_id: makeId() }, 500, origin);

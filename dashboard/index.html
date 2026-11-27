@@ -78,7 +78,19 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
   </section>
   <section class="section">
-   <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
+   <section class="section">
+   <div class="section-head"><h2>Webhook management</h2><button class="btn" id="refreshWebhooks">↻ Refresh webhooks</button></div>
+   <div class="analytics-grid">
+    <article class="card"><div class="metric-label">Register HTTPS endpoint</div>
+     <label class="metric-label" for="webhookUrl">Endpoint URL</label><input class="field" id="webhookUrl" type="url" maxlength="500" placeholder="https://your-domain.example/webhook" style="width:100%;margin:6px 0 10px">
+     <button class="btn primary" id="createWebhook">Create endpoint</button><div class="muted" style="font-size:12px;margin-top:10px">Only HTTPS hosts allowlisted by PAYNEX can be registered. Signing secret is shown once.</div><div class="error" id="webhookError"></div>
+     <div id="webhookSecretBox" class="notice hidden"><strong>Webhook signing secret — copy now</strong><p id="webhookSecret"></p><button class="btn" id="copyWebhookSecret">Copy secret</button></div>
+    </article>
+    <article class="card"><div class="metric-label">Registered endpoints</div><div id="webhookEndpoints"><div class="empty">Connect to load endpoints.</div></div></article>
+   </div>
+   <article class="card section"><div class="section-head"><h3>Recent deliveries</h3><button class="btn" id="refreshDeliveries">↻ Refresh deliveries</button></div><div id="webhookDeliveries"><div class="empty">Connect to load deliveries.</div></div></article>
+  </section>
+  <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
    <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
   </section>
   <section class="section">
@@ -113,13 +125,15 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links,keys,audit]=await Promise.all([
+   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
     api("/api/v1/payment-links"),
     api("/api/v1/api-keys"),
-    api("/api/v1/audit-logs?limit=30")
+    api("/api/v1/audit-logs?limit=30"),
+    api("/api/v1/webhooks"),
+    api("/api/v1/webhook-deliveries?limit=20")
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -134,6 +148,8 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderLinks(links.payment_links||[]);
    renderKeys(keys.api_keys||[]);
    renderAudit(audit.audit_logs||[]);
+   renderWebhooks(webhooks.webhooks||[]);
+   renderWebhookDeliveries(deliveries.deliveries||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }
@@ -177,6 +193,24 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   }catch(e){error("keyError",e.message)}
   finally{$("createKey").disabled=false;}
  }
+ function renderWebhooks(rows){
+  $("webhookEndpoints").innerHTML=rows.length?rows.map(w=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(w.url)+'</strong><br><small class="muted">'+(w.enabled?'Enabled':'Disabled')+' · '+esc(w.created_at||'')+'</small></div>'+(w.enabled?'<button class="btn" data-disable-webhook="'+esc(w.id)+'">Disable</button>':'<span class="muted">Disabled</span>')+'</div>').join(""):'<div class="empty">No webhook endpoints registered.</div>';
+  $("webhookEndpoints").querySelectorAll("[data-disable-webhook]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this endpoint? Queued deliveries will be stopped."))return;b.disabled=true;try{await api("/api/v1/webhooks/"+encodeURIComponent(b.dataset.disableWebhook)+"/disable",{method:"POST"});await refreshWebhooks()}catch(e){error("webhookError",e.message);b.disabled=false}}));
+ }
+ function renderWebhookDeliveries(rows){
+  $("webhookDeliveries").innerHTML=rows.length?rows.map(d=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(d.event_type)+'</strong> · '+esc(d.status)+'<br><small class="muted">'+esc(d.url)+' · '+esc(d.created_at||'')+' · Attempts: '+esc(d.attempts)+' · HTTP: '+esc(d.last_response_code??'—')+'</small></div>'+(d.status==="failed"&&d.endpoint_enabled?'<button class="btn" data-retry-delivery="'+esc(d.id)+'">Retry</button>':'')+'</div>').join(""):'<div class="empty">No webhook deliveries yet.</div>';
+  $("webhookDeliveries").querySelectorAll("[data-retry-delivery]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{await api("/api/v1/webhook-deliveries/"+encodeURIComponent(b.dataset.retryDelivery)+"/retry",{method:"POST"});await refreshDeliveries()}catch(e){error("webhookError",e.message);b.disabled=false}}));
+ }
+ async function refreshWebhooks(){try{const data=await api("/api/v1/webhooks");renderWebhooks(data.webhooks||[])}catch(e){error("webhookError",e.message)}}
+ async function refreshDeliveries(){try{const data=await api("/api/v1/webhook-deliveries?limit=20");renderWebhookDeliveries(data.deliveries||[])}catch(e){error("webhookError",e.message)}}
+ async function createWebhook(){
+  error("webhookError","");$("webhookSecretBox").classList.add("hidden");const url=$("webhookUrl").value.trim();
+  if(!url){error("webhookError","Enter an HTTPS endpoint URL.");return}
+  $("createWebhook").disabled=true;
+  try{const data=await api("/api/v1/webhooks",{method:"POST",body:JSON.stringify({url})});$("webhookSecret").textContent=data.signing_secret;$("webhookSecretBox").classList.remove("hidden");$("webhookUrl").value="";await refreshWebhooks()}
+  catch(e){error("webhookError",e.message)}
+  finally{$("createWebhook").disabled=false}
+ }
  function renderAudit(rows){
   $("auditLogs").innerHTML=rows.length?rows.map(item=>'<div class="currency-row"><div style="min-width:0"><strong>'+esc(item.action)+'</strong><br><small class="muted">'+esc(item.resource_type||"event")+' · '+esc(item.resource_id||"—")+'</small></div><small class="muted">'+esc(item.created_at||"")+'</small></div>').join(""):'<div class="empty">No security activity recorded yet.</div>';
  }
@@ -202,6 +236,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("loadLinks").addEventListener("click",load);
  $("refreshKeys").addEventListener("click",load);
  $("refreshAudit").addEventListener("click",load);
+ $("refreshWebhooks").addEventListener("click",refreshWebhooks);
+ $("refreshDeliveries").addEventListener("click",refreshDeliveries);
+ $("createWebhook").addEventListener("click",createWebhook);
+ $("copyWebhookSecret").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("webhookSecret").textContent);$("copyWebhookSecret").textContent="Copied"}catch{$("copyWebhookSecret").textContent="Copy unavailable"}});
  $("createKey").addEventListener("click",createApiKey);
  $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("newKey").textContent);$("copyKey").textContent="Copied";}catch{$("copyKey").textContent="Copy unavailable";}});
  $("createLink").addEventListener("click",createPaymentLink);

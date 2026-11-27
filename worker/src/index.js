@@ -27,6 +27,16 @@ async function authenticate(request, env) {
   }
   return row?.merchant_id || null;
 }
+async function encryptSecret(value, masterKey) {
+  if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(masterKey));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value)));
+  const packed = new Uint8Array(iv.length + encrypted.length);
+  packed.set(iv); packed.set(encrypted, iv.length);
+  return btoa(String.fromCharCode(...packed));
+}
 function corsOrigin(request, env) {
   const origin = request.headers.get("origin") || "*";
   const configured = env.CORS_ORIGIN || "*";
@@ -114,6 +124,32 @@ export default {
           "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'payment_link',?)"
         ).bind(makeId(), merchantId, "payment_link.disabled", linkId).run();
         return json({ id: linkId, status: "disabled" }, 200, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/webhooks") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const body = await request.json();
+        let target;
+        try { target = new URL(String(body.url || "")); } catch { return json({ error: "A valid HTTPS webhook URL is required" }, 400, origin); }
+        if (target.protocol !== "https:" || target.username || target.password || target.hostname === "localhost" || target.hostname.endsWith(".local")) {
+          return json({ error: "Webhook URL must use HTTPS and cannot contain credentials or local hostnames" }, 400, origin);
+        }
+        const endpointId = makeId();
+        const secretBytes = crypto.getRandomValues(new Uint8Array(32));
+        const secret = "pn_whsec_" + btoa(String.fromCharCode(...secretBytes)).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
+        const secretHash = await sha256(secret);
+        const encryptedSecret = await encryptSecret(secret, env.WEBHOOK_ENCRYPTION_KEY);
+        await env.DB.prepare("INSERT INTO webhook_endpoints (id,merchant_id,url,secret_hash,secret_encrypted,enabled) VALUES (?,?,?,?,?,1)")
+          .bind(endpointId, merchantId, target.toString(), secretHash, encryptedSecret).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'webhook_endpoint',?)")
+          .bind(makeId(), merchantId, "webhook.created", endpointId).run();
+        return json({ id: endpointId, url: target.toString(), enabled: true, signing_secret: secret, warning: "Copy the signing secret now. It will not be returned again." }, 201, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/webhooks") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const rows = await env.DB.prepare("SELECT id,url,enabled,created_at FROM webhook_endpoints WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
+        return json({ webhooks: rows.results || [] }, 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/api/v1/transactions") {
         const merchantId = await authenticate(request, env);

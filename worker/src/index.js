@@ -265,6 +265,24 @@ export default {
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
+        if (request.method === "GET" && url.pathname === "/api/admin/refunds") {
+          const status=url.searchParams.get("status") || "requested";
+          if(!["requested","approved_waiting_provider","rejected","settled"].includes(status)) return json({error:"Invalid refund status"},400,origin);
+          const rows=await env.DB.prepare("SELECT r.id,r.transaction_id,r.merchant_id,m.business_name,r.amount_minor,r.currency,r.reason,r.status,r.provider_refund_id,r.created_at,r.updated_at FROM refund_requests r JOIN merchants m ON m.id=r.merchant_id WHERE r.status=? ORDER BY r.created_at ASC LIMIT 100").bind(status).all();
+          return json({refunds:rows.results || []},200,origin);
+        }
+        const refundDecision=url.pathname.match(/^\\/api\\/admin\\/refunds\\/([0-9a-f-]{36})\\/(approve|reject)$/i);
+        if(request.method==="POST" && refundDecision){
+          const [,refundId,action]=refundDecision;
+          const body=await request.json().catch(()=>({}));
+          const reason=String(body.reason || "").trim().slice(0,300);
+          const next=action==="approve"?"approved_waiting_provider":"rejected";
+          const result=await env.DB.prepare("UPDATE refund_requests SET status=?,reviewed_by='admin',review_reason=?,updated_at=datetime('now') WHERE id=? AND status='requested'").bind(next,reason || null,refundId).run();
+          if(!result.meta?.changes) return json({error:"Refund request not found or already reviewed"},409,origin);
+          const refund=await env.DB.prepare("SELECT merchant_id,transaction_id FROM refund_requests WHERE id=?").bind(refundId).first();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'refund',?,?)").bind(makeId(),refund.merchant_id,"refund."+action,refundId,JSON.stringify({reason:reason || null})).run();
+          return json({id:refundId,status:next,provider_execution_required:action==="approve"},200,origin);
+        }
         return json({ error: "Admin route not found" }, 404, origin);
       }
       if (request.method === "POST" && url.pathname === "/api/providers/upi-partner/webhook") {
@@ -279,19 +297,41 @@ export default {
         const eventId=request.headers.get("x-paynex-bank-event-id") || "";
         const payment=payload.data || {};
         const transactionId=String(payment.transaction_id || "");
-        const providerReference=String(payment.payment_id || "");
-        if(!eventId || eventId.length>200 || payload.event!=="payment.success" || payment.status!=="settled" || !transactionId || !providerReference || !Number.isSafeInteger(payment.amount_minor) || typeof payment.currency!=="string") return json({error:"Expected a settled payment.success event with transaction, payment ID, amount and currency"},400,origin);
+        if(!eventId || eventId.length>200 || !transactionId || !Number.isSafeInteger(payment.amount_minor) || typeof payment.currency!=="string") return json({error:"Invalid signed payment event envelope"},400,origin);
         const prior=await env.DB.prepare("SELECT provider_event_id FROM provider_events WHERE provider='upi_partner' AND provider_event_id=?").bind(eventId).first();
+        if(prior) return json({received:true,duplicate:true},200,origin);
+        if(payload.event==="refund.success" && payment.status==="settled"){
+          const refundId=String(payment.refund_id || "");
+          if(!refundId) return json({error:"Settled refund event requires refund_id"},400,origin);
+          const tx=await env.DB.prepare("SELECT id,amount_minor,currency,status FROM transactions WHERE id=?").bind(transactionId).first();
+          if(!tx) return json({error:"PAYNEX transaction not found"},404,origin);
+          if(tx.amount_minor!==payment.amount_minor || tx.currency!==payment.currency) return json({error:"Bank/PSP refund amount or currency mismatch; only full refunds are supported"},409,origin);
+          const refund=await env.DB.prepare("SELECT id,status FROM refund_requests WHERE transaction_id=? AND merchant_id=(SELECT merchant_id FROM transactions WHERE id=?)").bind(transactionId,transactionId).first();
+          if(!refund || refund.status!=="approved_waiting_provider" || tx.status!=="verified") return json({error:"Refund was not approved or transaction is not refundable"},409,origin);
+          const changed=await env.DB.batch([
+            env.DB.prepare("UPDATE transactions SET status='refunded',updated_at=datetime('now') WHERE id=? AND status='verified'").bind(transactionId),
+            env.DB.prepare("UPDATE refund_requests SET status='settled',provider_refund_id=?,settled_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='approved_waiting_provider'").bind(refundId,refund.id),
+            env.DB.prepare("UPDATE purchase_records SET status='refunded',fulfilled_at=NULL WHERE transaction_id=?").bind(transactionId),
+            env.DB.prepare("UPDATE subscriptions SET status='cancelled' WHERE transaction_id=? AND status='active'").bind(transactionId),
+            env.DB.prepare("UPDATE booking_reservations SET status='cancelled',updated_at=datetime('now') WHERE transaction_id=? AND status IN ('pending_schedule','confirmed')").bind(transactionId),
+            env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId)
+          ]);
+          if(changed[0]?.meta?.changes!==1 || changed[1]?.meta?.changes!==1) return json({error:"Refund state changed during settlement processing"},409,origin);
+          await enqueueVerifiedTransactionEvent(env,transactionId,"payment.refunded");
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) SELECT ?,merchant_id,'provider','refund.settled','refund',? FROM transactions WHERE id=?").bind(makeId(),refund.id,transactionId).run();
+          return json({received:true,transaction_id:transactionId,status:"refunded"},200,origin);
+        }
+        if(payload.event!=="payment.success" || payment.status!=="settled" || !payment.payment_id) return json({error:"Expected a settled payment.success or refund.success event"},400,origin);
+        const providerReference=String(payment.payment_id);
         const tx=await env.DB.prepare("SELECT id,amount_minor,currency,status,provider_reference FROM transactions WHERE id=?").bind(transactionId).first();
         if(!tx) return json({error:"PAYNEX transaction not found"},404,origin);
         if(tx.amount_minor!==payment.amount_minor || tx.currency!==payment.currency) return json({error:"Bank/PSP amount or currency mismatch"},409,origin);
         if(tx.status==="verified" && tx.provider_reference===providerReference){
           const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
-          if(!prior) await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
+          await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
           await enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded");
           return json({received:true,duplicate:true,fulfillment},200,origin);
         }
-        if(prior) return json({received:true,duplicate:true},200,origin);
         if(tx.status!=="pending" || tx.provider_reference && tx.provider_reference!==providerReference) return json({error:"Transaction is not eligible for verification"},409,origin);
         const updated=await env.DB.prepare("UPDATE transactions SET status='verified',method='upi_partner',provider_reference=?,verification_source='authorised_upi_partner_webhook',verified_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending' AND amount_minor=? AND currency=?").bind(providerReference,transactionId,payment.amount_minor,payment.currency).run();
         if(!updated.meta?.changes) return json({error:"Transaction changed during verification"},409,origin);
@@ -431,6 +471,28 @@ export default {
           "SELECT id,actor,action,resource_type,resource_id,created_at FROM audit_logs WHERE merchant_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?"
         ).bind(merchantId, limitRaw, offsetRaw).all();
         return json({ audit_logs: rows.results || [], pagination: { limit: limitRaw, offset: offsetRaw, has_more: (rows.results || []).length === limitRaw } }, 200, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/refunds") {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows=await env.DB.prepare("SELECT id,transaction_id,amount_minor,currency,reason,status,provider_refund_id,review_reason,created_at,updated_at,settled_at FROM refund_requests WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({refunds:rows.results || [],note:"Approval is not a money movement; settlement is recorded only after the authorised partner confirms the refund."},200,origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/refunds") {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const body=await request.json().catch(()=>({}));
+        const transactionId=String(body.transaction_id || "");
+        const reason=String(body.reason || "").trim().slice(0,500);
+        if(!/^[0-9a-f-]{36}$/i.test(transactionId) || !reason) return json({error:"transaction_id and refund reason are required"},400,origin);
+        const tx=await env.DB.prepare("SELECT id,amount_minor,currency,status FROM transactions WHERE id=? AND merchant_id=?").bind(transactionId,merchantId).first();
+        if(!tx || tx.status!=="verified") return json({error:"Only verified merchant transactions can be refunded"},409,origin);
+        const id=makeId();
+        try{
+          await env.DB.prepare("INSERT INTO refund_requests (id,merchant_id,transaction_id,amount_minor,currency,reason,status) VALUES (?,?,?,?,?,?,'requested')").bind(id,merchantId,transactionId,tx.amount_minor,tx.currency,reason).run();
+        }catch{return json({error:"A refund request already exists or could not be created"},409,origin)}
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'refund',?)").bind(makeId(),merchantId,"refund.requested",id).run();
+        return json({id,transaction_id:transactionId,amount_minor:tx.amount_minor,currency:tx.currency,status:"requested",refund_type:"full"},201,origin);
       }
       if (request.method === "POST" && url.pathname === "/api/v1/offers") {
         const merchantId = await authenticate(request, env);

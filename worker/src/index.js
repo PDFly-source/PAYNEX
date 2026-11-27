@@ -68,7 +68,7 @@ export default {
         if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
         if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
         const idempotencyKey = request.headers.get("idempotency-key");
-        if (idempotencyKey && (idempotencyKey.length > 200 || !/^[\\x21-\\x7E]+$/.test(idempotencyKey))) {
+        if (idempotencyKey && (idempotencyKey.length > 200 || !/^[!-~]+$/.test(idempotencyKey))) {
           return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
         }
         const transactionId = makeId();
@@ -155,8 +155,18 @@ export default {
         const body = await request.json();
         let target;
         try { target = new URL(String(body.url || "")); } catch { return json({ error: "A valid HTTPS webhook URL is required" }, 400, origin); }
-        if (target.protocol !== "https:" || target.username || target.password || target.hostname === "localhost" || target.hostname.endsWith(".local")) {
-          return json({ error: "Webhook URL must use HTTPS and cannot contain credentials or local hostnames" }, 400, origin);
+        const allowedWebhookHosts = (env.WEBHOOK_ALLOWED_HOSTS || "")
+          .split(",").map(host => host.trim().toLowerCase()).filter(Boolean);
+        const targetHost = target.hostname.toLowerCase();
+        if (
+          target.protocol !== "https:" ||
+          target.username || target.password ||
+          target.port && target.port !== "443" ||
+          !allowedWebhookHosts.includes(targetHost)
+        ) {
+          return json({
+            error: "Webhook host is not allowed. Configure WEBHOOK_ALLOWED_HOSTS with exact, trusted HTTPS hostnames."
+          }, 400, origin);
         }
         const endpointId = makeId();
         const secretBytes = crypto.getRandomValues(new Uint8Array(32));

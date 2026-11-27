@@ -80,3 +80,13 @@ test("CORS preflight uses a bodyless 204 response", () => {
   assert.match(source, /access-control-max-age/);
   assert.match(source, /["\x27]?vary["\x27]?:\s*"Origin"/);
 });
+
+test("API routes enforce IP-based rate limits with stricter payment initiation limits", () => {
+  assert.match(source, /async function enforceRateLimit/);
+  assert.match(source, /cf-connecting-ip/);
+  assert.match(source, /payment-initiate/);
+  assert.match(source, /limit === 20|\? 20 : 120/);
+  assert.match(source, /INSERT INTO rate_limits/);
+  assert.match(source, /status: 429/);
+  assert.match(source, /"retry-after"/);
+});

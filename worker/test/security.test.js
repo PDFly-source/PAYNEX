@@ -144,3 +144,21 @@ test("dashboard API key controls support one-time creation and revocation", asyn
   assert.match(dashboard, /Copy this key now/);
   assert.match(dashboard, /api-keys\//);
 });
+
+test("merchant provisioning creates pending applications without API credentials", async () => {
+  const script = await readFile(new URL("../../scripts/provision-merchant.mjs", import.meta.url), "utf8");
+  assert.match(script, /'pending'/);
+  assert.doesNotMatch(script, /randomBytes|api_keys/);
+  assert.match(script, /approve-merchant\.mjs/);
+});
+
+test("merchant approval is conditional, audited and issues only hashed API keys", async () => {
+  const script = await readFile(new URL("../../scripts/approve-merchant.mjs", import.meta.url), "utf8");
+  assert.match(script, /PAYNEX_APPROVER/);
+  assert.match(script, /status='pending'/);
+  assert.match(script, /changes\(\)=1/);
+  assert.match(script, /createHash\("sha256"\)/);
+  assert.match(script, /merchant\.approved/);
+  assert.match(script, /BEGIN IMMEDIATE/);
+  assert.match(script, /COMMIT/);
+});

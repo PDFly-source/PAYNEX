@@ -1,0 +1,44 @@
+# PAYNEX Worker
+
+Cloudflare Workers API for the PAYNEX collection-only foundation.
+
+## Local development
+
+```bash
+npm install
+npx wrangler dev
+```
+
+## Deploy
+
+```bash
+npx wrangler deploy
+```
+
+The GitHub Actions workflow deploys this Worker on changes under `worker/**`. Configure the repository Actions secret `CLOUDFLARE_API_TOKEN` with a token scoped to the PAYNEX Cloudflare account and Workers Scripts:Edit.
+
+## Database
+
+Apply the schema to the configured D1 database:
+
+```bash
+npx wrangler d1 execute paynex-db --remote --file=./schema.sql
+```
+
+The schema is tracked in `schema.sql`. Run migrations deliberately; do not run destructive schema changes against production without a backup.
+
+## API endpoints
+
+- `GET /health`
+- `GET /api/pay/:linkId`
+- `POST /api/pay/:linkId/initiate`
+- `POST /api/v1/payment-links` (merchant API key required)
+- `GET /api/v1/transactions` (merchant API key required)
+
+## Current limitations
+
+There is no public merchant registration or API-key provisioning endpoint yet. The database has no seeded merchant credentials. An operator must provision a merchant and API-key hash securely before the authenticated merchant endpoints can be used.
+
+UPI intents are only payment initiation. The API intentionally keeps transactions in `pending`; no browser callback, screenshot, or UPI deep-link return can mark a transaction as paid. Integrate an authorised provider's signed server-to-server verification and reconciliation before any live payment use.
+
+Do not expose API keys in frontend JavaScript. Restrict CORS to known origins, add rate limits and abuse controls, and configure signed webhook delivery before production.

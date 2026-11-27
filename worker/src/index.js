@@ -37,6 +37,85 @@ async function encryptSecret(value, masterKey) {
   packed.set(iv); packed.set(encrypted, iv.length);
   return btoa(String.fromCharCode(...packed));
 }
+async function decryptSecret(value, masterKey) {
+  if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(masterKey));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  const packed = Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
+  const iv = packed.slice(0, 12);
+  const ciphertext = packed.slice(12);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  return new TextDecoder().decode(plain);
+}
+async function signWebhook(secret, timestamp, body) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + body)));
+  return [...signature].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function deliverWebhookBatch(env) {
+  const maxAttempts = 8;
+  const batch = await env.DB.prepare(
+    "SELECT d.id AS delivery_id,d.event_type,d.attempts,t.id AS transaction_id,t.merchant_id,t.amount_minor,t.currency,t.status,t.payment_link_id,t.created_at AS transaction_created,e.id AS endpoint_id,e.url,e.secret_encrypted FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id=d.endpoint_id JOIN transactions t ON t.id=d.transaction_id WHERE d.status='queued' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= datetime('now')) AND e.enabled=1 AND d.attempts < ? ORDER BY d.created_at ASC LIMIT 20"
+  ).bind(maxAttempts).all();
+  const allowedHosts = (env.WEBHOOK_ALLOWED_HOSTS || "").split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+  for (const item of batch.results || []) {
+    const attempt = item.attempts + 1;
+    let responseCode = null;
+    let delivered = false;
+    try {
+      const target = new URL(item.url);
+      if (target.protocol !== "https:" || target.username || target.password || (target.port && target.port !== "443") || !allowedHosts.includes(target.hostname.toLowerCase())) {
+        throw new Error("Webhook destination is not on the configured HTTPS host allowlist");
+      }
+      const secret = await decryptSecret(item.secret_encrypted, env.WEBHOOK_ENCRYPTION_KEY);
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const event = {
+        id: item.delivery_id,
+        type: item.event_type,
+        created_at: item.transaction_created,
+        data: {
+          transaction_id: item.transaction_id,
+          merchant_id: item.merchant_id,
+          payment_link_id: item.payment_link_id,
+          amount_minor: item.amount_minor,
+          currency: item.currency,
+          status: item.status
+        }
+      };
+      const body = JSON.stringify(event);
+      const signature = await signWebhook(secret, timestamp, body);
+      const response = await fetch(target.toString(), {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "PAYNEX-Webhooks/1.0",
+          "x-paynex-event": item.event_type,
+          "x-paynex-delivery": item.delivery_id,
+          "x-paynex-timestamp": timestamp,
+          "x-paynex-signature": "v1=" + signature
+        },
+        body,
+        signal: AbortSignal.timeout(10000)
+      });
+      responseCode = response.status;
+      delivered = response.status >= 200 && response.status < 300;
+    } catch {
+      delivered = false;
+    }
+    if (delivered) {
+      await env.DB.prepare("UPDATE webhook_deliveries SET status='delivered',attempts=?,last_response_code=?,next_attempt_at=NULL WHERE id=? AND status='queued'")
+        .bind(attempt, responseCode, item.delivery_id).run();
+    } else if (attempt >= maxAttempts) {
+      await env.DB.prepare("UPDATE webhook_deliveries SET status='failed',attempts=?,last_response_code=?,next_attempt_at=NULL WHERE id=? AND status='queued'")
+        .bind(attempt, responseCode, item.delivery_id).run();
+    } else {
+      const delaySeconds = Math.min(3600, 30 * (2 ** (attempt - 1)));
+      await env.DB.prepare("UPDATE webhook_deliveries SET attempts=?,last_response_code=?,next_attempt_at=datetime('now', ?) WHERE id=? AND status='queued'")
+        .bind(attempt, responseCode, "+" + delaySeconds + " seconds", item.delivery_id).run();
+    }
+  }
+}
 function corsOrigin(request, env) {
   const origin = request.headers.get("origin") || "*";
   const configured = env.CORS_ORIGIN || "*";
@@ -209,5 +288,8 @@ export default {
     } catch {
       return json({ error: "Internal server error", request_id: makeId() }, 500, origin);
     }
+  },
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(deliverWebhookBatch(env));
   }
 };

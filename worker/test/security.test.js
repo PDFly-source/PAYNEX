@@ -21,6 +21,8 @@ test("webhook signing secrets are encrypted before persistence", () => {
   assert.match(source, /encryptSecret\(secret, env\.WEBHOOK_ENCRYPTION_KEY\)/);
   assert.match(source, /secret_encrypted/);
   assert.match(source, /AES-GCM/);
+  assert.match(source, /WEBHOOK_ALLOWED_HOSTS/);
+  assert.match(source, /allowedWebhookHosts\.includes\(targetHost\)/);
 });
 
 test("merchant-owned resources are scoped by authenticated merchant id", () => {

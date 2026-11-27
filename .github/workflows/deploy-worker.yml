@@ -6,6 +6,7 @@ on:
     paths:
       - "worker/**"
       - "dashboard/**"
+      - "scripts/**"
       - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
 
@@ -17,8 +18,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check Worker JavaScript syntax
-        run: node --check worker/src/index.js
+      - name: Check Worker and onboarding script syntax
+        run: |
+          node --check worker/src/index.js
+          node --check scripts/provision-merchant.mjs
+          node --check scripts/approve-merchant.mjs
       - name: Install Worker dependencies
         working-directory: worker
         run: npm install

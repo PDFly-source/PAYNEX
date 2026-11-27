@@ -117,6 +117,7 @@ The hosted checkout and merchant subscription dashboard are implemented. This is
 ```sh
 npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_offers_and_fulfillment.sql
 npx wrangler d1 execute paynex-db --remote --file=./migrations/0006_booking_and_provider_reference.sql
+npx wrangler d1 execute paynex-db --remote --file=./migrations/0007_refund_requests.sql
 ```
 
 - `GET /api/v1/customer-entitlements?customer_ref=...` (or `customer_email=...`) — returns only unexpired active subscriptions belonging to the authenticated merchant. Use this server-side to gate access; never trust a browser-only success flag.
@@ -138,7 +139,7 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - Paid bookings create a `pending_schedule` reservation. Merchants can list them at `GET /api/v1/bookings`, confirm via `POST /api/v1/bookings/:id/confirm`, or cancel via `POST /api/v1/bookings/:id/cancel`.
 - Wallet top-ups and digital products are deliberately placed into `review` after payment verification. PAYNEX does not create stored-value balances or claim digital content was delivered. Wallet crediting requires a legally appropriate structure and ledger; digital delivery requires a merchant-configured secure asset/delivery integration.
 - A unique partial index prevents reuse of a non-empty provider payment reference for the same payment method.
-- Apply migration `migrations/0006_booking_and_provider_reference.sql` to existing D1 databases. It has been applied to the configured production database.
+- Apply migration `migrations/0006_booking_and_provider_reference.sql` to existing D1 databases. It has been applied to the configured production database. Apply `migrations/0007_refund_requests.sql` to enable refund requests.
 
 - After the merchant has actually delivered a digital product through their own secure delivery channel, they can confirm it with `POST /api/v1/purchases/:id/mark-delivered`. The operation is merchant-scoped, only applies to digital-product review records, and is audited. PAYNEX does not host or expose the digital asset itself.
 

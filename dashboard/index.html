@@ -65,6 +65,19 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
   </section>
   <section class="section">
+   <div class="section-head"><h2>API key management</h2><button class="btn" id="refreshKeys">↻ Refresh keys</button></div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Create a new secret key</div>
+     <label class="metric-label" for="keyLabel">Key label</label><input class="field" id="keyLabel" maxlength="80" placeholder="Production integration" style="width:100%;margin:7px 0 12px">
+     <button class="btn primary" id="createKey">＋ Generate API key</button>
+     <div id="keyError" class="error"></div>
+     <div id="newKeyBox" class="notice hidden"><strong>Copy this key now. It cannot be shown again.</strong><div id="newKey" style="overflow-wrap:anywhere;margin:8px 0"></div><button class="btn" id="copyKey">Copy secret key</button></div>
+    </article>
+    <article class="card"><div class="metric-label">Active API keys</div><div id="apiKeys"><div class="empty">Loading keys…</div></div></article>
+   </div>
+  </section>
+  <section class="section">
    <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Daily verified volume · minor units</div><div id="chart" class="chart"><div class="empty">No analytics loaded.</div></div></article>
@@ -96,11 +109,12 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links]=await Promise.all([
+   const [summary,tx,analytics,links,keys]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
-    api("/api/v1/payment-links")
+    api("/api/v1/payment-links"),
+    api("/api/v1/api-keys")
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -113,6 +127,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderTransactions(tx.transactions||[]);
    renderAnalytics(analytics);
    renderLinks(links.payment_links||[]);
+   renderKeys(keys.api_keys||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }
@@ -140,6 +155,22 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   }catch(e){error("linkError",e.message)}
   finally{$("createLink").disabled=false;}
  }
+ function renderKeys(rows){
+  $("apiKeys").innerHTML=rows.length?rows.map(k=>'<div class="currency-row" style="align-items:center"><div><strong>'+esc(k.label)+'</strong><br><small class="muted">Created '+esc(k.created_at)+' · Last used '+esc(k.last_used_at||"Never")+'</small></div><button class="btn" data-revoke-key="'+esc(k.id)+'">Revoke</button></div>').join(""):'<div class="empty">No active API keys.</div>';
+  $("apiKeys").querySelectorAll("[data-revoke-key]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Revoke this API key immediately? Any integration using it will stop working."))return;b.disabled=true;try{await api("/api/v1/api-keys/"+encodeURIComponent(b.dataset.revokeKey)+"/revoke",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
+ }
+ async function createApiKey(){
+  error("keyError","");$("newKeyBox").classList.add("hidden");
+  const label=$("keyLabel").value.trim();
+  if(!label){error("keyError","Enter a label for this key.");return;}
+  $("createKey").disabled=true;
+  try{
+   const result=await api("/api/v1/api-keys",{method:"POST",body:JSON.stringify({label})});
+   $("newKey").textContent=result.api_key;$("newKeyBox").classList.remove("hidden");$("keyLabel").value="";
+   await load();
+  }catch(e){error("keyError",e.message)}
+  finally{$("createKey").disabled=false;}
+ }
  function renderAnalytics(a){
   const days=a.daily||[],max=Math.max(1,...days.map(d=>Number(d.verified_volume_minor||0)));
   $("chart").innerHTML=days.length?days.slice(-31).map(d=>'<div class="barcol" title="'+esc(d.day)+': '+fmt(d.verified_volume_minor)+'"><div class="bar" style="height:'+Math.max(3,Number(d.verified_volume_minor||0)/max*135)+'px"></div><span class="barlabel">'+esc(d.day.slice(5))+'</span></div>').join(""):'<div class="empty">No daily activity for this range.</div>';
@@ -160,6 +191,9 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("logout").addEventListener("click",()=>{apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";});
  $("refresh").addEventListener("click",load);
  $("loadLinks").addEventListener("click",load);
+ $("refreshKeys").addEventListener("click",load);
+ $("createKey").addEventListener("click",createApiKey);
+ $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("newKey").textContent);$("copyKey").textContent="Copied";}catch{$("copyKey").textContent="Copy unavailable";}});
  $("createLink").addEventListener("click",createPaymentLink);
  $("filter").addEventListener("click",()=>{offset=0;load()});
  $("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});

@@ -119,6 +119,9 @@ async function fulfillVerifiedTransaction(env, transactionId) {
   const renewalArgs=[row.merchant_id,row.offer_id,row.customer_ref,row.customer_ref,row.customer_email,row.customer_email];
   statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) SELECT ?,?,?,?,?,?,'active',COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),'+' || ? || ' days')").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,...renewalArgs,...renewalArgs,days));
  }
+ if(row.kind==="booking"){
+  statements.push(env.DB.prepare("INSERT OR IGNORE INTO booking_reservations (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,booking_details_json,status) VALUES (?,?,?,?,?,?,?,'pending_schedule')").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.metadata_json || "{}"));
+ }
  const needsReview=row.kind==="wallet_topup";
  const purchaseStatus=needsReview?"review":"fulfilled";
  statements.push(env.DB.prepare("INSERT OR IGNORE INTO purchase_records (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at) VALUES (?,?,?,?,?,?,?, ?,CASE WHEN ?='fulfilled' THEN datetime('now') ELSE NULL END)").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.kind,purchaseStatus,purchaseStatus));
@@ -522,6 +525,28 @@ export default {
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
         const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,CASE WHEN status='active' AND expires_at<=datetime('now') THEN 'expired' ELSE status END AS status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({subscriptions:rows.results || []},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/bookings") {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows=await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,booking_details_json,status,created_at,updated_at FROM booking_reservations WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({bookings:rows.results || []},200,origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/bookings/")) {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const parts=url.pathname.split("/");
+        const bookingId=parts[4],action=parts[5];
+        if(!bookingId || !["confirm","cancel"].includes(action)) return json({error:"Invalid booking action"},404,origin);
+        const next=action==="confirm"?"confirmed":"cancelled";
+        const allowed=action==="confirm"?"pending_schedule":"pending_schedule','confirmed";
+        const sql=action==="confirm"
+          ?"UPDATE booking_reservations SET status='confirmed',updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status='pending_schedule'"
+          :"UPDATE booking_reservations SET status='cancelled',updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status IN ('pending_schedule','confirmed')";
+        const result=await env.DB.prepare(sql).bind(bookingId,merchantId).run();
+        if(!result.meta?.changes) return json({error:"Booking not found or status transition not allowed"},409,origin);
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'booking',?)").bind(makeId(),merchantId,"booking."+action,bookingId).run();
+        return json({id:bookingId,status:next},200,origin);
       }
       if (request.method === "POST" && url.pathname.startsWith("/api/v1/subscriptions/") && url.pathname.endsWith("/cancel")) {
         const merchantId = await authenticate(request, env);

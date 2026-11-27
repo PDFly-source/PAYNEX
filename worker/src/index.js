@@ -417,6 +417,55 @@ export default {
         ).bind(merchantId, limitRaw, offsetRaw).all();
         return json({ audit_logs: rows.results || [], pagination: { limit: limitRaw, offset: offsetRaw, has_more: (rows.results || []).length === limitRaw } }, 200, origin);
       }
+      if (request.method === "POST" && url.pathname === "/api/v1/offers") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const body = await request.json().catch(() => ({}));
+        const title = String(body.title || "").trim().slice(0, 120);
+        const kind = String(body.kind || "product");
+        const kinds = new Set(["subscription","product","digital_product","booking","wallet_topup","membership","donation","invoice","custom"]);
+        const amountMinor = Number(body.amount_minor);
+        const currency = String(body.currency || "INR").toUpperCase();
+        const durationDays = body.duration_days == null ? null : Number(body.duration_days);
+        if (!title || !kinds.has(kind) || !Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 100000000 || !/^[A-Z]{3}$/.test(currency)) return json({ error: "Valid title, kind, amount_minor and ISO currency are required" }, 400, origin);
+        if ((kind === "subscription" || kind === "membership") && (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3660)) return json({ error: "Subscription and membership offers require duration_days from 1 to 3660" }, 400, origin);
+        const offerId = makeId();
+        const linkId = makeId().replaceAll("-","");
+        const metadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? JSON.stringify(body.metadata).slice(0,4000) : "{}";
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO payment_links (id,merchant_id,title,description,amount_minor,currency,expires_at) VALUES (?,?,?,?,?,?,?)").bind(linkId,merchantId,title,String(body.description || "").slice(0,500),amountMinor,currency,body.expires_at || null),
+          env.DB.prepare("INSERT INTO offer_catalog (id,merchant_id,kind,title,amount_minor,currency,duration_days,metadata_json) VALUES (?,?,?,?,?,?,?,?)").bind(offerId,merchantId,kind,title,amountMinor,currency,durationDays,metadata),
+          env.DB.prepare("INSERT INTO offer_payment_links (payment_link_id,offer_id,merchant_id) VALUES (?,?,?)").bind(linkId,offerId,merchantId)
+        ]);
+        return json({ id:offerId,payment_link_id:linkId,checkout_url:"/api/pay/"+linkId,kind,title,amount_minor:amountMinor,currency,duration_days:durationDays,platform_fee_bps:0 },201,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/offers") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const rows = await env.DB.prepare("SELECT o.id,o.kind,o.title,o.amount_minor,o.currency,o.duration_days,o.status,o.created_at,l.payment_link_id FROM offer_catalog o LEFT JOIN offer_payment_links l ON l.offer_id=o.id WHERE o.merchant_id=? ORDER BY o.created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({ offers:rows.results || [],platform_fee_bps:0 },200,origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/offers/") && url.pathname.endsWith("/disable")) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const offerId = url.pathname.split("/")[4];
+        const result = await env.DB.prepare("UPDATE offer_catalog SET status='disabled' WHERE id=? AND merchant_id=? AND status='active'").bind(offerId,merchantId).run();
+        if (!result.meta?.changes) return json({error:"Active offer not found"},404,origin);
+        await env.DB.prepare("UPDATE payment_links SET status='disabled' WHERE id IN (SELECT payment_link_id FROM offer_payment_links WHERE offer_id=? AND merchant_id=?)").bind(offerId,merchantId).run();
+        return json({id:offerId,status:"disabled"},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/subscriptions") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({subscriptions:rows.results || []},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/purchases") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at,created_at FROM purchase_records WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({purchases:rows.results || []},200,origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

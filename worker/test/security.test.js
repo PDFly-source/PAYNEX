@@ -260,3 +260,29 @@ test("provider webhook event IDs are persisted for idempotent processing", async
   assert.match(migration, /PRIMARY KEY \(provider, provider_event_id\)/);
   assert.match(source, /INSERT OR IGNORE INTO provider_events/);
 });
+
+test("universal offers expose supported purchase types and keep PAYNEX fee at zero", () => {
+  assert.match(source, /url\.pathname === "\/api\/v1\/offers"/);
+  assert.match(source, /wallet_topup/);
+  assert.match(source, /platform_fee_bps:0/);
+  assert.match(source, /durationDays < 1/);
+});
+test("checkout attaches offer fulfilment to a pending transaction without trusting browser callbacks", () => {
+  assert.match(source, /INSERT OR IGNORE INTO payment_fulfillments/);
+  assert.match(source, /status:'pending'/);
+  assert.match(source, /customer_email/);
+  assert.match(source, /does not confirm payment/);
+});
+test("subscription and purchase activation requires verified transaction and is idempotent", () => {
+  assert.match(source, /async function fulfillVerifiedTransaction/);
+  assert.match(source, /t\.status='verified'/);
+  assert.match(source, /INSERT OR IGNORE INTO subscriptions/);
+  assert.match(source, /INSERT OR IGNORE INTO purchase_records/);
+  assert.match(source, /fulfillVerifiedTransaction\(env, transactionId\)/);
+});
+test("subscription and purchase listing APIs are authenticated and merchant-scoped", () => {
+  assert.match(source, /url\.pathname === "\/api\/v1\/subscriptions"/);
+  assert.match(source, /url\.pathname === "\/api\/v1\/purchases"/);
+  assert.match(source, /FROM subscriptions WHERE merchant_id=\?/);
+  assert.match(source, /FROM purchase_records WHERE merchant_id=\?/);
+});

@@ -284,9 +284,11 @@ export default {
           return json({ error: "Provider payment amount or currency mismatch" }, 409, origin);
         }
         if (tx.status === "verified" && tx.provider_reference === payment.id) {
+          const fulfillment = await fulfillVerifiedTransaction(env, transactionId);
           await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('razorpay',?,?)")
             .bind(eventId, transactionId).run();
-          return json({ received: true, duplicate: true }, 200, origin);
+          await enqueueVerifiedTransactionEvent(env, transactionId, "payment.succeeded");
+          return json({ received: true, duplicate: true, fulfillment }, 200, origin);
         }
         if (tx.status !== "pending" || (tx.provider_reference && tx.provider_reference !== payment.id)) {
           return json({ error: "Transaction is not eligible for provider verification" }, 409, origin);
@@ -298,9 +300,9 @@ export default {
           const current = await env.DB.prepare("SELECT status,provider_reference FROM transactions WHERE id=?").bind(transactionId).first();
           if (current?.status !== "verified" || current?.provider_reference !== payment.id) return json({ error: "Transaction changed during verification" }, 409, origin);
         }
+        const fulfillment = await fulfillVerifiedTransaction(env, transactionId);
         await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('razorpay',?,?)")
           .bind(eventId, transactionId).run();
-        const fulfillment = await fulfillVerifiedTransaction(env, transactionId);
         await enqueueVerifiedTransactionEvent(env, transactionId, "payment.succeeded");
         return json({ received: true, transaction_id: transactionId, status: "verified", fulfillment }, 200, origin);
       }

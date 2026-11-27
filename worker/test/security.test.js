@@ -291,3 +291,19 @@ test("replayed captured webhooks retry incomplete fulfilment", () => {
   assert.match(source, /tx.status === "verified" && tx.provider_reference === payment.id/);
   assert.match(source, /const fulfillment = await fulfillVerifiedTransaction/);
 });
+
+test("hosted checkout is served from static assets and shows pending until provider confirmation", async () => {
+  const checkout = await readFile(new URL("../../dashboard/checkout.html", import.meta.url), "utf8");
+  assert.match(source, /url\.pathname\.startsWith\("\/checkout\/"\)/);
+  assert.match(source, /url\.pathname\.startsWith\("\/api\/pay\/status\/"\)/);
+  assert.match(checkout, /Continue to UPI payment/);
+  assert.match(checkout, /Payment is not complete when you open or return from a UPI app/);
+  assert.match(checkout, /fulfillment_status==="fulfilled"/);
+});
+test("merchant dashboard includes universal offer and subscription management", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+  assert.match(dashboard, /id="createOffer"/);
+  assert.match(dashboard, /api\("\/api\/v1\/offers"\)/);
+  assert.match(dashboard, /function renderSubscriptions/);
+  assert.match(dashboard, /\/checkout\//);
+});

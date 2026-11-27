@@ -108,3 +108,16 @@ test("analytics reports daily trends and currency-separated verified revenue", (
   assert.match(source, /Do not combine different currencies/);
   assert.match(source, /WHERE " \+ where/);
 });
+
+test("dashboard is served from same-origin Worker static assets", () => {
+  assert.match(source, /env\.ASSETS\.fetch/);
+  assert.match(source, /"\/dashboard"/);
+});
+
+test("dashboard API key is session-memory only and is not persisted", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+  assert.match(dashboard, /let apiKey=""/);
+  assert.match(dashboard, /apiKey\s*=\s*\$\("apiKey"\)\.value\.trim\(\)/);
+  assert.doesNotMatch(dashboard, /localStorage|sessionStorage|document\.cookie/);
+  assert.match(dashboard, /x-api-key/);
+});

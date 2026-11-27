@@ -67,3 +67,10 @@ test("API keys can be listed, created once, and revoked within merchant scope", 
   assert.match(source, /api_key\.created/);
   assert.match(source, /api_key\.revoked/);
 });
+
+test("dashboard summary is authenticated and merchant-scoped", () => {
+  assert.match(source, /url\.pathname === "\/api\/v1\/summary"/);
+  assert.match(source, /FROM transactions WHERE merchant_id=\?/);
+  assert.match(source, /FROM payment_links WHERE merchant_id=\?/);
+  assert.match(source, /verified_volume_minor/);
+});

@@ -15,6 +15,22 @@ const sha256 = async (value) => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
+async function enforceRateLimit(env, request, url) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const routeClass = url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "payment-initiate" ? 20 : 120;
+  const windowSeconds = 60;
+  const key = await sha256(routeClass + ":" + ip);
+  try {
+    const row = await env.DB.prepare(
+      "INSERT INTO rate_limits (key,window_started_at,request_count) VALUES (?,unixepoch(),1) ON CONFLICT(key) DO UPDATE SET request_count=CASE WHEN window_started_at <= unixepoch()-? THEN 1 ELSE request_count+1 END, window_started_at=CASE WHEN window_started_at <= unixepoch()-? THEN unixepoch() ELSE window_started_at END RETURNING request_count"
+    ).bind(key, windowSeconds, windowSeconds).first();
+    const count = Number(row?.request_count || 0);
+    return count > limit ? { limited: true, retryAfter: windowSeconds } : { limited: false };
+  } catch {
+    return { limited: false, unavailable: true };
+  }
+}
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
   if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
@@ -157,6 +173,21 @@ export default {
       });
     }
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      const rate = await enforceRateLimit(env, request, url);
+      if (rate.limited) {
+        return new Response(JSON.stringify({ error: "Rate limit exceeded", retry_after_seconds: rate.retryAfter }), {
+          status: 429,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "retry-after": String(rate.retryAfter),
+            "cache-control": "no-store",
+            "access-control-allow-origin": origin,
+            "vary": "Origin"
+          }
+        });
+      }
+    }
     try {
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);

@@ -130,3 +130,17 @@ test("dashboard exposes payment link create, list, copy and disable controls", a
   assert.match(dashboard, /data-copy/);
   assert.match(dashboard, /const money=/);
 });
+
+test("API authentication rejects suspended and pending merchants", () => {
+  assert.match(source, /JOIN merchants m ON m\.id=k\.merchant_id/);
+  assert.match(source, /m\.status = 'active'/);
+});
+
+test("dashboard API key controls support one-time creation and revocation", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+  assert.match(dashboard, /id="createKey"/);
+  assert.match(dashboard, /id="refreshKeys"/);
+  assert.match(dashboard, /data-revoke-key/);
+  assert.match(dashboard, /Copy this key now/);
+  assert.match(dashboard, /api-keys\//);
+});

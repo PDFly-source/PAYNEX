@@ -107,6 +107,18 @@ async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
     ).bind(deliveryId, endpoint.id, transactionId, eventType).run();
   }
 }
+async function fulfillVerifiedTransaction(env, transactionId) {
+ const row = await env.DB.prepare("SELECT t.id,t.merchant_id,f.customer_ref,f.customer_email,o.id AS offer_id,o.kind,o.duration_days FROM transactions t JOIN payment_fulfillments f ON f.transaction_id=t.id JOIN offer_catalog o ON o.id=f.offer_id WHERE t.id=? AND t.status='verified' AND o.status='active'").bind(transactionId).first();
+ if (!row) return { fulfilled:false, reason:'no_active_offer' };
+ if (row.kind === 'subscription' || row.kind === 'membership') {
+  const days=Number(row.duration_days||0); if(!Number.isInteger(days)||days<1||days>3660) throw new Error('Invalid subscription duration');
+  await env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) VALUES (?,?,?,?,?,?,'active',datetime('now'),datetime('now','+' || ? || ' days'))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,days).run();
+ }
+ await env.DB.prepare("INSERT OR IGNORE INTO purchase_records (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at) VALUES (?,?,?,?,?,?,?,'fulfilled',datetime('now'))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.kind).run();
+ await env.DB.prepare("UPDATE payment_fulfillments SET status='fulfilled',fulfilled_at=COALESCE(fulfilled_at,datetime('now')) WHERE transaction_id=? AND status='pending'").bind(transactionId).run();
+ await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'transaction',?,?)").bind(makeId(),row.merchant_id,'purchase.fulfilled',transactionId,JSON.stringify({offer_id:row.offer_id,kind:row.kind})).run();
+ return {fulfilled:true,kind:row.kind,offer_id:row.offer_id};
+}
 async function deliverWebhookBatch(env) {
   const maxAttempts = 8;
   const batch = await env.DB.prepare(
@@ -288,8 +300,9 @@ export default {
         }
         await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('razorpay',?,?)")
           .bind(eventId, transactionId).run();
+        const fulfillment = await fulfillVerifiedTransaction(env, transactionId);
         await enqueueVerifiedTransactionEvent(env, transactionId, "payment.succeeded");
-        return json({ received: true, transaction_id: transactionId, status: "verified" }, 200, origin);
+        return json({ received: true, transaction_id: transactionId, status: "verified", fulfillment }, 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);

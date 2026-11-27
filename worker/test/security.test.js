@@ -334,3 +334,27 @@ test("fulfilment is claimed atomically to avoid duplicate purchase audit events"
   assert.match(source,/const claimed=results\[results\.length-1\]\?\.meta\?\.changes===1/);
   assert.match(source,/already_fulfilled:!claimed/);
 });
+
+test("subscription fulfilment inserts a first subscription without requiring an existing row and extends renewals", () => {
+  assert.match(source,/INSERT OR IGNORE INTO subscriptions .*SELECT \?,\?,\?,\?,\?,\?/);
+  assert.match(source,/COALESCE\(\(SELECT MAX\(expires_at\) FROM subscriptions/);
+  assert.match(source,/renewalFilter/);
+});
+test("wallet top-ups and digital goods are held for manual fulfilment review", () => {
+  assert.match(source,/row\.kind==="wallet_topup" \|\| row\.kind==="digital_product"/);
+  assert.match(source,/requires_review:needsReview/);
+});
+test("paid bookings are created after verified fulfilment and merchant scoped for management", () => {
+  assert.match(source,/INSERT OR IGNORE INTO booking_reservations/);
+  assert.match(source,/url\.pathname === "\/api\/v1\/bookings"/);
+  assert.match(source,/booking\.confirmed/);
+  assert.match(source,/booking\.cancelled/);
+  assert.match(source,/WHERE id=\? AND merchant_id=\?/);
+});
+test("provider payment references are unique and public checkout exposes offer metadata", async () => {
+  const schema=await readFile(new URL("../schema.sql",import.meta.url),"utf8");
+  const migration=await readFile(new URL("../migrations/0006_booking_and_provider_reference.sql",import.meta.url),"utf8");
+  assert.match(schema,/idx_transactions_provider_reference/);
+  assert.match(migration,/CREATE UNIQUE INDEX/);
+  assert.match(source,/o\.kind AS offer_kind/);
+});

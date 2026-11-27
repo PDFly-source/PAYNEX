@@ -40,6 +40,8 @@ The schema is tracked in `schema.sql`. Run migrations deliberately; do not run d
 - `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `POST /api/v1/api-keys/:keyId/revoke` (merchant API key required; new keys are shown once)
 - `POST /api/v1/webhooks` and `GET /api/v1/webhooks` (merchant API key required)
 - `POST /api/v1/webhooks/:endpointId/disable` — disable a merchant-owned endpoint and stop its queued deliveries (merchant API key required)
+- `GET /api/v1/webhook-deliveries` — list delivery history scoped to the authenticated merchant; supports `limit` and `offset`
+- `POST /api/v1/webhook-deliveries/:id/retry` — requeue a failed delivery only when its endpoint is still enabled and owned by the merchant
 
 ## Current limitations
 
@@ -92,3 +94,16 @@ The Worker uses an atomic D1 counter keyed by a SHA-256 hash of the client IP an
 Authenticated merchants can filter `GET /api/v1/transactions` with optional `from=YYYY-MM-DD` and `to=YYYY-MM-DD` inclusive date parameters, alongside the existing status, search, and pagination parameters. Invalid calendar dates, reversed ranges, and ranges longer than 367 calendar days are rejected.
 
 `GET /api/v1/analytics` accepts the same optional date parameters and returns daily transaction counts/verified volume, verified totals grouped by currency, and status breakdowns. All queries are scoped to the authenticated merchant. Monetary values are in the smallest currency unit and must not be summed across currencies.
+
+
+## Razorpay signed webhook adapter (not yet a complete checkout integration)
+
+The Worker accepts `POST /api/providers/razorpay/webhook`. It verifies the HMAC-SHA256 signature against the exact raw body, requires `x-razorpay-event-id`, deduplicates provider event IDs, and matches a captured payment's `notes.paynex_transaction_id` plus amount and currency before marking a pending transaction verified.
+
+Before enabling this route, apply the provider-events SQL manually from the `worker/` directory with a Cloudflare API token that has D1 Edit permission:
+
+```bash
+npx wrangler d1 execute paynex-db --remote --file=./migrations/0002_provider_events.sql
+```
+
+Then configure `RAZORPAY_WEBHOOK_SECRET` with Wrangler. The GitHub deploy workflow intentionally does not run D1 migrations because the deployment token currently lacks D1 write/import permission. This adapter does not create Razorpay Orders or Checkout sessions and does not populate the transaction mapping note; implement a trusted server-side order-creation flow before attempting end-to-end test payments. Never expose Razorpay key secrets in dashboard/browser code. Use Razorpay test mode only until the complete flow, reconciliation, and compliance requirements are verified.

@@ -1,7 +1,7 @@
 name: Deploy PAYNEX API
 
 concurrency:
-  group: paynex-worker-deploy
+  group: paynex-worker-main-deploy
   cancel-in-progress: true
 
 on:

@@ -79,6 +79,16 @@ async function signWebhook(secret, timestamp, body) {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + body)));
   return [...signature].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
+async function verifyHmacSha256Hex(secret, payload, suppliedHex) {
+  if (!secret || !/^[a-f0-9]{64}$/i.test(suppliedHex || "")) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  const supplied = Uint8Array.from((suppliedHex.match(/.{2}/g) || []).map(x => parseInt(x, 16)));
+  if (expected.length !== supplied.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ supplied[i];
+  return diff === 0;
+}
 async function enqueueVerifiedTransactionEvent(env, transactionId, eventType) {
   const allowedEvents = new Set(["payment.succeeded", "payment.failed", "payment.refunded"]);
   if (!allowedEvents.has(eventType)) throw new Error("Unsupported webhook event type");
@@ -232,6 +242,54 @@ export default {
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
         return json({ error: "Admin route not found" }, 404, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/providers/razorpay/webhook") {
+        const secret = env.RAZORPAY_WEBHOOK_SECRET || "";
+        if (!secret) return json({ error: "Razorpay webhook is not configured" }, 503, origin);
+        const rawBody = await request.text();
+        if (rawBody.length > 1024 * 1024) return json({ error: "Webhook payload too large" }, 413, origin);
+        const signature = request.headers.get("x-razorpay-signature") || "";
+        if (!await verifyHmacSha256Hex(secret, rawBody, signature)) {
+          return json({ error: "Invalid provider signature" }, 401, origin);
+        }
+        const eventId = request.headers.get("x-razorpay-event-id") || "";
+        if (!eventId || eventId.length > 200) return json({ error: "Missing or invalid provider event ID" }, 400, origin);
+        let payload;
+        try { payload = JSON.parse(rawBody); } catch { return json({ error: "Invalid JSON payload" }, 400, origin); }
+        if (payload.event !== "payment.captured") return json({ received: true, ignored: true }, 200, origin);
+        const payment = payload.payload?.payment?.entity;
+        const transactionId = payment?.notes?.paynex_transaction_id;
+        if (!payment || !transactionId || !payment.id || !Number.isSafeInteger(payment.amount) || typeof payment.currency !== "string") {
+          return json({ error: "Missing payment transaction mapping or amount details" }, 400, origin);
+        }
+        const priorEvent = await env.DB.prepare("SELECT provider_event_id FROM provider_events WHERE provider='razorpay' AND provider_event_id=?")
+          .bind(eventId).first();
+        if (priorEvent) return json({ received: true, duplicate: true }, 200, origin);
+        const tx = await env.DB.prepare("SELECT id,merchant_id,amount_minor,currency,status,provider_reference FROM transactions WHERE id=?")
+          .bind(transactionId).first();
+        if (!tx) return json({ error: "PAYNEX transaction not found" }, 404, origin);
+        if (tx.amount_minor !== payment.amount || tx.currency !== payment.currency) {
+          return json({ error: "Provider payment amount or currency mismatch" }, 409, origin);
+        }
+        if (tx.status === "verified" && tx.provider_reference === payment.id) {
+          await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('razorpay',?,?)")
+            .bind(eventId, transactionId).run();
+          return json({ received: true, duplicate: true }, 200, origin);
+        }
+        if (tx.status !== "pending" || (tx.provider_reference && tx.provider_reference !== payment.id)) {
+          return json({ error: "Transaction is not eligible for provider verification" }, 409, origin);
+        }
+        const updated = await env.DB.prepare(
+          "UPDATE transactions SET status='verified',method='razorpay',provider_reference=?,verification_source='razorpay_webhook',verified_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending' AND amount_minor=? AND currency=?"
+        ).bind(payment.id, transactionId, payment.amount, payment.currency).run();
+        if (!updated.meta?.changes) {
+          const current = await env.DB.prepare("SELECT status,provider_reference FROM transactions WHERE id=?").bind(transactionId).first();
+          if (current?.status !== "verified" || current?.provider_reference !== payment.id) return json({ error: "Transaction changed during verification" }, 409, origin);
+        }
+        await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('razorpay',?,?)")
+          .bind(eventId, transactionId).run();
+        await enqueueVerifiedTransactionEvent(env, transactionId, "payment.succeeded");
+        return json({ received: true, transaction_id: transactionId, status: "verified" }, 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);

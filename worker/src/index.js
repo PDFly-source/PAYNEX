@@ -67,6 +67,16 @@ export default {
         ).bind(linkId).first();
         if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
         if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
+        const idempotencyKey = request.headers.get("idempotency-key");
+        if (idempotencyKey && (idempotencyKey.length > 200 || !/^[\\x21-\\x7E]+$/.test(idempotencyKey))) {
+          return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
+        }
+        if (idempotencyKey) {
+          const prior = await env.DB.prepare(
+            "SELECT response_json FROM idempotency_keys WHERE key=? AND merchant_id=?"
+          ).bind(idempotencyKey, row.merchant_id).first();
+          if (prior) return json(JSON.parse(prior.response_json), 200, origin);
+        }
         const transactionId = makeId();
         await env.DB.prepare(
           "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) VALUES (?,?,?,?,?,'pending','upi_intent','unverified')"
@@ -78,12 +88,18 @@ export default {
             "&cu=" + encodeURIComponent(row.currency) +
             "&tn=" + encodeURIComponent("PAYNEX " + transactionId)
           : null;
-        return json({
+        const responseBody = {
           transaction_id: transactionId,
           status: "pending",
           upi_intent: upiIntent,
           message: "Opening a UPI app or returning from it does not confirm payment."
-        }, 201, origin);
+        };
+        if (idempotencyKey) {
+          await env.DB.prepare(
+            "INSERT INTO idempotency_keys (key,merchant_id,response_json) VALUES (?,?,?)"
+          ).bind(idempotencyKey, row.merchant_id, JSON.stringify(responseBody)).run();
+        }
+        return json(responseBody, 201, origin);
       }
       if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
         const merchantId = await authenticate(request, env);

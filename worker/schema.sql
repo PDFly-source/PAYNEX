@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS webhook_endpoints (
   merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
   secret_hash TEXT NOT NULL,
+  secret_encrypted TEXT,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

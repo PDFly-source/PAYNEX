@@ -143,3 +143,11 @@ This is an adapter contract, not an existing bank connection. A bank/PSP must ag
 ## Subscription lifecycle
 
 Verified renewal purchases for the same merchant, offer and customer identity extend from the latest unexpired subscription end date instead of starting overlapping periods. Merchants can cancel active subscriptions using `POST /api/v1/subscriptions/:id/cancel`; cancellation revokes entitlement immediately. This does not create a UPI AutoPay mandate or automatically charge a renewal. Each renewal still needs a new payment and authoritative verification.
+
+## Additional fulfilment safety
+
+- Subscription first purchases create the initial entitlement; verified renewals for the same merchant, offer and customer extend from the latest active expiry. Cancellation revokes access immediately. Renewal charging still requires a new verified payment; no automatic mandate is created.
+- Paid bookings create a `pending_schedule` reservation. Merchants can list them at `GET /api/v1/bookings`, confirm via `POST /api/v1/bookings/:id/confirm`, or cancel via `POST /api/v1/bookings/:id/cancel`.
+- Wallet top-ups and digital products are deliberately placed into `review` after payment verification. PAYNEX does not create stored-value balances or claim digital content was delivered. Wallet crediting requires a legally appropriate structure and ledger; digital delivery requires a merchant-configured secure asset/delivery integration.
+- A unique partial index prevents reuse of a non-empty provider payment reference for the same payment method.
+- Apply migration `migrations/0006_booking_and_provider_reference.sql` to existing D1 databases. It has been applied to the configured production database.

@@ -136,8 +136,8 @@ async function deliverWebhookBatch(env) {
 }
 function corsOrigin(request, env) {
   const origin = request.headers.get("origin") || "*";
-  const configured = env.CORS_ORIGIN || "*";
-  return configured === "*" || configured.split(",").map(x => x.trim()).includes(origin) ? origin : "null";
+  const configured = (env.CORS_ORIGIN || "").split(",").map(x => x.trim()).filter(Boolean);
+  return origin && configured.includes(origin) ? origin : "null";
 }
 export default {
   async fetch(request, env) {
@@ -205,6 +205,43 @@ export default {
           ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency).run();
         }
         return json(responseBody, 201, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/api-keys") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const rows = await env.DB.prepare(
+          "SELECT id,label,last_used_at,created_at FROM api_keys WHERE merchant_id=? AND revoked_at IS NULL ORDER BY created_at DESC"
+        ).bind(merchantId).all();
+        return json({ api_keys: rows.results || [] }, 200, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/api-keys") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const body = await request.json().catch(() => ({}));
+        const label = String(body.label || "Rotated key").trim().slice(0, 80) || "Rotated key";
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        const apiKey = "pn_live_" + btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
+        const keyId = makeId();
+        await env.DB.prepare(
+          "INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,?)"
+        ).bind(keyId, merchantId, await sha256(apiKey), label).run();
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'api_key',?)"
+        ).bind(makeId(), merchantId, "api_key.created", keyId).run();
+        return json({ id: keyId, label, api_key: apiKey, warning: "Copy this key now. It will not be shown again." }, 201, origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/api-keys/") && url.pathname.endsWith("/revoke")) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const keyId = url.pathname.split("/")[4];
+        const result = await env.DB.prepare(
+          "UPDATE api_keys SET revoked_at=datetime('now') WHERE id=? AND merchant_id=? AND revoked_at IS NULL"
+        ).bind(keyId, merchantId).run();
+        if (!result.meta?.changes) return json({ error: "Active API key not found" }, 404, origin);
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'api_key',?)"
+        ).bind(makeId(), merchantId, "api_key.revoked", keyId).run();
+        return json({ id: keyId, revoked: true }, 200, origin);
       }
       if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
         const merchantId = await authenticate(request, env);

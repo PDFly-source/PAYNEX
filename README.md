@@ -75,3 +75,17 @@ Merchant self-registration is intentionally not enabled yet: the current schema 
 The merchant dashboard can list active API keys, create a new key, display the plaintext once, copy it, and revoke an existing key. Only SHA-256 hashes are stored in D1. Store generated keys in a password manager or server-side secret manager; never commit or embed them in browser applications. Revoking a key immediately stops authentication with that key.
 
 Worker authentication now requires both a non-revoked API key and an `active` merchant record. Pending and suspended merchants cannot authenticate. Merchant provisioning remains an operator-controlled process using `scripts/provision-merchant.mjs`; it is not a public self-service signup. The generated SQL must be reviewed and applied by an authorised operator. Email verification, KYC and an audited approval workflow are still prerequisites before enabling public merchant registration.
+
+## Controlled merchant onboarding (operator-assisted)
+
+Public self-service registration is intentionally not enabled. New merchant records must start in `pending` status and receive no API key.
+
+1. Create a pending application SQL statement locally:
+   `node scripts/provision-merchant.mjs "Business name" "owner@example.com" "merchant@upi"`
+2. Review the application and independently verify business ownership, contact email, bank/UPI ownership and all applicable KYC/AML requirements using your approved process.
+3. An authorised operator records their identity and prepares a conditional approval:
+   `PAYNEX_APPROVER="admin@example.com" node scripts/approve-merchant.mjs "<merchant-uuid>"`
+4. Review and apply the generated transaction SQL to the correct D1 database using an authorised operator account. The approval transaction activates only a pending merchant, creates a SHA-256-hashed API key, and writes a `merchant.approved` audit event.
+5. Verify the merchant status and API-key row in D1 before delivering the one-time plaintext key through an approved secret-delivery channel.
+
+Both scripts only print SQL; neither connects to or mutates D1 automatically. Treat the one-time API key as a secret. If approval SQL does not change the pending row, no key is inserted; do not deliver the printed key unless D1 verification confirms successful activation and key creation. This is an operator workflow, not a substitute for a formal KYC provider, sanctions screening, legal review, or production compliance controls.

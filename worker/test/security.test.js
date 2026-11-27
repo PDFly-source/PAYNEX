@@ -178,3 +178,29 @@ test("dashboard renders merchant security activity history", async () => {
   assert.match(dashboard, /api\("\/api\/v1\/audit-logs\?limit=30"\)/);
   assert.match(dashboard, /function renderAudit/);
 });
+
+test("admin API is disabled without a configured token and requires token authentication", () => {
+  assert.match(source, /if \(!env\.ADMIN_API_TOKEN\) return json\(\{ error: "Admin access is not configured" \}, 503/);
+  assert.match(source, /authenticateAdmin\(request, env\)/);
+  assert.match(source, /x-admin-token/);
+  assert.match(source, /const \[a, b\] = await Promise\.all\(\[sha256\(supplied\), sha256\(expected\)\]\)/);
+});
+
+test("admin merchant actions validate status transitions and audit changes", () => {
+  assert.match(source, /status\?\s*\|\|\s*"pending"/);
+  assert.match(source, /\["pending", "active", "suspended"\]/);
+  assert.match(source, /WHERE id=\? AND status=\?/);
+  assert.match(source, /merchant\.approved|merchant\." \+ action/);
+  assert.match(source, /Initial admin-approved key/);
+  assert.match(source, /await sha256\(issuedKey\)/);
+});
+
+test("admin dashboard keeps admin token in memory and supports merchant review", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
+  assert.match(dashboard, /x-admin-token/);
+  assert.match(dashboard, /Approve \+ issue key/);
+  assert.match(dashboard, /Suspend/);
+  assert.match(dashboard, /Reactivate/);
+  assert.match(dashboard, /adminToken=""/);
+  assert.match(dashboard, /One-time merchant API key/);
+});

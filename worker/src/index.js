@@ -271,7 +271,7 @@ export default {
           const rows=await env.DB.prepare("SELECT r.id,r.transaction_id,r.merchant_id,m.business_name,r.amount_minor,r.currency,r.reason,r.status,r.provider_refund_id,r.created_at,r.updated_at FROM refund_requests r JOIN merchants m ON m.id=r.merchant_id WHERE r.status=? ORDER BY r.created_at ASC LIMIT 100").bind(status).all();
           return json({refunds:rows.results || []},200,origin);
         }
-        const refundDecision=url.pathname.match(/^\\/api\\/admin\\/refunds\\/([0-9a-f-]{36})\\/(approve|reject)$/i);
+        const refundDecision=url.pathname.match(new RegExp("^/api/admin/refunds/([0-9a-f-]{36})/(approve|reject)$","i"));
         if(request.method==="POST" && refundDecision){
           const [,refundId,action]=refundDecision;
           const body=await request.json().catch(()=>({}));

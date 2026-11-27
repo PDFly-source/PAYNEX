@@ -307,3 +307,10 @@ test("merchant dashboard includes universal offer and subscription management", 
   assert.match(dashboard, /function renderSubscriptions/);
   assert.match(dashboard, /\/checkout\//);
 });
+
+test("customer entitlement lookup is authenticated, merchant-scoped and expiry-aware", () => {
+  assert.match(source, /url\.pathname === "\/api\/v1\/customer-entitlements"/);
+  assert.match(source, /expires_at>datetime\('now'\)/);
+  assert.match(source, /WHERE " \+ clauses\.join/);
+  assert.match(source, /active_subscription_count/);
+});

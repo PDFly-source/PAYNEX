@@ -96,19 +96,6 @@ Authenticated merchants can filter `GET /api/v1/transactions` with optional `fro
 `GET /api/v1/analytics` accepts the same optional date parameters and returns daily transaction counts/verified volume, verified totals grouped by currency, and status breakdowns. All queries are scoped to the authenticated merchant. Monetary values are in the smallest currency unit and must not be summed across currencies.
 
 
-## Razorpay signed webhook adapter (not yet a complete checkout integration)
-
-The Worker accepts `POST /api/providers/razorpay/webhook`. It verifies the HMAC-SHA256 signature against the exact raw body, requires `x-razorpay-event-id`, deduplicates provider event IDs, and matches a captured payment's `notes.paynex_transaction_id` plus amount and currency before marking a pending transaction verified.
-
-Before enabling this route, apply the provider-events SQL manually from the `worker/` directory with a Cloudflare API token that has D1 Edit permission:
-
-```bash
-npx wrangler d1 execute paynex-db --remote --file=./migrations/0002_provider_events.sql
-```
-
-Then configure `RAZORPAY_WEBHOOK_SECRET` with Wrangler. The GitHub deploy workflow intentionally does not run D1 migrations because the deployment token currently lacks D1 write/import permission. This adapter does not create Razorpay Orders or Checkout sessions and does not populate the transaction mapping note; implement a trusted server-side order-creation flow before attempting end-to-end test payments. Never expose Razorpay key secrets in dashboard/browser code. Use Razorpay test mode only until the complete flow, reconciliation, and compliance requirements are verified.
-
-
 ## Universal offers, subscriptions and automatic fulfilment
 
 The universal offer API lets an authenticated merchant create one-time products and subscription/membership offers without a third-party platform fee. Supported offer kinds are `subscription`, `product`, `digital_product`, `booking`, `wallet_topup`, `membership`, `donation`, `invoice` and `custom`. Subscription and membership offers require `duration_days` (1–3660). Amounts are integer minor units; INR ₹69 is `6900`.
@@ -124,9 +111,9 @@ Example request:
 {"title":"Basic Pack","kind":"subscription","amount_minor":6900,"currency":"INR","duration_days":30}
 ```
 
-A public checkout initiation may include `customer_ref` and `customer_email`. The resulting transaction remains pending. Only the signed Razorpay `payment.captured` adapter currently marks it verified and invokes idempotent fulfilment. Subscription rows and purchase records are created only after that trusted verification. A UPI intent/QR return, screenshot, client callback or SMS/Gmail alert does not activate access.
+A public checkout initiation may include `customer_ref` and `customer_email`. The resulting transaction remains pending. Only an authorised bank/PSP server-to-server integration using the PAYNEX UPI partner webhook contract can mark it verified and invoke idempotent fulfilment. Subscription rows and purchase records are created only after that trusted verification. A UPI intent/QR return, screenshot, client callback or SMS/Gmail alert does not activate access.
 
-This is the first backend layer, not a complete subscription billing product: automatic recurring mandates/renewals, cancellation/refund orchestration, customer-facing hosted checkout UI, provider order creation, and production bank/PSP verification are not yet implemented. The existing Razorpay adapter still requires a trusted order-creation flow and D1 provider migration. Apply the new schema migration before using these routes:
+This is the first backend layer, not a complete subscription billing product: automatic recurring mandates/renewals, cancellation/refund orchestration, customer-facing hosted checkout UI, provider order creation, and production bank/PSP verification are not yet implemented. The bank/PSP adapter remains inactive until a real authorised partner provides the agreed webhook signing arrangement and the matching secret is configured. Apply the new schema migration before using these routes:
 ```sh
 npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_offers_and_fulfillment.sql
 ```

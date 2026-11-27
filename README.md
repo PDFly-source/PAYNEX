@@ -63,3 +63,9 @@ The responsive merchant dashboard is served by the same Worker origin at `/dashb
 Open the dashboard URL and enter a merchant API key. The key is kept only in the active page's JavaScript memory, is not written to local/session storage or cookies, and is cleared when you disconnect or close/reload the tab. Do not use shared or untrusted devices. Never embed merchant keys in public source code.
 
 The dashboard is an authenticated merchant interface, not a public payment checkout. Browser-based API-key access is intended for controlled merchant use; for a larger production deployment, prefer an identity-backed session/BFF architecture and stronger account-level access controls.
+
+## Payment link management in the dashboard
+
+The merchant dashboard includes payment-link creation, listing, copy-link and disable controls. Creation accepts INR amounts entered in rupees and converts them to paise before calling the authenticated API. Displayed transaction and link amounts are formatted using the currency's minor-unit precision. Links can be disabled only by their owning authenticated merchant. The dashboard does not claim that creating a link processes or verifies a payment.
+
+Merchant self-registration is intentionally not enabled yet: the current schema has merchant status fields but no email-verification, identity/KYC or approval workflow. Do not issue production merchant credentials through an unauthenticated public signup until those controls are implemented.

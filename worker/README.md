@@ -36,6 +36,7 @@ The schema is tracked in `schema.sql`. Run migrations deliberately; do not run d
 - `GET /api/v1/payment-links` — list merchant payment links (merchant API key required)
 - `POST /api/v1/payment-links/:linkId/disable` — disable an active payment link (merchant API key required)
 - `GET /api/v1/transactions` (merchant API key required)
+- `POST /api/v1/webhooks` and `GET /api/v1/webhooks` (merchant API key required; registration only)
 
 ## Current limitations
 
@@ -68,6 +69,6 @@ The provisioning script does not verify ownership of an email address or UPI ID 
 - `POST /api/v1/webhooks` — register an HTTPS endpoint; returns a random signing secret once.
 - `GET /api/v1/webhooks` — list endpoint metadata without exposing secrets.
 
-Before using these endpoints, apply migration `migrations/0002_webhook_secret_encryption.sql` to D1 and set the Worker secret `WEBHOOK_ENCRYPTION_KEY` to a strong random value using Wrangler secrets. The signing secret is stored encrypted with AES-GCM; its SHA-256 hash is retained for lookup/audit purposes. Keep the encryption key backed up securely: losing it makes stored webhook secrets unrecoverable.
+Before using these endpoints, apply migration `migrations/0002_webhook_secret_encryption.sql` to D1, set the Worker secret `WEBHOOK_ENCRYPTION_KEY` to a strong random value using Wrangler secrets, and configure `WEBHOOK_ALLOWED_HOSTS` as a comma-separated exact hostname allowlist (no schemes, paths or wildcards). Registration rejects hosts not present in that allowlist. The signing secret is stored encrypted with AES-GCM; its SHA-256 hash is retained for lookup/audit purposes. Keep the encryption key backed up securely: losing it makes stored webhook secrets unrecoverable.
 
-Registration does not yet dispatch events. Delivery retries, SSRF-resistant destination resolution, signed payload delivery and receiver verification remain to be implemented and security-tested before production use.
+Registration does not yet dispatch events. Event dispatch, delivery retries, signed payload delivery and receiver verification remain to be implemented and security-tested before production use. Exact host allowlisting is a defence-in-depth control, not a substitute for network-level egress controls or DNS/IP validation.

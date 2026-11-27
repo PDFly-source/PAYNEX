@@ -69,3 +69,9 @@ The dashboard is an authenticated merchant interface, not a public payment check
 The merchant dashboard includes payment-link creation, listing, copy-link and disable controls. Creation accepts INR amounts entered in rupees and converts them to paise before calling the authenticated API. Displayed transaction and link amounts are formatted using the currency's minor-unit precision. Links can be disabled only by their owning authenticated merchant. The dashboard does not claim that creating a link processes or verifies a payment.
 
 Merchant self-registration is intentionally not enabled yet: the current schema has merchant status fields but no email-verification, identity/KYC or approval workflow. Do not issue production merchant credentials through an unauthenticated public signup until those controls are implemented.
+
+## API key management and merchant access control
+
+The merchant dashboard can list active API keys, create a new key, display the plaintext once, copy it, and revoke an existing key. Only SHA-256 hashes are stored in D1. Store generated keys in a password manager or server-side secret manager; never commit or embed them in browser applications. Revoking a key immediately stops authentication with that key.
+
+Worker authentication now requires both a non-revoked API key and an `active` merchant record. Pending and suspended merchants cannot authenticate. Merchant provisioning remains an operator-controlled process using `scripts/provision-merchant.mjs`; it is not a public self-service signup. The generated SQL must be reviewed and applied by an authorised operator. Email verification, KYC and an audited approval workflow are still prerequisites before enabling public merchant registration.

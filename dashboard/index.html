@@ -78,6 +78,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
   </section>
   <section class="section">
+   <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
+   <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
+  </section>
+  <section class="section">
    <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Daily verified volume · minor units</div><div id="chart" class="chart"><div class="empty">No analytics loaded.</div></div></article>
@@ -109,12 +113,13 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links,keys]=await Promise.all([
+   const [summary,tx,analytics,links,keys,audit]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
     api("/api/v1/payment-links"),
-    api("/api/v1/api-keys")
+    api("/api/v1/api-keys"),
+    api("/api/v1/audit-logs?limit=30")
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -128,6 +133,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderAnalytics(analytics);
    renderLinks(links.payment_links||[]);
    renderKeys(keys.api_keys||[]);
+   renderAudit(audit.audit_logs||[]);
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
  }
@@ -171,6 +177,9 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   }catch(e){error("keyError",e.message)}
   finally{$("createKey").disabled=false;}
  }
+ function renderAudit(rows){
+  $("auditLogs").innerHTML=rows.length?rows.map(item=>'<div class="currency-row"><div style="min-width:0"><strong>'+esc(item.action)+'</strong><br><small class="muted">'+esc(item.resource_type||"event")+' · '+esc(item.resource_id||"—")+'</small></div><small class="muted">'+esc(item.created_at||"")+'</small></div>').join(""):'<div class="empty">No security activity recorded yet.</div>';
+ }
  function renderAnalytics(a){
   const days=a.daily||[],max=Math.max(1,...days.map(d=>Number(d.verified_volume_minor||0)));
   $("chart").innerHTML=days.length?days.slice(-31).map(d=>'<div class="barcol" title="'+esc(d.day)+': '+fmt(d.verified_volume_minor)+'"><div class="bar" style="height:'+Math.max(3,Number(d.verified_volume_minor||0)/max*135)+'px"></div><span class="barlabel">'+esc(d.day.slice(5))+'</span></div>').join(""):'<div class="empty">No daily activity for this range.</div>';
@@ -192,6 +201,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("refresh").addEventListener("click",load);
  $("loadLinks").addEventListener("click",load);
  $("refreshKeys").addEventListener("click",load);
+ $("refreshAudit").addEventListener("click",load);
  $("createKey").addEventListener("click",createApiKey);
  $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("newKey").textContent);$("copyKey").textContent="Copied";}catch{$("copyKey").textContent="Copy unavailable";}});
  $("createLink").addEventListener("click",createPaymentLink);

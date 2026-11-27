@@ -115,7 +115,7 @@ async function fulfillVerifiedTransaction(env, transactionId) {
  if (row.kind === "subscription" || row.kind === "membership") {
   const days=Number(row.duration_days||0);
   if(!Number.isInteger(days)||days<1||days>3660) throw new Error("Invalid subscription duration");
-  statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) VALUES (?,?,?,?,?,?,'active',datetime('now'),datetime('now','+' || ? || ' days'))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,days));
+  statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) SELECT ?,?,?,?,?,?,'active',COALESCE(MAX(CASE WHEN expires_at>datetime('now') THEN expires_at END),datetime('now')),datetime(COALESCE(MAX(CASE WHEN expires_at>datetime('now') THEN expires_at END),datetime('now')),'+' || ? || ' days') FROM subscriptions WHERE merchant_id=? AND offer_id=? AND status='active' AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,days,row.merchant_id,row.offer_id,row.customer_ref,row.customer_ref,row.customer_email,row.customer_email));
  }
  statements.push(env.DB.prepare("INSERT OR IGNORE INTO purchase_records (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at) VALUES (?,?,?,?,?,?,?,'fulfilled',datetime('now'))").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.kind));
  statements.push(env.DB.prepare("UPDATE payment_fulfillments SET status='fulfilled',fulfilled_at=COALESCE(fulfilled_at,datetime('now')) WHERE transaction_id=? AND status='pending'").bind(transactionId));
@@ -485,6 +485,15 @@ export default {
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
         const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,CASE WHEN status='active' AND expires_at<=datetime('now') THEN 'expired' ELSE status END AS status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({subscriptions:rows.results || []},200,origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/subscriptions/") && url.pathname.endsWith("/cancel")) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const subscriptionId = url.pathname.split("/")[4];
+        const result = await env.DB.prepare("UPDATE subscriptions SET status='cancelled' WHERE id=? AND merchant_id=? AND status='active' AND expires_at>datetime('now')").bind(subscriptionId,merchantId).run();
+        if (!result.meta?.changes) return json({error:"Active subscription not found"},404,origin);
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'subscription',?)").bind(makeId(),merchantId,"subscription.cancelled",subscriptionId).run();
+        return json({id:subscriptionId,status:"cancelled"},200,origin);
       }
       if (request.method === "GET" && url.pathname === "/api/v1/customer-entitlements") {
         const merchantId = await authenticate(request, env);

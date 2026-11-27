@@ -71,19 +71,7 @@ export default {
         if (idempotencyKey && (idempotencyKey.length > 200 || !/^[\\x21-\\x7E]+$/.test(idempotencyKey))) {
           return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
         }
-        const idempotencyRecordKey = idempotencyKey
-          ? await sha256(row.merchant_id + ":" + idempotencyKey)
-          : null;
-        if (idempotencyRecordKey) {
-          const prior = await env.DB.prepare(
-            "SELECT response_json FROM idempotency_keys WHERE key=? AND merchant_id=?"
-          ).bind(idempotencyRecordKey, row.merchant_id).first();
-          if (prior) return json(JSON.parse(prior.response_json), 200, origin);
-        }
         const transactionId = makeId();
-        await env.DB.prepare(
-          "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) VALUES (?,?,?,?,?,'pending','upi_intent','unverified')"
-        ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency).run();
         const upiIntent = row.upi_id
           ? "upi://pay?pa=" + encodeURIComponent(row.upi_id) +
             "&pn=" + encodeURIComponent(row.business_name) +
@@ -97,10 +85,27 @@ export default {
           upi_intent: upiIntent,
           message: "Opening a UPI app or returning from it does not confirm payment."
         };
-        if (idempotencyRecordKey) {
+        if (idempotencyKey) {
+          const recordKey = await sha256(row.merchant_id + ":" + idempotencyKey);
+          const results = await env.DB.batch([
+            env.DB.prepare(
+              "INSERT OR IGNORE INTO idempotency_keys (key,merchant_id,response_json) VALUES (?,?,?)"
+            ).bind(recordKey, row.merchant_id, JSON.stringify(responseBody)),
+            env.DB.prepare(
+              "INSERT OR IGNORE INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) SELECT ?,?,?,?,?, 'pending','upi_intent','unverified' WHERE EXISTS (SELECT 1 FROM idempotency_keys WHERE key=? AND merchant_id=? AND response_json=?)"
+            ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency, recordKey, row.merchant_id, JSON.stringify(responseBody))
+          ]);
+          if (!results[0]?.meta?.changes) {
+            const prior = await env.DB.prepare(
+              "SELECT response_json FROM idempotency_keys WHERE key=? AND merchant_id=?"
+            ).bind(recordKey, row.merchant_id).first();
+            if (!prior) return json({ error: "Could not resolve idempotent request; retry safely." }, 503, origin);
+            return json(JSON.parse(prior.response_json), 200, origin);
+          }
+        } else {
           await env.DB.prepare(
-            "INSERT INTO idempotency_keys (key,merchant_id,response_json) VALUES (?,?,?)"
-          ).bind(idempotencyRecordKey, row.merchant_id, JSON.stringify(responseBody)).run();
+            "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) VALUES (?,?,?,?,?,'pending','upi_intent','unverified')"
+          ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency).run();
         }
         return json(responseBody, 201, origin);
       }

@@ -36,6 +36,7 @@ The schema is tracked in `schema.sql`. Run migrations deliberately; do not run d
 - `GET /api/v1/payment-links` — list merchant payment links (merchant API key required)
 - `POST /api/v1/payment-links/:linkId/disable` — disable an active payment link (merchant API key required)
 - `GET /api/v1/transactions` (merchant API key required)
+- `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `POST /api/v1/api-keys/:keyId/revoke` (merchant API key required; new keys are shown once)
 - `POST /api/v1/webhooks` and `GET /api/v1/webhooks` (merchant API key required)
 - `POST /api/v1/webhooks/:endpointId/disable` — disable a merchant-owned endpoint and stop its queued deliveries (merchant API key required)
 
@@ -45,7 +46,7 @@ There is no public merchant registration or API-key provisioning endpoint yet. T
 
 UPI intents are only payment initiation. The API intentionally keeps transactions in `pending`; no browser callback, screenshot, or UPI deep-link return can mark a transaction as paid. Integrate an authorised provider's signed server-to-server verification and reconciliation before any live payment use.
 
-Do not expose API keys in frontend JavaScript. Restrict CORS to known origins, add rate limits and abuse controls, and configure signed webhook delivery before production.
+Do not expose API keys in frontend JavaScript. Set `CORS_ORIGIN` to a comma-separated list of exact dashboard origins; the API does not reflect arbitrary origins. API keys can be created and revoked per merchant; new plaintext keys are returned once only. Add rate limits and abuse controls, and complete provider-backed signed webhook delivery before production.
 
 
 ## Provision the first merchant

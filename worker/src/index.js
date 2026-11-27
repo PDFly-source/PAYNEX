@@ -94,6 +94,27 @@ export default {
         ).bind(makeId(), merchantId, "payment_link.created", linkId).run();
         return json({ id: linkId, url: "/api/pay/" + linkId, status: "active" }, 201, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/payment-links") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const rows = await env.DB.prepare(
+          "SELECT id,title,description,amount_minor,currency,status,expires_at,created_at FROM payment_links WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100"
+        ).bind(merchantId).all();
+        return json({ payment_links: rows.results || [] }, 200, origin);
+      }
+      if (request.method === "POST" && url.pathname.startsWith("/api/v1/payment-links/") && url.pathname.endsWith("/disable")) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const linkId = url.pathname.split("/")[4];
+        const result = await env.DB.prepare(
+          "UPDATE payment_links SET status='disabled' WHERE id=? AND merchant_id=? AND status='active'"
+        ).bind(linkId, merchantId).run();
+        if (!result.meta?.changes) return json({ error: "Active payment link not found" }, 404, origin);
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'payment_link',?)"
+        ).bind(makeId(), merchantId, "payment_link.disabled", linkId).run();
+        return json({ id: linkId, status: "disabled" }, 200, origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/v1/transactions") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

@@ -55,3 +55,11 @@ Merchant/API-key provisioning is not yet exposed as a public endpoint. No defaul
 ## Deployment check
 
 A repository change after adding `CLOUDFLARE_API_TOKEN` triggers the GitHub Actions deployment workflow. Check the Actions tab for the latest `Deploy PAYNEX API` run and its logs.
+
+## Merchant dashboard
+
+The responsive merchant dashboard is served by the same Worker origin at `/dashboard` (and `/`). Static files are deployed from `dashboard/` using the Workers static-assets binding. The dashboard calls the authenticated summary, transactions and analytics APIs on the same origin.
+
+Open the dashboard URL and enter a merchant API key. The key is kept only in the active page's JavaScript memory, is not written to local/session storage or cookies, and is cleared when you disconnect or close/reload the tab. Do not use shared or untrusted devices. Never embed merchant keys in public source code.
+
+The dashboard is an authenticated merchant interface, not a public payment checkout. Browser-based API-key access is intended for controlled merchant use; for a larger production deployment, prefer an identity-backed session/BFF architecture and stronger account-level access controls.

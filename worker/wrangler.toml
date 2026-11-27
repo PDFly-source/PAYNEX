@@ -10,3 +10,6 @@ database_id = "f62b795a-eda0-4827-9d5d-37baea1ac212"
 [vars]
 APP_ENV = "production"
 CORS_ORIGIN = "*"
+
+[triggers]
+crons = ["* * * * *"]

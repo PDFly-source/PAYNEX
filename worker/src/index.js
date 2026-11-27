@@ -309,6 +309,18 @@ export default {
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);
       }
+      if (request.method === "GET" && url.pathname.startsWith("/checkout/") && env.ASSETS) {
+        const linkId = url.pathname.split("/").pop();
+        if (!/^[a-f0-9]{32}$/i.test(linkId)) return json({error:"Invalid checkout link"},400,origin);
+        const assetUrl = new URL("/checkout.html?link_id="+encodeURIComponent(linkId),request.url);
+        return env.ASSETS.fetch(new Request(assetUrl,request));
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/api/pay/status/")) {
+        const transactionId = url.pathname.split("/").pop();
+        const row = await env.DB.prepare("SELECT t.id,t.status,t.amount_minor,t.currency,t.verified_at,f.status AS fulfillment_status,s.expires_at AS subscription_expires_at FROM transactions t LEFT JOIN payment_fulfillments f ON f.transaction_id=t.id LEFT JOIN subscriptions s ON s.transaction_id=t.id WHERE t.id=?").bind(transactionId).first();
+        if (!row) return json({error:"Transaction not found"},404,origin);
+        return json({transaction_id:row.id,status:row.status,amount_minor:row.amount_minor,currency:row.currency,verified_at:row.verified_at,fulfillment_status:row.fulfillment_status || null,subscription_expires_at:row.subscription_expires_at || null},200,origin);
+      }
       if (request.method === "GET" && url.pathname.startsWith("/api/pay/")) {
         const linkId = url.pathname.split("/").pop();
         const row = await env.DB.prepare(
@@ -446,7 +458,7 @@ export default {
           env.DB.prepare("INSERT INTO offer_catalog (id,merchant_id,kind,title,amount_minor,currency,duration_days,metadata_json) VALUES (?,?,?,?,?,?,?,?)").bind(offerId,merchantId,kind,title,amountMinor,currency,durationDays,metadata),
           env.DB.prepare("INSERT INTO offer_payment_links (payment_link_id,offer_id,merchant_id) VALUES (?,?,?)").bind(linkId,offerId,merchantId)
         ]);
-        return json({ id:offerId,payment_link_id:linkId,checkout_url:"/api/pay/"+linkId,kind,title,amount_minor:amountMinor,currency,duration_days:durationDays,platform_fee_bps:0 },201,origin);
+        return json({ id:offerId,payment_link_id:linkId,checkout_url:"/checkout/"+linkId,kind,title,amount_minor:amountMinor,currency,duration_days:durationDays,platform_fee_bps:0 },201,origin);
       }
       if (request.method === "GET" && url.pathname === "/api/v1/offers") {
         const merchantId = await authenticate(request, env);

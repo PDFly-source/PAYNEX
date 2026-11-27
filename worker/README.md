@@ -33,6 +33,8 @@ The schema is tracked in `schema.sql`. Run migrations deliberately; do not run d
 - `GET /api/pay/:linkId`
 - `POST /api/pay/:linkId/initiate`
 - `POST /api/v1/payment-links` (merchant API key required)
+- `GET /api/v1/payment-links` — list merchant payment links (merchant API key required)
+- `POST /api/v1/payment-links/:linkId/disable` — disable an active payment link (merchant API key required)
 - `GET /api/v1/transactions` (merchant API key required)
 
 ## Current limitations

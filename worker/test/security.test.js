@@ -121,3 +121,12 @@ test("dashboard API key is session-memory only and is not persisted", async () =
   assert.doesNotMatch(dashboard, /localStorage|sessionStorage|document\.cookie/);
   assert.match(dashboard, /x-api-key/);
 });
+
+test("dashboard exposes payment link create, list, copy and disable controls", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+  assert.match(dashboard, /id="createLink"/);
+  assert.match(dashboard, /function renderLinks/);
+  assert.match(dashboard, /data-disable/);
+  assert.match(dashboard, /data-copy/);
+  assert.match(dashboard, /const money=/);
+});

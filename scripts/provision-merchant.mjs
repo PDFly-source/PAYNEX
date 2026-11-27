@@ -1,28 +1,28 @@
 #!/usr/bin/env node
 /**
- * Generate a merchant record and one-time API key.
- * Run locally: node scripts/provision-merchant.mjs "Business name" "owner@example.com" "merchant@upi"
- * The generated SQL contains only the SHA-256 hash. The plaintext API key is printed once.
- * Apply SQL with: npx wrangler d1 execute paynex-db --remote --command "<SQL>"
+ * Create a pending merchant application record. This does NOT activate the merchant
+ * and does NOT issue an API key. An authorised operator must complete due diligence
+ * and run approve-merchant.mjs after approval.
+ *
+ * Run locally:
+ *   node scripts/provision-merchant.mjs "Business name" "owner@example.com" "merchant@upi"
+ *
+ * Apply the generated SQL to the configured D1 database using an authorised account.
  */
-import { randomBytes, createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 const [businessName, email = "", upiId = ""] = process.argv.slice(2);
-if (!businessName?.trim()) {
+if (!businessName?.trim() || businessName.trim().length > 160 || email.length > 254 || upiId.length > 120) {
   console.error('Usage: node scripts/provision-merchant.mjs "Business name" "email" "merchant@upi"');
   process.exit(1);
 }
 const merchantId = randomUUID();
-const apiKey = "pn_live_" + randomBytes(32).toString("base64url");
-const keyHash = createHash("sha256").update(apiKey).digest("hex");
 const sqlString = (value) => "'" + String(value).replaceAll("'", "''") + "'";
-const statements = [
-  `INSERT INTO merchants (id,business_name,email,upi_id,status) VALUES (${sqlString(merchantId)},${sqlString(businessName.trim())},${sqlString(email)},${sqlString(upiId)},'active');`,
-  `INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (${sqlString(randomUUID())},${sqlString(merchantId)},${sqlString(keyHash)},'Initial API key');`
-];
-console.log("\nPAYNEX merchant provisioned locally (not yet inserted into D1).\n");
+const statement = `INSERT INTO merchants (id,business_name,email,upi_id,status) VALUES (${sqlString(merchantId)},${sqlString(businessName.trim())},${sqlString(email.trim())},${sqlString(upiId.trim())},'pending');`;
+console.log("\nPAYNEX merchant application prepared. It remains PENDING and has no API key.\n");
 console.log("Merchant ID:", merchantId);
-console.log("API key (copy now; it cannot be recovered):", apiKey);
 console.log("\nApply this SQL to D1:\n");
-console.log(statements.join("\n"));
-console.log("\nKeep the API key in a password manager or server-side secret store. Never put it in frontend code or commit it to Git.");
+console.log(statement);
+console.log("\nAfter independently verifying the business, ownership, email and required KYC, an authorised operator may run:");
+console.log(`node scripts/approve-merchant.mjs "${merchantId}"`);
+console.log("\nDo not approve unverified applicants. Keep generated credentials out of browser code, logs and Git.");

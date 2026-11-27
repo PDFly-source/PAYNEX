@@ -319,10 +319,14 @@ export default {
       if (request.method === "POST" && url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate")) {
         const linkId = url.pathname.split("/")[3];
         const row = await env.DB.prepare(
-          "SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name FROM payment_links p JOIN merchants m ON m.id=p.merchant_id WHERE p.id=? AND p.status='active' AND m.status='active'"
+          "SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name,o.id AS offer_id,o.kind AS offer_kind FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id AND o.status='active' WHERE p.id=? AND p.status='active' AND m.status='active'"
         ).bind(linkId).first();
         if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
         if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
+        const customerBody = await request.json().catch(() => ({}));
+        const customerRef = String(customerBody.customer_ref || "").trim().slice(0,120) || null;
+        const customerEmail = String(customerBody.customer_email || "").trim().slice(0,254) || null;
+        if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
         const idempotencyKey = request.headers.get("idempotency-key");
         if (idempotencyKey && (idempotencyKey.length > 200 || !/^[!-~]+$/.test(idempotencyKey))) {
           return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
@@ -362,6 +366,9 @@ export default {
           await env.DB.prepare(
             "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) VALUES (?,?,?,?,?,'pending','upi_intent','unverified')"
           ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency).run();
+        }
+        if (row.offer_id) {
+          await env.DB.prepare("INSERT OR IGNORE INTO payment_fulfillments (transaction_id,merchant_id,offer_id,customer_ref,customer_email,status) VALUES (?,?,?,?,?,'pending')").bind(transactionId,row.merchant_id,row.offer_id,customerRef,customerEmail).run();
         }
         return json(responseBody, 201, origin);
       }

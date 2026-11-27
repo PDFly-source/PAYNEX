@@ -358,3 +358,10 @@ test("provider payment references are unique and public checkout exposes offer m
   assert.match(migration,/CREATE UNIQUE INDEX/);
   assert.match(source,/o\.kind AS offer_kind/);
 });
+
+test("dashboard and hosted checkout inline scripts compile", async () => {
+  const dashboard=await readFile(new URL("../../dashboard/index.html",import.meta.url),"utf8");
+  const checkout=await readFile(new URL("../../dashboard/checkout.html",import.meta.url),"utf8");
+  const extract=html=>[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]);
+  for(const script of [...extract(dashboard),...extract(checkout)]) new Function(script);
+});

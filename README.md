@@ -98,3 +98,11 @@ Configure a strong, randomly generated secret using an authorised Cloudflare acc
 `npx wrangler secret put ADMIN_API_TOKEN --config worker/wrangler.toml`
 
 The admin API is disabled with HTTP 503 until this secret exists. Admin endpoints support listing pending/active/suspended merchants, approving a pending merchant (which activates it and creates a one-time API key), suspending an active merchant, and reactivating a suspended merchant. Status transitions are conditional and recorded in merchant audit history. Deliver a newly issued key only through an approved secret-delivery channel and verify the merchant's KYC/business review before approval. The admin token is a shared bearer secret; production deployments should additionally restrict access through Cloudflare Access or an equivalent identity-aware gateway and rotate the token periodically.
+
+## Razorpay webhook verification (initial adapter)
+
+The Worker exposes `POST /api/providers/razorpay/webhook`. Configure `RAZORPAY_WEBHOOK_SECRET` as a Cloudflare Worker secret and set the matching webhook secret in the Razorpay dashboard. Subscribe to the `payment.captured` event. PAYNEX verifies the HMAC-SHA256 signature over the exact raw request body using `x-razorpay-signature`, requires `x-razorpay-event-id`, and maps the payment using `payment.entity.notes.paynex_transaction_id`. It verifies amount (minor units) and currency against the pending PAYNEX transaction before changing its status to `verified`. Event IDs are stored in `provider_events` for idempotency, and only then is a merchant `payment.succeeded` webhook queued.
+
+This is the signed inbound verification adapter only. It does **not** yet create Razorpay Orders/Checkout sessions or populate the transaction mapping notes; a trusted server-side order-creation flow must do that before real payments can use this callback. Do not expose Razorpay key secrets in the browser. Configure secrets with `npx wrangler secret put RAZORPAY_WEBHOOK_SECRET --config worker/wrangler.toml`. The deployment workflow applies the idempotent provider-events migration before publishing the Worker. Use Razorpay test mode and test credentials first.
+
+Stripe is not integrated yet. No provider credentials are committed to this repository.

@@ -130,3 +130,6 @@ This is the first backend layer, not a complete subscription billing product: au
 ```sh
 npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_offers_and_fulfillment.sql
 ```
+
+- `GET /api/v1/customer-entitlements?customer_ref=...` (or `customer_email=...`) — returns only unexpired active subscriptions belonging to the authenticated merchant. Use this server-side to gate access; never trust a browser-only success flag.
+- The subscription listing derives `expired` when the stored expiry timestamp has passed. Paid offers are still fulfilled if an administrator disables the offer after the customer has already initiated payment.

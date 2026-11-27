@@ -1,0 +1,12 @@
+name = "paynex-api"
+main = "src/index.js"
+compatibility_date = "2026-11-27"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "paynex-db"
+database_id = "f62b795a-eda0-4827-9d5d-37baea1ac212"
+
+[vars]
+APP_ENV = "production"
+CORS_ORIGIN = "*"

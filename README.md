@@ -1,2 +1,52 @@
 # PAYNEX
-Open-source, self-hosted payment collection platform powered by Cloudflare Workers and D1.
+
+Open-source, self-hosted payment collection foundation powered by Cloudflare Workers and D1.
+
+> **Important:** PAYNEX currently creates payment links and UPI intents. A UPI intent, app redirect, screenshot, or client-side callback is not proof of payment. Transactions remain `pending` until an authorised provider integration verifies them. This repository is not a licensed payment gateway and does not process cards, settle funds, or issue refunds.
+
+## Architecture
+
+- GitHub: source control and deployment workflow
+- Cloudflare Workers: API runtime
+- Cloudflare D1: merchant, payment-link, transaction, audit and webhook metadata
+- No paid plan or billing upgrade is required by this repository's configuration. Cloudflare/GitHub free-tier quotas and policies apply and can change.
+
+## Current API
+
+Base URL: `https://paynex-api.sbn50088.workers.dev`
+
+- `GET /health` — service health
+- `GET /api/pay/:linkId` — public payment-link details
+- `POST /api/pay/:linkId/initiate` — create a pending transaction and return a UPI intent if the merchant has a UPI ID
+- `POST /api/v1/payment-links` — create a link (requires `x-api-key` or Bearer API key)
+- `GET /api/v1/transactions` — list merchant transactions (requires API key)
+
+Amounts are integer minor units (for INR, paise). Example: ₹125.00 is `12500`.
+
+## D1 schema
+
+The production D1 database `paynex-db` has been created and the schema applied. Schema source: `worker/schema.sql`.
+
+## Deploy
+
+1. Install Node.js 22+.
+2. From `worker/`, run `npm install`.
+3. Authenticate Wrangler with a Cloudflare API token that has Workers Scripts Edit and D1 access.
+4. Run `npx wrangler deploy`.
+5. To deploy from GitHub Actions, add repository secret `CLOUDFLARE_API_TOKEN` with a narrowly scoped token. Never commit API tokens.
+6. The workflow deploys when files under `worker/` change on `main`.
+
+The Worker is already deployed in the connected Cloudflare account. GitHub Actions automation will remain inactive until the repository secret is configured.
+
+## Security and production readiness
+
+- API keys are stored as SHA-256 hashes, never plaintext.
+- Do not expose merchant API keys in browser code.
+- Restrict `CORS_ORIGIN` to your actual dashboard/payment origins before production.
+- Add rate limiting, abuse monitoring, merchant onboarding/KYC, signed webhook delivery, provider-side payment verification, reconciliation and incident procedures before handling real payments.
+- Do not add a client endpoint that marks a payment as verified.
+- Live payment processing requires an authorised bank/PSP/acquiring-provider relationship and applicable legal/regulatory approvals. Provider fees may apply even if PAYNEX itself charges no platform commission.
+
+## Current limitations
+
+Merchant/API-key provisioning is not yet exposed as a public endpoint. No default merchant or API key is seeded. Do not use this as a production payment gateway yet.

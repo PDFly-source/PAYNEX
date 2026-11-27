@@ -74,3 +74,9 @@ test("dashboard summary is authenticated and merchant-scoped", () => {
   assert.match(source, /FROM payment_links WHERE merchant_id=\?/);
   assert.match(source, /verified_volume_minor/);
 });
+
+test("CORS preflight uses a bodyless 204 response", () => {
+  assert.match(source, /new Response\(null,\s*\{\s*status:\s*204/);
+  assert.match(source, /access-control-max-age/);
+  assert.match(source, /vary:\s*"Origin"/);
+});

@@ -90,3 +90,21 @@ test("API routes enforce IP-based rate limits with stricter payment initiation l
   assert.match(source, /status: 429/);
   assert.match(source, /"retry-after"/);
 });
+
+test("transaction listing validates and applies merchant-scoped date filters", () => {
+  assert.match(source, /const from = url\.searchParams\.get\("from"\)/);
+  assert.match(source, /const to = url\.searchParams\.get\("to"\)/);
+  assert.match(source, /date\(created_at\) >= date\(\?\)/);
+  assert.match(source, /date\(created_at\) <= date\(\?\)/);
+  assert.match(source, /from > to/);
+  assert.match(source, /Date range cannot exceed 367 calendar days/);
+});
+
+test("analytics reports daily trends and currency-separated verified revenue", () => {
+  assert.match(source, /url\.pathname === "\/api\/v1\/analytics"/);
+  assert.match(source, /GROUP BY date\(created_at\)/);
+  assert.match(source, /GROUP BY currency/);
+  assert.match(source, /verified_by_currency/);
+  assert.match(source, /Do not combine different currencies/);
+  assert.match(source, /WHERE " \+ where/);
+});

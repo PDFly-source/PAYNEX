@@ -141,3 +141,10 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - Apply migration `migrations/0006_booking_and_provider_reference.sql` to existing D1 databases. It has been applied to the configured production database.
 
 - After the merchant has actually delivered a digital product through their own secure delivery channel, they can confirm it with `POST /api/v1/purchases/:id/mark-delivered`. The operation is merchant-scoped, only applies to digital-product review records, and is audited. PAYNEX does not host or expose the digital asset itself.
+
+## Full-refund request and settlement lifecycle
+
+- Merchant API: `POST /api/v1/refunds` with `transaction_id` and a non-empty `reason`; only verified transactions are eligible and only one full refund request per transaction is allowed. `GET /api/v1/refunds` lists the merchant's requests.
+- Owner/admin API: `GET /api/admin/refunds?status=requested`; decide with `POST /api/admin/refunds/:id/approve` or `/reject`. Approval only moves the request to `approved_waiting_provider`; it does not move money or mark the payment refunded.
+- Only the signed authorised partner webhook can settle a refund. Send `refund.success` with `data.status=settled`, `transaction_id`, full `amount_minor`, `currency`, and `refund_id`, signed in `x-paynex-bank-signature` and uniquely identified by `x-paynex-bank-event-id`. PAYNEX then marks the transaction refunded, revokes the linked subscription, cancels linked booking reservations, marks purchase records refunded, and emits `payment.refunded`.
+- Partial refunds, chargebacks, refund initiation through a real partner API, and automated recurring UPI AutoPay mandates are not enabled. A real authorised partner integration and credentials are required before any real settlement action.

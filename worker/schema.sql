@@ -92,3 +92,12 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   request_count INTEGER NOT NULL DEFAULT 0 CHECK(request_count >= 0)
 );
 CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_started_at);
+
+CREATE TABLE IF NOT EXISTS provider_events (
+  provider TEXT NOT NULL,
+  provider_event_id TEXT NOT NULL,
+  transaction_id TEXT NOT NULL REFERENCES transactions(id),
+  received_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (provider, provider_event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_events_transaction ON provider_events(transaction_id);

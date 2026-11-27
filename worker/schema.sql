@@ -85,3 +85,10 @@ CREATE INDEX IF NOT EXISTS idx_transactions_merchant_created ON transactions(mer
 CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status);
 CREATE INDEX IF NOT EXISTS idx_payment_links_merchant ON payment_links(merchant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_status ON webhook_deliveries(status, next_attempt_at);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0 CHECK(request_count >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_started_at);

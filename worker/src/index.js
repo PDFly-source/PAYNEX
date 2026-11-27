@@ -122,7 +122,7 @@ async function fulfillVerifiedTransaction(env, transactionId) {
  if(row.kind==="booking"){
   statements.push(env.DB.prepare("INSERT OR IGNORE INTO booking_reservations (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,booking_details_json,status) VALUES (?,?,?,?,?,?,?,'pending_schedule')").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.metadata_json || "{}"));
  }
- const needsReview=row.kind==="wallet_topup";
+ const needsReview=row.kind==="wallet_topup" || row.kind==="digital_product";
  const purchaseStatus=needsReview?"review":"fulfilled";
  statements.push(env.DB.prepare("INSERT OR IGNORE INTO purchase_records (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at) VALUES (?,?,?,?,?,?,?, ?,CASE WHEN ?='fulfilled' THEN datetime('now') ELSE NULL END)").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,row.kind,purchaseStatus,purchaseStatus));
  statements.push(env.DB.prepare("UPDATE payment_fulfillments SET status=?,fulfilled_at=CASE WHEN ?='fulfilled' THEN COALESCE(fulfilled_at,datetime('now')) ELSE NULL END WHERE transaction_id=? AND status='pending'").bind(purchaseStatus,purchaseStatus,transactionId));
@@ -369,7 +369,7 @@ export default {
       if (request.method === "GET" && url.pathname.startsWith("/api/pay/")) {
         const linkId = url.pathname.split("/").pop();
         const row = await env.DB.prepare(
-          "SELECT p.id,p.title,p.description,p.amount_minor,p.currency,p.status,p.expires_at,m.business_name,m.upi_id FROM payment_links p JOIN merchants m ON m.id=p.merchant_id WHERE p.id=? AND p.status='active' AND m.status='active'"
+          "SELECT p.id,p.title,p.description,p.amount_minor,p.currency,p.status,p.expires_at,m.business_name,m.upi_id,o.kind AS offer_kind,o.duration_days AS offer_duration_days FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id WHERE p.id=? AND p.status='active' AND m.status='active'"
         ).bind(linkId).first();
         if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
         if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);

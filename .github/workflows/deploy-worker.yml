@@ -21,6 +21,9 @@ jobs:
       - name: Install Worker dependencies
         working-directory: worker
         run: npm install
+      - name: Run Worker regression tests
+        working-directory: worker
+        run: npm test
       - name: Deploy Worker
         working-directory: worker
         run: npx wrangler deploy

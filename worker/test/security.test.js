@@ -78,5 +78,5 @@ test("dashboard summary is authenticated and merchant-scoped", () => {
 test("CORS preflight uses a bodyless 204 response", () => {
   assert.match(source, /new Response\(null,\s*\{\s*status:\s*204/);
   assert.match(source, /access-control-max-age/);
-  assert.match(source, /vary:\s*"Origin"/);
+  assert.match(source, /["\x27]?vary["\x27]?:\s*"Origin"/);
 });

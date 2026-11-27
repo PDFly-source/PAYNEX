@@ -411,6 +411,47 @@ export default {
           currency_note: "verified_volume_minor is expressed in the smallest currency unit and should be grouped by currency before cross-currency totals are shown."
         }, 200, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/analytics") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const from = url.searchParams.get("from");
+        const to = url.searchParams.get("to");
+        const validDate = value => {
+          if (!value || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+          const parsed = new Date(value + "T00:00:00.000Z");
+          return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+        };
+        if ((from && !validDate(from)) || (to && !validDate(to))) {
+          return json({ error: "Dates must use valid YYYY-MM-DD values" }, 400, origin);
+        }
+        if (from && to && from > to) return json({ error: "'from' must be on or before 'to'" }, 400, origin);
+        if (from && to && (Date.parse(to) - Date.parse(from)) / 86400000 > 366) {
+          return json({ error: "Date range cannot exceed 367 calendar days" }, 400, origin);
+        }
+        const clauses = ["merchant_id = ?"];
+        const binds = [merchantId];
+        if (from) { clauses.push("date(created_at) >= date(?)"); binds.push(from); }
+        if (to) { clauses.push("date(created_at) <= date(?)"); binds.push(to); }
+        const where = clauses.join(" AND ");
+        const [daily, currencies, statuses] = await Promise.all([
+          env.DB.prepare(
+            "SELECT date(created_at) AS day, COUNT(*) AS transaction_count, SUM(CASE WHEN status='verified' THEN 1 ELSE 0 END) AS verified_count, COALESCE(SUM(CASE WHEN status='verified' THEN amount_minor ELSE 0 END),0) AS verified_volume_minor FROM transactions WHERE " + where + " GROUP BY date(created_at) ORDER BY day ASC LIMIT 367"
+          ).bind(...binds).all(),
+          env.DB.prepare(
+            "SELECT currency, COUNT(*) AS verified_count, COALESCE(SUM(amount_minor),0) AS verified_volume_minor FROM transactions WHERE " + where + " AND status='verified' GROUP BY currency ORDER BY currency ASC"
+          ).bind(...binds).all(),
+          env.DB.prepare(
+            "SELECT status, COUNT(*) AS transaction_count FROM transactions WHERE " + where + " GROUP BY status ORDER BY status ASC"
+          ).bind(...binds).all()
+        ]);
+        return json({
+          range: { from: from || null, to: to || null },
+          daily: daily.results || [],
+          verified_by_currency: currencies.results || [],
+          status_breakdown: statuses.results || [],
+          note: "Amounts use each currency's smallest unit. Do not combine different currencies into one total."
+        }, 200, origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/v1/transactions") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
@@ -420,9 +461,21 @@ export default {
         const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get("limit") || "25", 10) || 25, 1), 100);
         const offset = Math.max(Number.parseInt(url.searchParams.get("offset") || "0", 10) || 0, 0);
         const search = (url.searchParams.get("q") || "").trim().slice(0, 80);
+        const from = url.searchParams.get("from");
+        const to = url.searchParams.get("to");
+        const validDate = value => {
+          if (!value || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+          const parsed = new Date(value + "T00:00:00.000Z");
+          return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+        };
+        if ((from && !validDate(from)) || (to && !validDate(to))) return json({ error: "Dates must use valid YYYY-MM-DD values" }, 400, origin);
+        if (from && to && from > to) return json({ error: "'from' must be on or before 'to'" }, 400, origin);
+        if (from && to && (Date.parse(to) - Date.parse(from)) / 86400000 > 366) return json({ error: "Date range cannot exceed 367 calendar days" }, 400, origin);
         const clauses = ["merchant_id = ?"];
         const binds = [merchantId];
         if (status) { clauses.push("status = ?"); binds.push(status); }
+        if (from) { clauses.push("date(created_at) >= date(?)"); binds.push(from); }
+        if (to) { clauses.push("date(created_at) <= date(?)"); binds.push(to); }
         if (search) { clauses.push("(id LIKE ? OR payer_reference LIKE ? OR provider_reference LIKE ?)"); const term = "%" + search.replaceAll("%", "\\%").replaceAll("_", "\\_") + "%"; binds.push(term, term, term); }
         const where = clauses.join(" AND ");
         const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM transactions WHERE " + where).bind(...binds).first();

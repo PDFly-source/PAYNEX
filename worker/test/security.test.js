@@ -267,9 +267,12 @@ test("subscription and purchase listing APIs are authenticated and merchant-scop
   assert.match(source, /FROM purchase_records WHERE merchant_id=\?/);
 });
 
-test("replayed captured webhooks retry incomplete fulfilment", () => {
-  assert.match(source, /tx.status === "verified" && tx.provider_reference === payment.id/);
-  assert.match(source, /const fulfillment = await fulfillVerifiedTransaction/);
+test("replayed authorised UPI partner events retry idempotent fulfilment", () => {
+  const start=source.indexOf('/api/providers/upi-partner/webhook');
+  const route=source.slice(start,start+5200);
+  assert.match(route,/tx.status==="verified" && tx.provider_reference===providerReference/);
+  assert.match(route,/fulfillVerifiedTransaction\(env,transactionId\)/);
+  assert.match(route,/INSERT OR IGNORE INTO provider_events/);
 });
 
 test("hosted checkout is served from static assets and shows pending until provider confirmation", async () => {

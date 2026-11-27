@@ -116,6 +116,7 @@ A public checkout initiation may include `customer_ref` and `customer_email`. Th
 The hosted checkout and merchant subscription dashboard are implemented. This is not yet a complete recurring billing product: UPI AutoPay mandates/automatic renewal charges and refund orchestration are not implemented. Production automatic verification remains inactive until an authorised bank/PSP partner provides a real webhook signing arrangement and the matching secret is configured. Apply both migrations on a fresh or previously un-migrated database before using these routes:
 ```sh
 npx wrangler d1 execute paynex-db --remote --file=./migrations/0005_universal_offers_and_fulfillment.sql
+npx wrangler d1 execute paynex-db --remote --file=./migrations/0006_booking_and_provider_reference.sql
 ```
 
 - `GET /api/v1/customer-entitlements?customer_ref=...` (or `customer_email=...`) — returns only unexpired active subscriptions belonging to the authenticated merchant. Use this server-side to gate access; never trust a browser-only success flag.

@@ -54,3 +54,16 @@ test("merchants can disable only their own webhook endpoints", () => {
   assert.match(source, /webhook\.disabled/);
   assert.match(source, /UPDATE webhook_deliveries SET status='failed'.*WHERE endpoint_id=\?/);
 });
+
+test("CORS only reflects explicitly configured origins", () => {
+  assert.match(source, /configured\.includes\(origin\) \? origin : "null"/);
+  assert.doesNotMatch(source, /configured === "\*"|CORS_ORIGIN \|\| "\*"/);
+});
+
+test("API keys can be listed, created once, and revoked within merchant scope", () => {
+  assert.match(source, /POST" && url\.pathname === "\/api\/v1\/api-keys"/);
+  assert.match(source, /SELECT id,label,last_used_at,created_at FROM api_keys WHERE merchant_id=\? AND revoked_at IS NULL/);
+  assert.match(source, /UPDATE api_keys SET revoked_at=datetime\('now'\) WHERE id=\? AND merchant_id=\? AND revoked_at IS NULL/);
+  assert.match(source, /api_key\.created/);
+  assert.match(source, /api_key\.revoked/);
+});

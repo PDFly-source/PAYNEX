@@ -291,6 +291,21 @@ export default {
         ).bind(makeId(), merchantId, "api_key.revoked", keyId).run();
         return json({ id: keyId, revoked: true }, 200, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/audit-logs") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const urlParams = url.searchParams;
+        const limitRaw = Number(urlParams.get("limit") || 25);
+        const offsetRaw = Number(urlParams.get("offset") || 0);
+        if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 ||
+            !Number.isInteger(offsetRaw) || offsetRaw < 0 || offsetRaw > 10000) {
+          return json({ error: "limit must be 1–100 and offset must be 0–10000" }, 400, origin);
+        }
+        const rows = await env.DB.prepare(
+          "SELECT id,actor,action,resource_type,resource_id,created_at FROM audit_logs WHERE merchant_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?"
+        ).bind(merchantId, limitRaw, offsetRaw).all();
+        return json({ audit_logs: rows.results || [], pagination: { limit: limitRaw, offset: offsetRaw, has_more: (rows.results || []).length === limitRaw } }, 200, origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

@@ -61,3 +61,13 @@ The script prints a random API key once and SQL containing only its SHA-256 hash
 After provisioning, authenticated API calls use `x-api-key: <key>` or `Authorization: Bearer <key>`. The API key must only be used from a trusted server environment.
 
 The provisioning script does not verify ownership of an email address or UPI ID and does not perform KYC. Complete applicable merchant verification outside this prototype before activating real collections.
+
+
+## Webhook endpoint registration (foundation)
+
+- `POST /api/v1/webhooks` — register an HTTPS endpoint; returns a random signing secret once.
+- `GET /api/v1/webhooks` — list endpoint metadata without exposing secrets.
+
+Before using these endpoints, apply migration `migrations/0002_webhook_secret_encryption.sql` to D1 and set the Worker secret `WEBHOOK_ENCRYPTION_KEY` to a strong random value using Wrangler secrets. The signing secret is stored encrypted with AES-GCM; its SHA-256 hash is retained for lookup/audit purposes. Keep the encryption key backed up securely: losing it makes stored webhook secrets unrecoverable.
+
+Registration does not yet dispatch events. Delivery retries, SSRF-resistant destination resolution, signed payload delivery and receiver verification remain to be implemented and security-tested before production use.

@@ -175,7 +175,7 @@ export default {
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
           "access-control-max-age": "600",
           "vary": "Origin"
         }

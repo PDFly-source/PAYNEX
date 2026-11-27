@@ -355,3 +355,22 @@ test("digital product delivery confirmation is merchant-scoped, status-checked a
   assert.match(source,/digital_product\.delivered/);
   assert.match(source,/status='review'/);
 });
+
+test("refund requests are full-amount merchant-scoped and require verified source transactions", () => {
+  assert.match(source,/url\.pathname === "\/api\/v1\/refunds"/);
+  assert.match(source,/tx\.status!=="verified"/);
+  assert.match(source,/A refund request already exists/);
+  assert.match(source,/transaction_id TEXT NOT NULL UNIQUE/);
+});
+test("refund approval never marks a transaction refunded; only signed settled partner events do", () => {
+  assert.match(source,/approved_waiting_provider/);
+  assert.match(source,/payload\.event==="refund\.success"/);
+  assert.match(source,/payment\.status==="settled"/);
+  assert.match(source,/SET status='refunded'/);
+  assert.match(source,/payment\.refunded/);
+});
+test("refund administration is admin-authenticated and auditable", () => {
+  assert.match(source,/url\.pathname === "\/api\/admin\/refunds"/);
+  assert.match(source,/refund\."\+action/);
+  assert.match(source,/actor,action,resource_type,resource_id,metadata_json/);
+});

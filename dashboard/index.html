@@ -177,7 +177,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+money(t.amount_minor,t.currency||"INR")+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td></tr>').join(""):'<tr><td colspan="6" class="empty">No transactions match these filters.</td></tr>';
  }
  function renderLinks(rows){
-  $("paymentLinks").innerHTML=rows.length?rows.map(link=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(link.title)+'</strong><br><small class="muted">'+money(link.amount_minor,link.currency)+' · '+esc(link.status)+' · '+esc(link.created_at)+'</small><br><small class="muted">/api/pay/'+esc(link.id)+'</small></div><div style="display:flex;gap:5px;flex-direction:column"><button class="btn" data-copy="'+esc("/api/pay/"+link.id)+'">Copy path</button>'+(link.status==="active"?'<button class="btn" data-disable="'+esc(link.id)+'">Disable</button>':'')+'</div></div>').join(""):'<div class="empty">No payment links yet.</div>';
+  $("paymentLinks").innerHTML=rows.length?rows.map(link=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(link.title)+'</strong><br><small class="muted">'+money(link.amount_minor,link.currency)+' · '+esc(link.status)+' · '+esc(link.created_at)+'</small><br><small class="muted">/api/pay/'+esc(link.id)+'</small></div><div style="display:flex;gap:5px;flex-direction:column"><button class="btn" data-copy="'+esc("/checkout/"+link.id)+'">Copy path</button>'+(link.status==="active"?'<button class="btn" data-disable="'+esc(link.id)+'">Disable</button>':'')+'</div></div>').join(""):'<div class="empty">No payment links yet.</div>';
   $("paymentLinks").querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(location.origin+b.dataset.copy);b.textContent="Copied";}catch{b.textContent="Copy unavailable";}}));
   $("paymentLinks").querySelectorAll("[data-disable]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this payment link?"))return;b.disabled=true;try{await api("/api/v1/payment-links/"+encodeURIComponent(b.dataset.disable)+"/disable",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
  }
@@ -190,8 +190,9 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   $("createLink").disabled=true;
   try{
    const result=await api("/api/v1/payment-links",{method:"POST",body:JSON.stringify(payload)});
-   $("createdLink").textContent="Created: "+location.origin+result.url;
-   await navigator.clipboard?.writeText(location.origin+result.url).catch(()=>{});
+   const checkout=location.origin+"/checkout/"+result.url.split("/").pop();
+   $("createdLink").textContent="Created: "+checkout;
+   await navigator.clipboard?.writeText(checkout).catch(()=>{});
    $("linkTitle").value="";$("linkDescription").value="";$("linkAmount").value="";$("linkExpiry").value="";
    await load();
   }catch(e){error("linkError",e.message)}

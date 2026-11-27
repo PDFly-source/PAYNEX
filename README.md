@@ -50,3 +50,8 @@ The Worker is already deployed in the connected Cloudflare account. GitHub Actio
 ## Current limitations
 
 Merchant/API-key provisioning is not yet exposed as a public endpoint. No default merchant or API key is seeded. Do not use this as a production payment gateway yet.
+
+
+## Deployment check
+
+A repository change after adding `CLOUDFLARE_API_TOKEN` triggers the GitHub Actions deployment workflow. Check the Actions tab for the latest `Deploy PAYNEX API` run and its logs.

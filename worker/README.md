@@ -76,3 +76,13 @@ The provisioning script does not verify ownership of an email address or UPI ID 
 Before using these endpoints, apply migration `migrations/0002_webhook_secret_encryption.sql` to D1, set the Worker secret `WEBHOOK_ENCRYPTION_KEY` to a strong random value using Wrangler secrets, and configure `WEBHOOK_ALLOWED_HOSTS` as a comma-separated exact hostname allowlist (no schemes, paths or wildcards). Registration rejects hosts not present in that allowlist. The signing secret is stored encrypted with AES-GCM; its SHA-256 hash is retained for lookup/audit purposes. Keep the encryption key backed up securely: losing it makes stored webhook secrets unrecoverable.
 
 The Worker includes a scheduled delivery processor: it signs JSON payloads with HMAC-SHA256 (`x-paynex-timestamp` and `x-paynex-signature`), does not follow redirects, and retries failures with bounded exponential backoff (up to 8 attempts). Apply migration `migrations/0003_webhook_delivery_idempotency.sql` before enabling delivery. The outbox helper only queues `payment.succeeded` for verified transactions. It is not yet connected to a provider verification callback, so no payment events are automatically emitted until an authorised provider integration calls that helper after signature verification and reconciliation. Exact host allowlisting is defence-in-depth, not a substitute for network-level egress controls or DNS/IP validation; use only destinations you control.
+
+## API rate limiting
+
+Apply migration `migrations/0004_api_rate_limits.sql` to D1 before enabling the updated Worker:
+
+```bash
+npx wrangler d1 execute paynex-db --remote --file=./migrations/0004_api_rate_limits.sql
+```
+
+The Worker uses an atomic D1 counter keyed by a SHA-256 hash of the client IP and route class. Current limits are 120 API requests per IP per 60-second window and 20 payment-initiation requests per IP per 60-second window. Exceeded requests receive HTTP 429 and a `Retry-After` header. The counters are stored as hashes rather than raw IP addresses. The current implementation is a per-IP fixed-window abuse control, not a substitute for account-level quotas, bot detection, or a dedicated edge rate-limiting product. During migration rollout, D1 errors fail open to avoid taking the collection API offline; monitor D1 errors and confirm the migration is applied before treating rate limiting as active.

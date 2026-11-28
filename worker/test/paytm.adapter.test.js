@@ -46,6 +46,14 @@ test("Paytm initiate signs exact body and returns txnToken only on signed succes
   assert.equal(result.amount, "1.00");
 });
 
+test("Paytm production requires the exact merchant website name configured in the dashboard", async () => {
+  await assert.rejects(() => initiatePaytmPayment({
+    ...base, environment: "production", orderId: "PNX_PROD_TEST", amountMinor: 100,
+    callbackUrl: "https://paynex.example/api/providers/paytm/callback",
+    fetchImpl: async () => { throw new Error("must not call Paytm without website name"); }
+  }), /PAYTM_WEBSITE_NAME/);
+});
+
 test("Paytm status accepts only signed, matching order/MID/amount", async () => {
   const fetchImpl = async (_url, options) => {
     const sent = JSON.parse(options.body);

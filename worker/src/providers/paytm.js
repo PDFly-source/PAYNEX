@@ -107,15 +107,22 @@ export async function fetchPaytmPaymentStatus({ mid, merchantKey, environment, o
   const body = { mid, orderId };
   const response = await postSigned("/v3/order/status", body, { mid, merchantKey, environment, fetchImpl });
   if (response.orderId !== orderId || response.mid !== mid) throw new Error("Paytm order or MID mismatch");
+  const resultStatus = String(response.resultInfo?.resultStatus || "").toUpperCase();
+  if (resultStatus === "NO_RECORD_FOUND") {
+    return { status: "pending", orderId, amountMinor: expectedAmountMinor, currency: "INR", evidence: response };
+  }
   const amount = Number(response.txnAmount);
-  if (!Number.isFinite(amount) || Math.round(amount * 100) !== expectedAmountMinor) {
+  if (response.txnAmount != null && (!Number.isFinite(amount) || Math.round(amount * 100) !== expectedAmountMinor)) {
     throw new Error("Paytm status amount mismatch");
   }
-  const resultStatus = String(response.resultInfo?.resultStatus || "").toUpperCase();
-  if (resultStatus === "TXN_SUCCESS" && response.txnId) {
+  if (resultStatus === "TXN_SUCCESS") {
+    if (!response.txnId || response.txnAmount == null) throw new Error("Paytm success response is missing transaction ID or amount");
     return { status: "succeeded", orderId, providerTransactionId: String(response.txnId), amountMinor: expectedAmountMinor, currency: "INR", evidence: response };
   }
-  if (resultStatus === "TXN_FAILURE") return { status: "failed", orderId, amountMinor: expectedAmountMinor, currency: "INR", evidence: response };
+  if (resultStatus === "TXN_FAILURE") {
+    if (response.txnAmount == null) throw new Error("Paytm failure response is missing amount");
+    return { status: "failed", orderId, amountMinor: expectedAmountMinor, currency: "INR", evidence: response };
+  }
   return { status: "pending", orderId, amountMinor: expectedAmountMinor, currency: "INR", evidence: response };
 }
 export async function verifyPaytmCallbackFields(fields, merchantKey) {

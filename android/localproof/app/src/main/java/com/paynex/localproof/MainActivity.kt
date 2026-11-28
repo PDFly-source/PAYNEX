@@ -23,7 +23,12 @@ class MainActivity : Activity() {
         val base = EditText(this).apply { hint = "PAYNEX API base URL (https://...)"; setText(prefs.getString("base_url", "")); singleLine = true }
         val apiKey = EditText(this).apply { hint = "Merchant API key"; setText(SecureStore.get(this@MainActivity, "merchant_api_key") ?: ""); singleLine = true }
         val label = EditText(this).apply { hint = "Device label"; setText(prefs.getString("label", "Android 16 phone")); singleLine = true }
-        root.addView(base); root.addView(apiKey); root.addView(label)
+        val packages = EditText(this).apply {
+            hint = "Allowed app package IDs (comma-separated)"
+            setText(prefs.getString("allowed_packages", "com.google.android.apps.nbu.paisa.user,com.phonepe.app,net.one97.paytm,in.org.npci.upiapp"))
+            minLines = 2
+        }
+        root.addView(base); root.addView(apiKey); root.addView(label); root.addView(packages)
         root.addView(Button(this).apply {
             text = "Save settings and register this device"
             setOnClickListener {
@@ -32,7 +37,7 @@ class MainActivity : Activity() {
                 if (!url.startsWith("https://") || key.isBlank()) {
                     Toast.makeText(this@MainActivity, "HTTPS API URL and merchant API key are required", Toast.LENGTH_LONG).show(); return@setOnClickListener
                 }
-                prefs.edit().putString("base_url", url).putString("label", label.text.toString()).apply()
+                prefs.edit().putString("base_url", url).putString("label", label.text.toString()).putString("allowed_packages", packages.text.toString()).apply()
                 SecureStore.put(this@MainActivity, "merchant_api_key", key)
                 Thread {
                     try { LocalProofClient.register(this@MainActivity) }
@@ -45,7 +50,7 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         })
         root.addView(TextView(this).apply {
-            text = "Supported initial package filters: Google Pay, PhonePe, Paytm, BHIM. Other bank apps can be added after confirming their installed package name. Notification access is optional and can be revoked in Android Settings."
+            text = "Only package IDs entered above are observed. Defaults: Google Pay India, PhonePe, Paytm and BHIM. Add other bank-app package IDs only after confirming them from Android App info. Notification access is optional and can be revoked in Android Settings."
             textSize = 13f
         })
         setContentView(root)

@@ -6,19 +6,17 @@ import java.util.concurrent.Executors
 
 class PaymentNotificationListener : NotificationListenerService() {
     private val executor = Executors.newSingleThreadExecutor()
-    private val allowed = setOf(
-        "com.google.android.apps.nbu.paisa.user", // Google Pay India
-        "com.phonepe.app",                       // PhonePe
-        "net.one97.paytm",                       // Paytm
-        "in.org.npci.upiapp"                     // BHIM
-    )
+    private fun allowedPackages(): Set<String> =
+        getSharedPreferences("localproof", MODE_PRIVATE)
+            .getString("allowed_packages", "com.google.android.apps.nbu.paisa.user,com.phonepe.app,net.one97.paytm,in.org.npci.upiapp")
+            .orEmpty().split(",").map { it.trim() }.filter { it.matches(Regex("[A-Za-z0-9_.]{3,180}")) }.toSet()
     private val creditWords = listOf("credited", "received", "payment received", "money received", "paid to you")
     private val excludedWords = listOf("otp", "one time password", "available balance", "minimum balance", "debited", "sent", "failed", "pending")
     private val amountRegex = Regex("(?:₹|INR\\s?)([0-9,]+(?:\\.[0-9]{1,2})?)", RegexOption.IGNORE_CASE)
     private val utrRegex = Regex("(?:UTR|UPI Ref(?:erence)?|RRN|Txn ID)\\s*[:#-]?\\s*([A-Za-z0-9-]{6,80})", RegexOption.IGNORE_CASE)
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName !in allowed) return
+        if (sbn.packageName !in allowedPackages()) return
         val extras = sbn.notification.extras
         val title = extras.getCharSequence("android.title")?.toString().orEmpty()
         val text = extras.getCharSequence("android.text")?.toString().orEmpty()

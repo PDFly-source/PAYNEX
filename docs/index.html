@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080d18">
+<title>PAYNEX — Premium Merchant Workspace</title>
+<meta name="description" content="PAYNEX premium merchant workspace for payment links, transactions, customers, subscriptions and developer tools.">
+<meta name="theme-color" content="#0b1020">
+<style>
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap");
+:root{color-scheme:dark;--bg:#080d18;--panel:#101a2b;--panel2:#0d1625;--line:#20304a;--muted:#91a2bb;--text:#eef4ff;--cyan:#54d6d0;--blue:#789bff;--green:#4dd6a0;--red:#ff7889;--amber:#f4c66a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% -15%,#1c3152 0,transparent 42%),var(--bg);color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;margin:auto;padding:24px}.top{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:26px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,var(--cyan),#718aff);display:grid;place-items:center;color:#06111b;font-weight:900;font-size:20px;box-shadow:0 8px 28px #54d6d033}.brand strong{font-size:19px;letter-spacing:2px}.brand small{display:block;color:var(--muted);letter-spacing:.3px}.top-actions{display:flex;gap:10px;align-items:center}.pill{border:1px solid var(--line);background:#101b2b;color:var(--muted);border-radius:99px;padding:7px 12px;font-size:12px}.btn{border:1px solid var(--line);border-radius:10px;background:#17253a;color:var(--text);padding:9px 13px}.btn.primary{background:linear-gradient(120deg,#5ddbd2,#7ca4ff);border:0;color:#06121c;font-weight:750}.btn:disabled{opacity:.5;cursor:not-allowed}.layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px}.side{border:1px solid var(--line);border-radius:16px;background:#0c1524;padding:14px;height:max-content;position:sticky;top:18px}.navlabel{font-size:10px;color:#6f83a1;letter-spacing:1.5px;padding:12px 10px 7px}.nav{display:flex;align-items:center;gap:10px;padding:10px;border-radius:9px;color:#aebdd2;margin:2px 0}.nav.active{background:#172c3e;color:var(--cyan)}.nav span:first-child{width:18px;text-align:center}.side-note{border-top:1px solid var(--line);margin-top:16px;padding:14px 8px 4px;color:var(--muted);font-size:11px}.main{min-width:0}.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-bottom:20px}.eyebrow{color:var(--cyan);font-size:11px;letter-spacing:1.7px;text-transform:uppercase}.heading h1{font-size:27px;margin:4px 0 2px;letter-spacing:-.7px}.sub{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.card{border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#121e30,#0d1625);padding:17px;min-width:0}.metric-label{color:var(--muted);font-size:12px}.metric{font-size:25px;font-weight:750;letter-spacing:-.6px;margin:9px 0 4px;overflow-wrap:anywhere}.metric-foot{font-size:11px;color:#8395ad}.section{margin-top:20px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}.section-head h2{font-size:16px;margin:0}.filters{display:flex;flex-wrap:wrap;gap:8px}.field{background:#0a1422;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px 10px;min-width:0}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:680px}th,td{text-align:left;padding:12px 11px;border-bottom:1px solid #1d2b40;white-space:nowrap}th{font-size:11px;color:#8194ae;font-weight:600}td{font-size:12px}tr:last-child td{border:0}.status{display:inline-flex;border-radius:99px;padding:4px 8px;font-size:10px;text-transform:capitalize;background:#243047;color:#c7d3e6}.status.verified{background:#123b32;color:#65e0b1}.status.pending{background:#3c321c;color:#f5d17b}.status.failed,.status.refunded{background:#3e222d;color:#ff9ba7}.muted{color:var(--muted)}.empty{text-align:center;color:var(--muted);padding:28px}.chart{height:190px;display:flex;align-items:end;gap:5px;padding:16px 4px 4px;border-bottom:1px solid var(--line)}.barcol{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:end;height:100%;gap:6px}.bar{width:min(28px,75%);min-height:3px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,var(--cyan),#6487ee);opacity:.9}.barlabel{font-size:9px;color:#8194ae;white-space:nowrap}.analytics-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:13px}.currency-row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.currency-row:last-child{border:0}.notice{border:1px solid #66542b;background:#2c2618;color:#e9d49e;border-radius:11px;padding:11px 13px;font-size:12px;margin-top:15px}.error{color:#ff9ba7;background:#351d29;border:1px solid #663344;border-radius:10px;padding:10px 12px;margin:12px 0;display:none}.connection{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px}.dot{width:7px;height:7px;border-radius:50%;background:var(--amber)}.dot.ok{background:var(--green)}.login{max-width:500px;margin:9vh auto;border:1px solid var(--line);border-radius:18px;padding:25px;background:linear-gradient(145deg,#132039,#0d1625);box-shadow:0 25px 80px #0006}.login h2{margin:0 0 7px}.login p{color:var(--muted)}.login label{display:block;color:#aebdd2;margin:16px 0 7px}.login input{width:100%}.login .btn{width:100%;margin-top:13px}.hidden{display:none!important}.footer{text-align:center;color:#657894;font-size:11px;padding:28px 0 10px}
+@media(max-width:980px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.side{position:static;display:flex;overflow:auto;gap:4px}.navlabel,.side-note{display:none}.nav{white-space:nowrap}.analytics-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.shell{padding:15px}.top{align-items:flex-start}.top-actions{flex-direction:column;align-items:flex-end}.heading{align-items:flex-start;flex-direction:column}.heading h1{font-size:23px}.grid{gap:9px}.card{padding:13px}.metric{font-size:21px}.pill{display:none}.filters>*{flex:1}.filters input{width:100%}}
+
+/* Premium AppDeploy-inspired visual refinement; existing PAYNEX workflows remain intact. */
+:root{--bg:#0b1020;--panel:#121b2d;--panel2:#0f192a;--line:rgba(157,177,211,.14);--muted:#94a2bb;--text:#f3f6ff;--cyan:#67dcd4;--blue:#82a5ff;--green:#4dd6a0;--red:#ff7889;--amber:#f4c66a}
+body{font-family:"DM Sans",Inter,ui-sans-serif,system-ui,sans-serif;background:radial-gradient(ellipse at 12% -12%,rgba(88,119,211,.22),transparent 38%),radial-gradient(ellipse at 92% 0%,rgba(66,198,190,.12),transparent 32%),var(--bg)}
+.brand strong,.heading h1,.login h2{font-family:Manrope,"DM Sans",sans-serif;letter-spacing:-.035em}
+.mark{border-radius:15px;background:linear-gradient(145deg,#5ee1d6,#789cff);box-shadow:0 10px 34px rgba(89,205,211,.2)}
+.card,.side,.login,.panel{background:linear-gradient(145deg,rgba(20,31,51,.97),rgba(13,22,38,.98));border-color:rgba(155,180,222,.15);box-shadow:0 16px 45px rgba(0,0,0,.16)}
+.card{border-radius:18px;transition:transform .18s ease,border-color .18s ease}.card:hover{transform:translateY(-2px);border-color:rgba(103,220,212,.32)}
+.btn{border-radius:11px;transition:transform .16s ease,filter .16s ease}.btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.btn.primary{background:linear-gradient(110deg,#5bdcd1,#83a5ff);box-shadow:0 9px 26px rgba(91,220,209,.16)}
+.field{border-radius:11px;background:rgba(7,15,28,.72);border-color:rgba(155,180,222,.18)}
+.nav.active{background:linear-gradient(100deg,rgba(83,211,202,.14),rgba(117,151,255,.1));border:1px solid rgba(103,220,212,.15)}
+.status{border:1px solid rgba(255,255,255,.06)}
+@media(max-width:760px){.shell{padding:15px}.login{border-radius:20px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.brand strong{font-size:18px}}
+</style>
+</head>
+<body>
+<div class="shell">
+<header class="top">
+ <div class="brand"><div class="mark">P</div><div><strong>PAYNEX</strong><small>MERCHANT CONTROL CENTER</small></div></div>
+ <div class="top-actions"><span class="pill">SECURE SESSION · KEY NOT SAVED</span><button class="btn" id="logout" disabled>Disconnect</button></div>
+</header>
+<section id="login" class="login">
+ <div class="eyebrow">MERCHANT ACCESS</div><h2>Connect your PAYNEX account</h2>
+ <p>Enter your merchant API key to load your private dashboard. Your key stays in this browser tab's memory and is never saved to local storage.</p>
+ <label for="apiKey">Merchant API key</label><input class="field" id="apiKey" type="password" autocomplete="off" placeholder="Paste your PAYNEX API key">
+ <button class="btn primary" id="connect">Connect securely</button><div class="error" id="loginError"></div>
+ <p class="muted">API endpoint: same-origin PAYNEX Worker. Never share this key or paste it into an untrusted device.</p>
+</section>
+<div id="app" class="layout hidden">
+ <aside class="side">
+  <div class="nav active"><span>▦</span>Overview</div><div class="nav"><span>↔</span>Transactions</div><div class="nav"><span>⌁</span>Analytics</div><div class="nav"><span>⌘</span>Payment links</div>
+  <div class="side-note">PAYNEX · Merchant workspace<br>Payments stay pending until verified by an authorised provider.</div>
+ </aside>
+ <main class="main">
+  <div class="heading"><div><div class="eyebrow">OVERVIEW / LIVE DATA</div><h1>Good to see you.</h1><div class="sub">Your payment activity at a glance.</div></div><div><div class="connection"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div><button class="btn" id="refresh" style="margin-top:8px">↻ Refresh data</button></div></div>
+  <div class="error" id="appError"></div>
+  <section class="grid">
+   <article class="card"><div class="metric-label">Total transactions</div><div class="metric" id="total">—</div><div class="metric-foot">All recorded attempts</div></article>
+   <article class="card"><div class="metric-label">Verified transactions</div><div class="metric" id="verified">—</div><div class="metric-foot">Provider-confirmed only</div></article>
+   <article class="card"><div class="metric-label">Pending transactions</div><div class="metric" id="pending">—</div><div class="metric-foot">Awaiting confirmation</div></article>
+   <article class="card"><div class="metric-label">Verified volume</div><div class="metric" id="volume">—</div><div class="metric-foot">Separated by currency below</div></article>
+  </section>
+  <section class="section">
+   <div class="section-head"><h2>Transactions</h2><div class="filters">
+    <input class="field" id="from" type="date" aria-label="From date"><input class="field" id="to" type="date" aria-label="To date">
+    <select class="field" id="status"><option value="">All statuses</option><option>pending</option><option>verified</option><option>failed</option><option>expired</option><option>refunded</option></select>
+    <input class="field" id="search" placeholder="Search reference…" maxlength="80">
+    <button class="btn primary" id="filter">Apply</button>
+   </div></div>
+   <div class="card table-wrap"><table><thead><tr><th>TRANSACTION</th><th>DATE</th><th>AMOUNT</th><th>STATUS</th><th>METHOD</th><th>REFERENCE</th></tr></thead><tbody id="transactions"><tr><td colspan="6" class="empty">Connect to load transactions.</td></tr></tbody></table>
+    <div class="section-head" style="margin:12px 0 0"><span class="muted" id="pageInfo">—</span><div><button class="btn" id="prev">Previous</button> <button class="btn" id="next">Next</button></div></div>
+   </div>
+  </section>
+  <section class="section">
+   <div class="section-head"><h2>Payment links</h2><button class="btn" id="loadLinks">↻ Refresh links</button></div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Create a payment link</div>
+     <label class="metric-label" for="linkTitle">Title</label><input class="field" id="linkTitle" maxlength="120" placeholder="Order payment" style="width:100%;margin:6px 0 10px">
+     <label class="metric-label" for="linkDescription">Description (optional)</label><input class="field" id="linkDescription" maxlength="500" placeholder="What is this payment for?" style="width:100%;margin:6px 0 10px">
+     <div style="display:grid;grid-template-columns:1fr 110px;gap:8px"><div><label class="metric-label" for="linkAmount">Amount (₹)</label><input class="field" id="linkAmount" type="number" min="1" max="1000000" step=".01" placeholder="499.00" style="width:100%;margin-top:6px"></div><div><label class="metric-label" for="linkExpiry">Expires</label><input class="field" id="linkExpiry" type="date" style="width:100%;margin-top:6px"></div></div>
+     <button class="btn primary" id="createLink" style="margin-top:13px">＋ Create payment link</button><div class="error" id="linkError"></div><div id="createdLink" class="muted" style="margin-top:10px;overflow-wrap:anywhere"></div>
+    </article>
+    <article class="card"><div class="metric-label">Your recent payment links</div><div id="paymentLinks"><div class="empty">Loading links…</div></div></article>
+   </div>
+  </section>
+  <section class="section">
+   <div class="section-head"><h2>Universal offers & subscriptions</h2><button class="btn" id="refreshOffers">↻ Refresh offers</button></div>
+   <div class="analytics-grid">
+    <article class="card"><div class="metric-label">Create offer / subscription pack</div>
+     <label class="metric-label" for="offerTitle">Offer name</label><input class="field" id="offerTitle" maxlength="120" placeholder="Basic Pack" style="width:100%;margin:6px 0">
+     <label class="metric-label" for="offerKind">Purchase type</label><select class="field" id="offerKind" style="width:100%;margin:6px 0"><option value="subscription">Subscription</option><option value="product">One-time product</option><option value="digital_product">Digital product</option><option value="booking">Booking</option><option value="wallet_topup">Wallet top-up</option><option value="membership">Membership</option><option value="donation">Donation</option><option value="invoice">Invoice</option><option value="custom">Custom payment</option></select>
+     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><label class="metric-label" for="offerAmount">Price (₹)</label><input class="field" id="offerAmount" type="number" min=".01" step=".01" placeholder="69" style="width:100%;margin-top:6px"></div><div><label class="metric-label" for="offerDays">Duration (days)</label><input class="field" id="offerDays" type="number" min="1" max="3660" value="30" style="width:100%;margin-top:6px"></div></div>
+     <button class="btn primary" id="createOffer" style="margin-top:12px">＋ Create offer & checkout</button><div class="error" id="offerError"></div><div id="createdOffer" class="muted" style="margin-top:8px;overflow-wrap:anywhere"></div><small class="muted">PAYNEX platform fee: 0%. Access activates only after verified payment.</small>
+    </article>
+    <article class="card"><div class="metric-label">Offers</div><div id="offersList"><div class="empty">No offers yet.</div></div></article>
+   </div>
+   <div class="analytics-grid" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Refund requests</div><div id="refundsList"><div class="empty">None yet.</div></div></article></div>
+  </section>
+  
+  <section class="section">
+   <div class="section-head"><h2>API key management</h2><button class="btn" id="refreshKeys">↻ Refresh keys</button></div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Create a new secret key</div>
+     <label class="metric-label" for="keyLabel">Key label</label><input class="field" id="keyLabel" maxlength="80" placeholder="Production integration" style="width:100%;margin:7px 0 12px">
+     <button class="btn primary" id="createKey">＋ Generate API key</button>
+     <div id="keyError" class="error"></div>
+     <div id="newKeyBox" class="notice hidden"><strong>Copy this key now. It cannot be shown again.</strong><div id="newKey" style="overflow-wrap:anywhere;margin:8px 0"></div><button class="btn" id="copyKey">Copy secret key</button></div>
+    </article>
+    <article class="card"><div class="metric-label">Active API keys</div><div id="apiKeys"><div class="empty">Loading keys…</div></div></article>
+   </div>
+  </section>
+  <section class="section">
+   <section class="section">
+   <div class="section-head"><h2>Webhook management</h2><button class="btn" id="refreshWebhooks">↻ Refresh webhooks</button></div>
+   <div class="analytics-grid">
+    <article class="card"><div class="metric-label">Register HTTPS endpoint</div>
+     <label class="metric-label" for="webhookUrl">Endpoint URL</label><input class="field" id="webhookUrl" type="url" maxlength="500" placeholder="https://your-domain.example/webhook" style="width:100%;margin:6px 0 10px">
+     <button class="btn primary" id="createWebhook">Create endpoint</button><div class="muted" style="font-size:12px;margin-top:10px">Only HTTPS hosts allowlisted by PAYNEX can be registered. Signing secret is shown once.</div><div class="error" id="webhookError"></div>
+     <div id="webhookSecretBox" class="notice hidden"><strong>Webhook signing secret — copy now</strong><p id="webhookSecret"></p><button class="btn" id="copyWebhookSecret">Copy secret</button></div>
+    </article>
+    <article class="card"><div class="metric-label">Registered endpoints</div><div id="webhookEndpoints"><div class="empty">Connect to load endpoints.</div></div></article>
+   </div>
+   <article class="card section"><div class="section-head"><h3>Recent deliveries</h3><button class="btn" id="refreshDeliveries">↻ Refresh deliveries</button></div><div id="webhookDeliveries"><div class="empty">Connect to load deliveries.</div></div></article>
+  </section>
+  <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
+   <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
+  </section>
+  <section class="section">
+   <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
+   <div class="analytics-grid">
+    <article class="card"><div class="metric-label">Daily verified volume · minor units</div><div id="chart" class="chart"><div class="empty">No analytics loaded.</div></div></article>
+    <article class="card"><div class="metric-label">Verified revenue by currency</div><div id="currencies"><div class="empty">No data.</div></div></article>
+   </div>
+   <article class="card section"><div class="metric-label">Transaction status breakdown</div><div id="breakdown" class="currency-row"><span class="muted">No data.</span></div></article>
+  </section>
+  <div class="notice">Payment safety: a UPI intent, redirect, screenshot, or client-side callback is not payment confirmation. Only authorised provider-side verification can mark a transaction verified. Revenue figures are separated by currency and are not combined.</div>
+ </main>
+</div>
+<div class="footer">PAYNEX · Secure merchant workspace · API key is held in memory only</div>
+</div>
+<script>
+(()=> {
+ let apiKey="",offset=0,totalRows=0,limit=25;
+ const API_ORIGIN="https://paynex-api.sbn50088.workers.dev";
+ const $=id=>document.getElementById(id);
+ const fmt=n=>Number(n||0).toLocaleString("en-IN");
+ const money=(minor,currency)=>{try{const digits=new Intl.NumberFormat("en",{style:"currency",currency}).resolvedOptions().maximumFractionDigits;return new Intl.NumberFormat("en-IN",{style:"currency",currency,minimumFractionDigits:digits,maximumFractionDigits:digits}).format(Number(minor||0)/Math.pow(10,digits));}catch{return currency+" "+fmt(minor)+" minor units";}};
+ const dateParam=()=>({from:$("from").value,to:$("to").value});
+ async function api(path,options={}){
+  const headers={"x-api-key":apiKey,"accept":"application/json",...(options.headers||{})};
+  if(options.body)headers["content-type"]="application/json";
+  const res=await fetch(API_ORIGIN+path,{...options,headers,cache:"no-store"});
+  const data=await res.json().catch(()=>({error:"Invalid server response"}));
+  if(!res.ok) throw new Error(data.error||("Request failed ("+res.status+")"));
+  return data;
+ }
+ function error(el,msg){$(el).textContent=msg;$(el).style.display=msg?"block":"none"}
+ async function load(){
+  error("appError","");
+  try{
+   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings,refunds]=await Promise.all([
+    api("/api/v1/summary"),
+    api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
+    api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
+    api("/api/v1/payment-links"),
+    api("/api/v1/api-keys"),
+    api("/api/v1/audit-logs?limit=30"),
+    api("/api/v1/webhooks"),
+    api("/api/v1/webhook-deliveries?limit=20"),
+    api("/api/v1/offers").catch(()=>({offers:[]})),
+    api("/api/v1/subscriptions").catch(()=>({subscriptions:[]})),
+    api("/api/v1/purchases").catch(()=>({purchases:[]})),
+    api("/api/v1/bookings").catch(()=>({bookings:[]})),
+    api("/api/v1/refunds").catch(()=>({refunds:[]}))
+   ]);
+   $("total").textContent=fmt(summary.transactions.total);
+   $("verified").textContent=fmt(summary.transactions.verified);
+   $("pending").textContent=fmt(summary.transactions.pending);
+   const byCurrency=analytics.verified_by_currency||[];
+   $("volume").textContent=byCurrency.length===1?(byCurrency[0].currency+" "+fmt(byCurrency[0].verified_volume_minor)):byCurrency.length?byCurrency.length+" currencies":"—";
+   totalRows=tx.pagination.total;
+   $("pageInfo").textContent=totalRows?("Showing "+(offset+1)+"–"+Math.min(offset+limit,totalRows)+" of "+totalRows):"No transactions";
+   $("prev").disabled=offset===0;$("next").disabled=!tx.pagination.has_more;
+   renderTransactions(tx.transactions||[]);
+   renderAnalytics(analytics);
+   renderLinks(links.payment_links||[]);
+   renderKeys(keys.api_keys||[]);
+   renderAudit(audit.audit_logs||[]);
+   renderWebhooks(webhooks.webhooks||[]);
+   renderWebhookDeliveries(deliveries.deliveries||[]);
+   renderOffers(offers.offers||[]);
+   renderSubscriptions(subscriptions.subscriptions||[]);
+   renderPurchases(purchases.purchases||[]);
+   renderBookings(bookings.bookings||[]);
+   renderRefunds(refunds.refunds||[]);
+   $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
+  }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
+ }
+ function renderTransactions(rows){
+  $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+money(t.amount_minor,t.currency||"INR")+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td><td>'+(t.status==="verified"?'<button class="btn" data-refund="'+esc(t.id)+'">Request full refund</button>':'—')+'</td></tr>').join(""):'<tr><td colspan="7" class="empty">No transactions match these filters.</td></tr>';
+  $("transactions").querySelectorAll("[data-refund]").forEach(b=>b.addEventListener("click",async()=>{const reason=prompt("Why is a full refund requested?");if(!reason||!reason.trim())return;b.disabled=true;try{await api("/api/v1/refunds",{method:"POST",body:JSON.stringify({transaction_id:b.dataset.refund,reason:reason.trim()})});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
+ }
+ function renderLinks(rows){
+  $("paymentLinks").innerHTML=rows.length?rows.map(link=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(link.title)+'</strong><br><small class="muted">'+money(link.amount_minor,link.currency)+' · '+esc(link.status)+' · '+esc(link.created_at)+'</small><br><small class="muted">/api/pay/'+esc(link.id)+'</small></div><div style="display:flex;gap:5px;flex-direction:column"><button class="btn" data-copy="'+esc("/checkout/"+link.id)+'">Copy path</button>'+(link.status==="active"?'<button class="btn" data-disable="'+esc(link.id)+'">Disable</button>':'')+'</div></div>').join(""):'<div class="empty">No payment links yet.</div>';
+  $("paymentLinks").querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(API_ORIGIN+b.dataset.copy);b.textContent="Copied";}catch{b.textContent="Copy unavailable";}}));
+  $("paymentLinks").querySelectorAll("[data-disable]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this payment link?"))return;b.disabled=true;try{await api("/api/v1/payment-links/"+encodeURIComponent(b.dataset.disable)+"/disable",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
+ }
+ async function createPaymentLink(){
+  error("linkError","");$("createdLink").textContent="";
+  const title=$("linkTitle").value.trim(),amount=Number($("linkAmount").value);
+  if(!title||!Number.isFinite(amount)||amount<1||amount>1000000){error("linkError","Enter a title and a valid amount between ₹1 and ₹10,00,000.");return;}
+  const payload={title,description:$("linkDescription").value.trim(),amount_minor:Math.round(amount*100),currency:"INR"};
+  if($("linkExpiry").value)payload.expires_at=$("linkExpiry").value+"T23:59:59";
+  $("createLink").disabled=true;
+  try{
+   const result=await api("/api/v1/payment-links",{method:"POST",body:JSON.stringify(payload)});
+   const checkout=API_ORIGIN+"/checkout/"+result.url.split("/").pop();
+   $("createdLink").textContent="Created: "+checkout;
+   await navigator.clipboard?.writeText(checkout).catch(()=>{});
+   $("linkTitle").value="";$("linkDescription").value="";$("linkAmount").value="";$("linkExpiry").value="";
+   await load();
+  }catch(e){error("linkError",e.message)}
+  finally{$("createLink").disabled=false;}
+ }
+
+ function renderOffers(rows){
+  $("offersList").innerHTML=rows.length?rows.map(o=>'<div class="currency-row"><div><strong>'+esc(o.title)+'</strong><br><small class="muted">'+esc(o.kind)+' · '+fmt(o.amount_minor)+' '+esc(o.currency)+(o.duration_days?' · '+o.duration_days+' days':'')+' · '+esc(o.status)+'</small><br><small class="muted">'+esc(o.payment_link_id||'')+'</small></div>'+(o.status==='active'?'<button class="btn" data-disable-offer="'+esc(o.id)+'">Disable</button>':'')+'</div>').join(''):'<div class="empty">No offers created yet.</div>';
+  $("offersList").querySelectorAll("[data-disable-offer]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this offer and checkout link?"))return;b.disabled=true;try{await api("/api/v1/offers/"+encodeURIComponent(b.dataset.disableOffer)+"/disable",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
+ }
+ function renderSubscriptions(rows){
+  $("subscriptionsList").innerHTML=rows.length?rows.map(x=>'<div class="currency-row"><div><strong>'+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · expires '+esc(x.expires_at)+'</small></div><div style="display:flex;align-items:center;gap:8px"><small>'+esc(x.offer_id.slice(0,8))+'</small>'+(x.status==='active'?'<button class="btn" data-cancel-sub="'+esc(x.id)+'">Cancel</button>':'')+'</div></div>').join(''):'<div class="empty">No activated subscriptions yet.</div>';
+  $("subscriptionsList").querySelectorAll("[data-cancel-sub]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Cancel this subscription and revoke access immediately?"))return;b.disabled=true;try{await api("/api/v1/subscriptions/"+encodeURIComponent(b.dataset.cancelSub)+"/cancel",{method:"POST"});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
+ }
+ function renderPurchases(rows){
+  $("purchasesList").innerHTML=rows.length?rows.slice(0,20).map(x=>'<div class="currency-row"><div><strong>'+esc(x.kind)+' · '+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · '+esc(x.fulfilled_at||'')+'</small><br><small>'+esc(x.transaction_id.slice(0,8))+'</small></div>'+(x.kind==='digital_product'&&x.status==='review'?'<button class="btn" data-mark-delivered="'+esc(x.id)+'">Mark delivered</button>':'')+'</div>').join(''):'<div class="empty">No fulfilled purchases yet.</div>';
+  $("purchasesList").querySelectorAll("[data-mark-delivered]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Confirm you have delivered this digital product to the customer?"))return;b.disabled=true;try{await api("/api/v1/purchases/"+encodeURIComponent(b.dataset.markDelivered)+"/mark-delivered",{method:"POST"});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
+ }
+ function renderRefunds(rows){
+  $("refundsList").innerHTML=rows.length?rows.map(r=>'<div class="currency-row"><div><strong>'+money(r.amount_minor,r.currency)+' · '+esc(r.status)+'</strong><br><small class="muted">'+esc(r.transaction_id.slice(0,8))+' · '+esc(r.reason)+'</small></div></div>').join(''):'<div class="empty">No refund requests yet.</div>';
+ }
+ function renderBookings(rows){
+  $("bookingsList").innerHTML=rows.length?rows.map(x=>'<div class="currency-row"><div><strong>'+esc(x.customer_email||x.customer_ref||'Customer')+'</strong><br><small class="muted">'+esc(x.status)+' · '+esc(x.created_at)+'</small><br><small class="muted">'+esc(x.transaction_id.slice(0,8))+'</small></div><div style="display:flex;gap:6px">'+(x.status==='pending_schedule'?'<button class="btn" data-booking-confirm="'+esc(x.id)+'">Confirm</button>':'')+(x.status!=='cancelled'?'<button class="btn" data-booking-cancel="'+esc(x.id)+'">Cancel</button>':'')+'</div></div>').join(''):'<div class="empty">No paid bookings yet.</div>';
+  $("bookingsList").querySelectorAll("[data-booking-confirm]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{await api("/api/v1/bookings/"+encodeURIComponent(b.dataset.bookingConfirm)+"/confirm",{method:"POST"});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
+  $("bookingsList").querySelectorAll("[data-booking-cancel]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Cancel this booking?"))return;b.disabled=true;try{await api("/api/v1/bookings/"+encodeURIComponent(b.dataset.bookingCancel)+"/cancel",{method:"POST"});await load()}catch(e){error("appError",e.message);b.disabled=false}}));
+ }
+ async function createOffer(){
+  error("offerError","");$("createdOffer").textContent="";
+  const title=$("offerTitle").value.trim(),kind=$("offerKind").value,amount=Number($("offerAmount").value),days=Number($("offerDays").value);
+  if(!title||!Number.isFinite(amount)||amount<=0||amount>1000000){error("offerError","Enter an offer name and a valid price.");return;}
+  const payload={title,kind,amount_minor:Math.round(amount*100),currency:"INR"};
+  if(kind==="subscription"||kind==="membership"){if(!Number.isInteger(days)||days<1||days>3660){error("offerError","Duration must be between 1 and 3660 days.");return;}payload.duration_days=days;}
+  $("createOffer").disabled=true;
+  try{const result=await api("/api/v1/offers",{method:"POST",body:JSON.stringify(payload)});const url=API_ORIGIN+result.checkout_url;$("createdOffer").textContent="Checkout created: "+url;await navigator.clipboard?.writeText(url).catch(()=>{});$("offerTitle").value="";$("offerAmount").value="";await load();}
+  catch(e){error("offerError",e.message)}
+  finally{$("createOffer").disabled=false;}
+ }
+
+ function renderKeys(rows){
+  $("apiKeys").innerHTML=rows.length?rows.map(k=>'<div class="currency-row" style="align-items:center"><div><strong>'+esc(k.label)+'</strong><br><small class="muted">Created '+esc(k.created_at)+' · Last used '+esc(k.last_used_at||"Never")+'</small></div><button class="btn" data-revoke-key="'+esc(k.id)+'">Revoke</button></div>').join(""):'<div class="empty">No active API keys.</div>';
+  $("apiKeys").querySelectorAll("[data-revoke-key]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Revoke this API key immediately? Any integration using it will stop working."))return;b.disabled=true;try{await api("/api/v1/api-keys/"+encodeURIComponent(b.dataset.revokeKey)+"/revoke",{method:"POST"});await load();}catch(e){error("appError",e.message);b.disabled=false;}}));
+ }
+ async function createApiKey(){
+  error("keyError","");$("newKeyBox").classList.add("hidden");
+  const label=$("keyLabel").value.trim();
+  if(!label){error("keyError","Enter a label for this key.");return;}
+  $("createKey").disabled=true;
+  try{
+   const result=await api("/api/v1/api-keys",{method:"POST",body:JSON.stringify({label})});
+   $("newKey").textContent=result.api_key;$("newKeyBox").classList.remove("hidden");$("keyLabel").value="";
+   await load();
+  }catch(e){error("keyError",e.message)}
+  finally{$("createKey").disabled=false;}
+ }
+ function renderWebhooks(rows){
+  $("webhookEndpoints").innerHTML=rows.length?rows.map(w=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(w.url)+'</strong><br><small class="muted">'+(w.enabled?'Enabled':'Disabled')+' · '+esc(w.created_at||'')+'</small></div>'+(w.enabled?'<button class="btn" data-disable-webhook="'+esc(w.id)+'">Disable</button>':'<span class="muted">Disabled</span>')+'</div>').join(""):'<div class="empty">No webhook endpoints registered.</div>';
+  $("webhookEndpoints").querySelectorAll("[data-disable-webhook]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Disable this endpoint? Queued deliveries will be stopped."))return;b.disabled=true;try{await api("/api/v1/webhooks/"+encodeURIComponent(b.dataset.disableWebhook)+"/disable",{method:"POST"});await refreshWebhooks()}catch(e){error("webhookError",e.message);b.disabled=false}}));
+ }
+ function renderWebhookDeliveries(rows){
+  $("webhookDeliveries").innerHTML=rows.length?rows.map(d=>'<div class="currency-row" style="align-items:center"><div style="min-width:0"><strong>'+esc(d.event_type)+'</strong> · '+esc(d.status)+'<br><small class="muted">'+esc(d.url)+' · '+esc(d.created_at||'')+' · Attempts: '+esc(d.attempts)+' · HTTP: '+esc(d.last_response_code??'—')+'</small></div>'+(d.status==="failed"&&d.endpoint_enabled?'<button class="btn" data-retry-delivery="'+esc(d.id)+'">Retry</button>':'')+'</div>').join(""):'<div class="empty">No webhook deliveries yet.</div>';
+  $("webhookDeliveries").querySelectorAll("[data-retry-delivery]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{await api("/api/v1/webhook-deliveries/"+encodeURIComponent(b.dataset.retryDelivery)+"/retry",{method:"POST"});await refreshDeliveries()}catch(e){error("webhookError",e.message);b.disabled=false}}));
+ }
+ async function refreshWebhooks(){try{const data=await api("/api/v1/webhooks");renderWebhooks(data.webhooks||[])}catch(e){error("webhookError",e.message)}}
+ async function refreshDeliveries(){try{const data=await api("/api/v1/webhook-deliveries?limit=20");renderWebhookDeliveries(data.deliveries||[])}catch(e){error("webhookError",e.message)}}
+ async function createWebhook(){
+  error("webhookError","");$("webhookSecretBox").classList.add("hidden");const url=$("webhookUrl").value.trim();
+  if(!url){error("webhookError","Enter an HTTPS endpoint URL.");return}
+  $("createWebhook").disabled=true;
+  try{const data=await api("/api/v1/webhooks",{method:"POST",body:JSON.stringify({url})});$("webhookSecret").textContent=data.signing_secret;$("webhookSecretBox").classList.remove("hidden");$("webhookUrl").value="";await refreshWebhooks()}
+  catch(e){error("webhookError",e.message)}
+  finally{$("createWebhook").disabled=false}
+ }
+ function renderAudit(rows){
+  $("auditLogs").innerHTML=rows.length?rows.map(item=>'<div class="currency-row"><div style="min-width:0"><strong>'+esc(item.action)+'</strong><br><small class="muted">'+esc(item.resource_type||"event")+' · '+esc(item.resource_id||"—")+'</small></div><small class="muted">'+esc(item.created_at||"")+'</small></div>').join(""):'<div class="empty">No security activity recorded yet.</div>';
+ }
+ function renderAnalytics(a){
+  const days=a.daily||[],max=Math.max(1,...days.map(d=>Number(d.verified_volume_minor||0)));
+  $("chart").innerHTML=days.length?days.slice(-31).map(d=>'<div class="barcol" title="'+esc(d.day)+': '+fmt(d.verified_volume_minor)+'"><div class="bar" style="height:'+Math.max(3,Number(d.verified_volume_minor||0)/max*135)+'px"></div><span class="barlabel">'+esc(d.day.slice(5))+'</span></div>').join(""):'<div class="empty">No daily activity for this range.</div>';
+  $("currencies").innerHTML=(a.verified_by_currency||[]).length?a.verified_by_currency.map(c=>'<div class="currency-row"><span><strong>'+esc(c.currency)+'</strong><br><small class="muted">'+fmt(c.verified_count)+' verified</small></span><strong>'+fmt(c.verified_volume_minor)+'</strong></div>').join(""):'<div class="empty">No verified revenue yet.</div>';
+  $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
+ }
+ function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ async function connect(){
+  apiKey=$("apiKey").value.trim();
+  if(!apiKey){error("loginError","Enter your merchant API key.");return}
+  $("connect").disabled=true;$("connect").textContent="Connecting…";error("loginError","");
+  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();}
+  catch(e){apiKey="";error("loginError",e.message)}
+  finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
+ }
+ $("connect").addEventListener("click",connect);
+ $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
+ $("logout").addEventListener("click",()=>{apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";});
+ $("refresh").addEventListener("click",load);
+ $("loadLinks").addEventListener("click",load);
+ $("refreshKeys").addEventListener("click",load);
+ $("refreshAudit").addEventListener("click",load);
+ $("refreshWebhooks").addEventListener("click",refreshWebhooks);
+ $("refreshDeliveries").addEventListener("click",refreshDeliveries);
+ $("createWebhook").addEventListener("click",createWebhook);
+ $("copyWebhookSecret").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("webhookSecret").textContent);$("copyWebhookSecret").textContent="Copied"}catch{$("copyWebhookSecret").textContent="Copy unavailable"}});
+ $("createKey").addEventListener("click",createApiKey);
+ $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("newKey").textContent);$("copyKey").textContent="Copied";}catch{$("copyKey").textContent="Copy unavailable";}});
+ $("createLink").addEventListener("click",createPaymentLink);
+ $("createOffer").addEventListener("click",createOffer);
+ $("refreshOffers").addEventListener("click",load);
+ $("filter").addEventListener("click",()=>{offset=0;load()});
+ $("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
+ $("next").addEventListener("click",()=>{offset+=limit;load()});
+})();
+</script>
+</body></html>

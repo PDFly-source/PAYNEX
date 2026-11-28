@@ -10,6 +10,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.time.format.DateTimeFormatterBuilder
 import java.util.UUID
 import java.io.OutputStreamWriter
 import java.security.interfaces.ECPublicKey
@@ -17,6 +18,7 @@ import java.security.interfaces.ECPublicKey
 object LocalProofClient {
     private const val KEY_ALIAS = "paynex-localproof-p256"
     private fun prefs(c: Context) = c.getSharedPreferences("localproof", Context.MODE_PRIVATE)
+    private fun apiKey(c: Context) = SecureStore.get(c, "merchant_api_key") ?: ""
     private fun connection(c: Context, path: String, method: String = "POST"): HttpURLConnection {
         val base = prefs(c).getString("base_url", "") ?: error("API URL missing")
         return (URL(base + path).openConnection() as HttpURLConnection).apply {
@@ -29,7 +31,7 @@ object LocalProofClient {
         val conn = connection(c, path)
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
-        if (apiAuth) conn.setRequestProperty("x-api-key", prefs(c).getString("api_key", "") ?: "")
+        if (apiAuth) conn.setRequestProperty("x-api-key", apiKey(c))
         OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -37,16 +39,6 @@ object LocalProofClient {
         conn.disconnect()
         if (code !in 200..299) error("HTTP $code: $result")
         return JSONObject(result)
-    }
-    private fun keyPair(): ECPublicKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (!ks.containsAlias(KEY_ALIAS)) {
-            val generator = KeyPairGenerator.getInstance("EC", "AndroidKeyStore")
-            generator.initialize(ECGenParameterSpec("secp256r1"))
-            generator.generateKeyPair().also { /* key is persisted by AndroidKeyStore */ }
-        }
-        return ks.getCertificate(KEY_ALIAS)?.publicKey as? ECPublicKey
-            ?: error("Keystore key missing; reinstall/reset app registration")
     }
     private fun ensureKey() {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -92,7 +84,7 @@ object LocalProofClient {
         val nonce = nonceResult.getString("nonce")
         val eventId = UUID.randomUUID().toString()
         val timestamp = (System.currentTimeMillis()/1000L).toString()
-        val observedIso = java.time.Instant.ofEpochMilli(observedAt).toString()
+        val observedIso = DateTimeFormatterBuilder().appendInstant(3).toFormatter().format(java.time.Instant.ofEpochMilli(observedAt))
         val canonical = JSONObject().put("event_uuid",eventId).put("nonce",nonce)
             .put("source","android_notification_observation").put("source_package",packageName)
             .put("parser_version","1.0").put("amount_minor",amountMinor ?: JSONObject.NULL)

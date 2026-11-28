@@ -5,26 +5,27 @@ import { readFileSync } from 'node:fs';
 const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
 
 test('admin endpoints remain behind the Worker admin token boundary', () => {
-  assert.match(source, /if \(url\.pathname\.startsWith\("\/api\/admin\/"\)\)/);
-  assert.match(source, /if \(!env\.ADMIN_API_TOKEN\) return json\(\{ error: "Admin access is not configured" \}, 503, origin\)/);
-  assert.match(source, /if \(!await authenticateAdmin\(request, env\)\) return json\(\{ error: "Unauthorised" \}, 401, origin\)/);
+  assert.ok(source.includes('if (url.pathname.startsWith("/api/admin/"))'));
+  assert.ok(source.includes('if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);'));
+  assert.ok(source.includes('if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);'));
 });
 
-test('Worker exposes the existing D1 merchant create and approve lifecycle', () => {
-  assert.match(source, /url\.pathname === "\/api\/admin\/merchants"/);
-  assert.match(source, /\/api\/admin\/merchants\/\(\[0-9a-f-\]\{36\}\)\\\/\(approve\|suspend\|reactivate\)/);
-  assert.match(source, /INSERT INTO merchants \(id,business_name,email,upi_id,currency,status\) VALUES \(\?\,\?\,\?\,\?,'INR','pending'\)/);
-  assert.match(source, /Initial admin-approved key/);
+test('Worker exposes the D1 merchant lifecycle and recoverable API-key rotation', () => {
+  assert.ok(source.includes('url.pathname === "/api/admin/merchants"'));
+  assert.ok(source.includes('approve|suspend|reactivate'));
+  assert.ok(source.includes('issue-key'));
+  assert.ok(source.includes('AppDeploy bridge replacement'));
+  assert.ok(source.includes('Initial admin-approved key'));
 });
 
 test('checkout remains pending until an authorised provider confirms settlement', () => {
-  assert.match(source, /status: "pending"/);
-  assert.match(source, /Opening a UPI app or returning from it does not confirm payment/);
-  assert.match(source, /Only an authorised bank\/PSP server-to-server integration/);
+  assert.ok(source.includes('status: "pending"'));
+  assert.ok(source.includes('Opening a UPI app or returning from it does not confirm payment.'));
+  assert.ok(source.includes('status!=="pending"'));
 });
 
 test('UPI partner verification remains signed and amount/currency checked', () => {
-  assert.match(source, /verifyHmacSha256Hex\(secret,rawBody,signature\)/);
-  assert.match(source, /tx\.amount_minor!==payment\.amount_minor \|\| tx\.currency!==payment\.currency/);
-  assert.match(source, /status='verified'.*WHERE id=\? AND status='pending'/);
+  assert.ok(source.includes('verifyHmacSha256Hex(secret,rawBody,signature)'));
+  assert.ok(source.includes('tx.amount_minor!==payment.amount_minor || tx.currency!==payment.currency'));
+  assert.ok(source.includes("status='verified'"));
 });

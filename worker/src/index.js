@@ -270,6 +270,38 @@ export default {
           const rows = await env.DB.prepare("SELECT f.id,f.transaction_id,f.flag_code,f.severity,f.details_json,f.status,f.created_at,t.merchant_id,m.business_name FROM transaction_risk_flags f JOIN transactions t ON t.id=f.transaction_id JOIN merchants m ON m.id=t.merchant_id WHERE f.status='open' ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,f.created_at DESC LIMIT 100").all();
           return json({flags:rows.results || []},200,origin);
         }
+        if (request.method === "GET" && url.pathname === "/api/admin/verification-attempts") {
+          const transactionId = String(url.searchParams.get("transaction_id") || "");
+          if (!/^[0-9a-f-]{36}$/i.test(transactionId)) return json({error:"A valid transaction_id is required"},400,origin);
+          const rows = await env.DB.prepare("SELECT id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code,created_at FROM verification_attempts WHERE transaction_id=? ORDER BY created_at DESC LIMIT 100").bind(transactionId).all();
+          return json({attempts:rows.results || []},200,origin);
+        }
+        const reconciliationAction = url.pathname.match(/^\\/api\\/admin\\/reconciliation\\/([0-9a-f-]{36})\\/(investigate|resolve|ignore)$/i);
+        if (request.method === "POST" && reconciliationAction) {
+          const [,caseId,action] = reconciliationAction;
+          const body = await request.json().catch(()=>({}));
+          const note = String(body.note || "").trim().slice(0,500);
+          if (!note) return json({error:"A non-empty audit note is required"},400,origin);
+          const next = action === "investigate" ? "investigating" : action === "resolve" ? "resolved" : "ignored";
+          const changed = await env.DB.prepare("UPDATE reconciliation_cases SET status=?,resolution_note=?,last_checked_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status IN ('open','investigating')").bind(next,note,caseId).run();
+          if (!changed.meta?.changes) return json({error:"Open reconciliation case not found or already closed"},409,origin);
+          const item = await env.DB.prepare("SELECT merchant_id,transaction_id FROM reconciliation_cases WHERE id=?").bind(caseId).first();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'reconciliation_case',?,?)").bind(makeId(),item.merchant_id,"reconciliation."+action,caseId,JSON.stringify({transaction_id:item.transaction_id,note})).run();
+          return json({id:caseId,status:next},200,origin);
+        }
+        const riskAction = url.pathname.match(/^\\/api\\/admin\\/risk-flags\\/([0-9a-f-]{36})\\/(review|dismiss)$/i);
+        if (request.method === "POST" && riskAction) {
+          const [,flagId,action] = riskAction;
+          const body = await request.json().catch(()=>({}));
+          const note = String(body.note || "").trim().slice(0,500);
+          if (!note) return json({error:"A non-empty audit note is required"},400,origin);
+          const next = action === "review" ? "reviewed" : "dismissed";
+          const changed = await env.DB.prepare("UPDATE transaction_risk_flags SET status=? WHERE id=? AND status='open'").bind(next,flagId).run();
+          if (!changed.meta?.changes) return json({error:"Open risk flag not found or already reviewed"},409,origin);
+          const item = await env.DB.prepare("SELECT t.merchant_id,f.transaction_id FROM transaction_risk_flags f JOIN transactions t ON t.id=f.transaction_id WHERE f.id=?").bind(flagId).first();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'risk_flag',?,?)").bind(makeId(),item.merchant_id,"risk_flag."+action,flagId,JSON.stringify({transaction_id:item.transaction_id,note})).run();
+          return json({id:flagId,status:next},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/merchants") {
           const status = url.searchParams.get("status") || "pending";
           if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);

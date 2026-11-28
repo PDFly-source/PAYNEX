@@ -510,6 +510,7 @@ export default {
         }
         const transactionId = makeId();
         const paytmEnabled = env.PAYTM_ENABLED === "true" && env.PAYTM_OWNER_MERCHANT_ID && env.PAYTM_OWNER_MERCHANT_ID === row.merchant_id;
+        if (paytmEnabled && row.currency !== "INR") return json({error:"Paytm PG currently supports INR checkout only"},400,origin);
         if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({error:"Paytm is enabled but merchant credentials are not configured"},503,origin);
         const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-", "").toUpperCase() : null;
         const upiIntent = row.upi_id

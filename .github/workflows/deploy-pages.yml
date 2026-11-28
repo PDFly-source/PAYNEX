@@ -36,6 +36,7 @@ jobs:
           grep -q "Connect securely" docs/dashboard/index.html
           grep -q "Test API health" docs/docs/index.html
           grep -q "menuToggle" docs/index.html
+          node scripts/validate-pages.mjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true

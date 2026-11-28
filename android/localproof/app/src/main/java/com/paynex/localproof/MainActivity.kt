@@ -20,9 +20,9 @@ class MainActivity : Activity() {
             text = "Observes selected UPI/bank notifications only. This is NOT bank confirmation and cannot activate subscriptions."
             textSize = 14f
         })
-        val base = EditText(this).apply { hint = "PAYNEX API base URL (https://...)"; setText(prefs.getString("base_url", "")); singleLine = true }
-        val apiKey = EditText(this).apply { hint = "Merchant API key"; setText(SecureStore.get(this@MainActivity, "merchant_api_key") ?: ""); singleLine = true }
-        val label = EditText(this).apply { hint = "Device label"; setText(prefs.getString("label", "Android 16 phone")); singleLine = true }
+        val base = EditText(this).apply { hint = "PAYNEX API base URL (https://...)"; setText(prefs.getString("base_url", "")); setSingleLine(true) }
+        val apiKey = EditText(this).apply { hint = "Merchant API key"; setText(SecureStore.get(this@MainActivity, "merchant_api_key") ?: ""); setSingleLine(true) }
+        val label = EditText(this).apply { hint = "Device label"; setText(prefs.getString("label", "Android 16 phone")); setSingleLine(true) }
         val packages = EditText(this).apply {
             hint = "Allowed app package IDs (comma-separated)"
             setText(prefs.getString("allowed_packages", "com.google.android.apps.nbu.paisa.user,com.phonepe.app,net.one97.paytm,in.org.npci.upiapp"))

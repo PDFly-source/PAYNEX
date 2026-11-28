@@ -9,6 +9,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.text.InputType
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,7 +22,7 @@ class MainActivity : Activity() {
             textSize = 14f
         })
         val base = EditText(this).apply { hint = "PAYNEX API base URL (https://...)"; setText(prefs.getString("base_url", "")); setSingleLine(true) }
-        val apiKey = EditText(this).apply { hint = "Merchant API key"; setText(SecureStore.get(this@MainActivity, "merchant_api_key") ?: ""); setSingleLine(true) }
+        val apiKey = EditText(this).apply { hint = "Merchant API key"; setText(SecureStore.get(this@MainActivity, "merchant_api_key") ?: ""); setSingleLine(true); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         val label = EditText(this).apply { hint = "Device label"; setText(prefs.getString("label", "Android 16 phone")); setSingleLine(true) }
         val packages = EditText(this).apply {
             hint = "Allowed app package IDs (comma-separated)"
@@ -40,7 +41,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("base_url", url).putString("label", label.text.toString()).putString("allowed_packages", packages.text.toString()).apply()
                 SecureStore.put(this@MainActivity, "merchant_api_key", key)
                 Thread {
-                    try { LocalProofClient.register(this@MainActivity) }
+                    try { LocalProofClient.register(this@MainActivity); runOnUiThread { Toast.makeText(this@MainActivity, "Device registered. Enable notification access to observe selected apps.", Toast.LENGTH_LONG).show() } }
                     catch (e: Exception) { runOnUiThread { Toast.makeText(this@MainActivity, "Registration failed: ${e.message}", Toast.LENGTH_LONG).show() } }
                 }.start()
             }

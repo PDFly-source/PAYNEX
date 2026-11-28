@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://pdfly-source.github.io/PAYNEX/sitemap.xml

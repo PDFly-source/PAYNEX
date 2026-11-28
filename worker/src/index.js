@@ -276,7 +276,7 @@ export default {
           const rows = await env.DB.prepare("SELECT id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code,created_at FROM verification_attempts WHERE transaction_id=? ORDER BY created_at DESC LIMIT 100").bind(transactionId).all();
           return json({attempts:rows.results || []},200,origin);
         }
-        const reconciliationAction = url.pathname.match(/^\\/api\\/admin\\/reconciliation\\/([0-9a-f-]{36})\\/(investigate|resolve|ignore)$/i);
+        const reconciliationAction = url.pathname.match(/^\/api\/admin\/reconciliation\/([0-9a-f-]{36})\/(investigate|resolve|ignore)$/i);
         if (request.method === "POST" && reconciliationAction) {
           const [,caseId,action] = reconciliationAction;
           const body = await request.json().catch(()=>({}));
@@ -289,7 +289,7 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'reconciliation_case',?,?)").bind(makeId(),item.merchant_id,"reconciliation."+action,caseId,JSON.stringify({transaction_id:item.transaction_id,note})).run();
           return json({id:caseId,status:next},200,origin);
         }
-        const riskAction = url.pathname.match(/^\\/api\\/admin\\/risk-flags\\/([0-9a-f-]{36})\\/(review|dismiss)$/i);
+        const riskAction = url.pathname.match(/^\/api\/admin\/risk-flags\/([0-9a-f-]{36})\/(review|dismiss)$/i);
         if (request.method === "POST" && riskAction) {
           const [,flagId,action] = riskAction;
           const body = await request.json().catch(()=>({}));

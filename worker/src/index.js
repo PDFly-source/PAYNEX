@@ -1,4 +1,5 @@
 import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackFields } from "./providers/paytm.js";
+import { buildUpiIntent } from "./providers/upi-intent.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -541,13 +542,20 @@ export default {
         if (paytmEnabled && row.currency !== "INR") return json({error:"Paytm PG currently supports INR checkout only"},400,origin);
         if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({error:"Paytm is enabled but merchant credentials are not configured"},503,origin);
         const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-", "").toUpperCase() : null;
-        const upiIntent = row.upi_id
-          ? "upi://pay?pa=" + encodeURIComponent(row.upi_id) +
-            "&pn=" + encodeURIComponent(row.business_name) +
-            "&am=" + (row.amount_minor / 100).toFixed(2) +
-            "&cu=" + encodeURIComponent(row.currency) +
-            "&tn=" + encodeURIComponent("PAYNEX " + transactionId)
-          : null;
+        let upiIntent = null;
+        if (row.upi_id && !paytmEnabled) {
+          try {
+            upiIntent = buildUpiIntent({
+              upiId: row.upi_id,
+              payeeName: row.business_name,
+              amountMinor: Number(row.amount_minor),
+              currency: row.currency,
+              transactionId
+            });
+          } catch {
+            return json({ error: "Merchant UPI details are invalid; contact the merchant." }, 503, origin);
+          }
+        }
         const responseBody = paytmEnabled ? {
           transaction_id: transactionId,
           status: "pending",

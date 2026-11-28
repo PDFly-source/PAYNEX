@@ -1,6 +1,12 @@
 name: PAYNEX Worker bridge regression tests
 
 on:
+  push:
+    branches: [feat/appdeploy-worker-bridge]
+    paths:
+      - "worker/**"
+      - "docs/appdeploy-worker-bridge.md"
+      - ".github/workflows/test-worker-bridge.yml"
   pull_request:
     branches: [main]
     paths:

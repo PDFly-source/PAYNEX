@@ -1,5 +1,6 @@
 import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackFields } from "./providers/paytm.js";
 import { buildUpiIntent } from "./providers/upi-intent.js";
+import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -594,9 +595,7 @@ export default {
             if (!priorTransaction) {
               return json({ error: "Original idempotent transaction is unavailable; contact support." }, 503, origin);
             }
-            if (priorTransaction.payment_link_id !== row.id ||
-                Number(priorTransaction.amount_minor) !== Number(row.amount_minor) ||
-                priorTransaction.currency !== row.currency) {
+            if (!matchesIdempotentPaymentRequest(priorTransaction, row)) {
               return json({ error: "Idempotency-Key was already used for a different payment request." }, 409, origin);
             }
             return json(priorResponse, 200, origin);

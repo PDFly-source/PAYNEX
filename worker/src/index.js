@@ -583,7 +583,23 @@ export default {
               "SELECT response_json FROM idempotency_keys WHERE key=? AND merchant_id=?"
             ).bind(recordKey, row.merchant_id).first();
             if (!prior) return json({ error: "Could not resolve idempotent request; retry safely." }, 503, origin);
-            return json(JSON.parse(prior.response_json), 200, origin);
+            let priorResponse;
+            try { priorResponse = JSON.parse(prior.response_json); } catch {
+              return json({ error: "Stored idempotency response is invalid; contact support." }, 503, origin);
+            }
+            const priorTransactionId = String(priorResponse.transaction_id || "");
+            const priorTransaction = await env.DB.prepare(
+              "SELECT payment_link_id,amount_minor,currency FROM transactions WHERE id=? AND merchant_id=?"
+            ).bind(priorTransactionId, row.merchant_id).first();
+            if (!priorTransaction) {
+              return json({ error: "Original idempotent transaction is unavailable; contact support." }, 503, origin);
+            }
+            if (priorTransaction.payment_link_id !== row.id ||
+                Number(priorTransaction.amount_minor) !== Number(row.amount_minor) ||
+                priorTransaction.currency !== row.currency) {
+              return json({ error: "Idempotency-Key was already used for a different payment request." }, 409, origin);
+            }
+            return json(priorResponse, 200, origin);
           }
         } else {
           await env.DB.prepare(

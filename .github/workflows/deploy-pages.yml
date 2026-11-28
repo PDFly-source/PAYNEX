@@ -31,11 +31,13 @@ jobs:
           test -s docs/site.webmanifest
           test -s docs/sitemap.xml
           test -s docs/robots.txt
+          test -s docs/LOCALPROOF-STATUS.md
           grep -q "Payment operations" docs/index.html
           grep -q "API_ORIGIN" docs/dashboard/index.html
           grep -q "Connect securely" docs/dashboard/index.html
           grep -q "Test API health" docs/docs/index.html
           grep -q "menuToggle" docs/index.html
+          grep -q "no Android companion APK" docs/LOCALPROOF-STATUS.md
           node scripts/validate-pages.mjs
       - uses: actions/configure-pages@v5
         with:

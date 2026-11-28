@@ -16,7 +16,7 @@ PAYNEX owns the verification orchestration, evidence checks, idempotency, risk f
 
 ## Important current limitation
 
-The scheduled monitor is an automated watchdog and case creator; it does **not** independently query Paytm, PhonePe or Cashfree yet. A provider-specific status API adapter must be implemented from that provider's current official documentation and enabled with approved sandbox/production credentials before scheduled provider polling can safely mark a payment verified. The generic provider contract is in `worker/src/providers/contract.js`.
+The scheduled monitor queries Paytm's v3 Order Status API for pending Paytm transactions when the merchant credentials are configured. Paytm's v1 initiation, WebCrypto checksum handling, signed callback validation, server-side status polling and hosted JS Checkout are implemented in `worker/src/providers/paytm.js` and `worker/src/index.js`. Paytm remains disabled by default and can be enabled only for the configured PAYNEX-owned merchant record. PhonePe and Cashfree adapters are not implemented yet. The generic provider contract is in `worker/src/providers/contract.js`.
 
 No system can prove a bank transfer solely from a customer screenshot or a PAYNEX-generated reference. If a provider API/webhook is unavailable, the transaction remains pending and is surfaced for reconciliation.
 

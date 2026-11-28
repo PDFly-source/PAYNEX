@@ -25,7 +25,7 @@ Do not change these until Paytm has approved the business, merchant category, se
 Required Worker configuration:
 - `PAYTM_ENABLED=true` only after onboarding.
 - `PAYTM_ENVIRONMENT=staging` for sandbox; use `production` only after successful staging sign-off.
-- `PAYTM_OWNER_MERCHANT_ID=<PAYNEX owner merchant UUID>`.
+- `PAYTM_OWNER_MERCHANT_ID=<PAYNEX owner merchant UUID>` from the approved PAYNEX merchant record.
 - `PAYTM_WEBSITE_NAME` must match the exact website name issued/configured in the Paytm merchant dashboard (staging defaults to `WEBSTAGING`; production must be explicit).
 - `PAYTM_MID` and `PAYTM_MERCHANT_KEY` as protected Worker secrets/variables.
 - Public callback URL: `https://paynex-api.sbn50088.workers.dev/api/providers/paytm/callback` (must be registered/allowed in Paytm merchant configuration).
@@ -44,7 +44,7 @@ Do not run against production until the migration has been reviewed and the D1 d
 
 ## Create the ₹1.00 subscription test offer
 
-Use an authenticated PAYNEX owner merchant API key. This creates a one-time ₹1 payment that grants a 30-day subscription entitlement; it is **not** an AutoPay mandate or recurring debit.
+First open the Admin Console, create a pending merchant using the PAYNEX legal/display name and contact email, then approve it to issue a one-time API key. Connect the Merchant Dashboard with that key. Use the authenticated PAYNEX owner merchant API key to create the offer. This creates a one-time ₹1 payment that grants a 30-day subscription entitlement; it is **not** an AutoPay mandate or recurring debit.
 
 ```sh
 curl -X POST "https://paynex-api.sbn50088.workers.dev/api/v1/offers" \

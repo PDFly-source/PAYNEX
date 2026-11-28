@@ -17,7 +17,7 @@ Target: Android 16 / API 36; minimum Android 8 (API 26).
 - The four package names are initial known filters; verify actual installed package IDs and notification formats on the target device before enabling.
 - Other bank apps are intentionally not collected until their package IDs are explicitly added and reviewed.
 - A valid device signature authenticates the registered device, not the truth of the bank notification.
-- The companion never asks for UPI PIN, OTP, bank password, SMS permission or Accessibility permission.
+- The companion never asks for UPI PIN, OTP, bank password, SMS permission or Accessibility permission. The merchant API key is encrypted at rest with Android Keystore-backed AES-GCM; the device signing key is non-exportable in Android Keystore.
 - No payment is made by the app.
 
 ## Build
@@ -38,7 +38,7 @@ Install Android Studio with Android SDK Platform 36 and JDK 17, then open this d
 - `POST /api/localproof/devices/enroll` (merchant API key)
 - `POST /api/localproof/devices/:id/nonce`
 - `POST /api/localproof/devices/:id/observations` (device signature)
-- `GET /api/localproof/observations` (merchant API key)
+- `GET /api/localproof/devices` (merchant API key)\n- `GET /api/localproof/observations` (merchant API key)
 - `POST /api/localproof/devices/:id/revoke` (merchant API key)
 
 The backend routes must be deployed before this client can register. The app's device key remains on-device; the merchant API key is stored in app preferences and should only be used on a trusted personal device.

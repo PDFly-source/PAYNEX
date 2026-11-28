@@ -50,3 +50,6 @@ CREATE INDEX IF NOT EXISTS idx_risk_flags_status ON transaction_risk_flags(statu
 -- Explicit provider identity lets the watchdog route cases without guessing from a payment method label.
 ALTER TABLE transactions ADD COLUMN provider_code TEXT;
 CREATE INDEX IF NOT EXISTS idx_transactions_provider_status ON transactions(provider_code,status,created_at);
+
+ALTER TABLE transactions ADD COLUMN provider_order_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_provider_order ON transactions(provider_code,provider_order_id) WHERE provider_code IS NOT NULL AND provider_order_id IS NOT NULL;

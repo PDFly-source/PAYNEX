@@ -58,5 +58,5 @@ test("database records are merchant/device scoped and do not mutate payment stat
 test("nonce issuance requires merchant API authentication and merchant-scoped device lookup", () => {
   assert.match(routes, /Valid active merchant API key required/);
   assert.match(routes, /WHERE id=\? AND merchant_id=\?/);
-  assert.match(routes, /x-localproof-signature,x-localproof-timestamp/);
+  assert.match(worker, /x-localproof-signature,x-localproof-timestamp/);
 });

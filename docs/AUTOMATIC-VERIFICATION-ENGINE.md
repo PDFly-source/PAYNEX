@@ -22,7 +22,7 @@ No system can prove a bank transfer solely from a customer screenshot or a PAYNE
 
 ## Database migration
 
-Apply `worker/migrations/0008_verification_monitor.sql` to the D1 database before deploying this branch. Command from the `worker` directory:
+Apply `worker/migrations/0008_verification_monitor.sql` to the D1 database before deploying this branch. It creates the monitoring tables and adds `transactions.provider_code` for explicit provider routing. Command from the `worker` directory:
 
 `npm run db:migrate:verification`
 

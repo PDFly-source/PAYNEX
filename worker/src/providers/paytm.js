@@ -91,7 +91,7 @@ export async function initiatePaytmPayment({ mid, merchantKey, environment, orde
     callbackUrl,
     txnAmount: { value: (amountMinor / 100).toFixed(2), currency: "INR" },
     userInfo: {
-      custId: String(customerId || "PAYNEX_CUSTOMER").replace(/[^A-Za-z0-9@!_$.=-]/g, "_").slice(0, 64),
+      custId: String(customerId || "PAYNEX_CUSTOMER").replace(/[^A-Za-z0-9@!_$.=]/g, "_").slice(0, 64),
       ...(customerEmail ? { email: customerEmail } : {})
     }
   };

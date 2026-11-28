@@ -79,14 +79,16 @@ async function postSigned(path, body, config, query = "") {
   }
   return payload.body;
 }
-export async function initiatePaytmPayment({ mid, merchantKey, environment, orderId, amountMinor, customerId, customerEmail, callbackUrl, fetchImpl }) {
+export async function initiatePaytmPayment({ mid, merchantKey, environment, websiteName, orderId, amountMinor, customerId, customerEmail, callbackUrl, fetchImpl }) {
   if (!/^[A-Za-z0-9@._-]{1,50}$/.test(orderId)) throw new Error("Invalid Paytm order ID");
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) throw new Error("Invalid payment amount");
   if (!callbackUrl || !/^https:\/\//i.test(callbackUrl)) throw new Error("HTTPS Paytm callback URL is required");
+  const resolvedWebsiteName = String(websiteName || (environment === "staging" ? "WEBSTAGING" : "")).trim();
+  if (!resolvedWebsiteName) throw new Error("PAYTM_WEBSITE_NAME must match the value configured in the Paytm merchant dashboard");
   const body = {
     requestType: "Payment",
     mid,
-    websiteName: environment === "production" ? "DEFAULT" : "WEBSTAGING",
+    websiteName: resolvedWebsiteName,
     orderId,
     callbackUrl,
     txnAmount: { value: (amountMinor / 100).toFixed(2), currency: "INR" },

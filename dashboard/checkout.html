@@ -45,7 +45,7 @@ function launchPaytmCheckout(payment){
           root:"",
           flow:"DEFAULT",
           data:{orderId:payment.order_id,token:payment.txn_token,tokenType:"TXN_TOKEN",amount:payment.amount},
-          handler:{notifyMerchant:function(){poll();}}
+          handler:{transactionStatus:function(){poll();},notifyMerchant:function(){poll();}}
         };
         window.Paytm.CheckoutJS.init(config).then(()=>{
           window.Paytm.CheckoutJS.invoke();

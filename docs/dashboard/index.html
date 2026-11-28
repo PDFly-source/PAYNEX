@@ -29,7 +29,20 @@ body{font-family:"DM Sans",Inter,ui-sans-serif,system-ui,sans-serif;background:r
 .status{border:1px solid rgba(255,255,255,.06)}
 @media(max-width:760px){.shell{padding:15px}.login{border-radius:20px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.brand strong{font-size:18px}}
 </style>
-</head>
+<style>
+/* PAYNEX AppDeploy visual parity: shared lime identity, glass surfaces and refined controls. */
+:root{--cyan:#b8f477;--blue:#7bb4ff;--green:#55d6a1;--line:rgba(157,179,204,.15)}
+body{background:radial-gradient(ellipse at 78% -15%,#1d395344 0,transparent 40%),var(--bg);font-family:"DM Sans",Inter,ui-sans-serif,system-ui,sans-serif}
+.brand-mark{background:linear-gradient(135deg,#b8f477,#a9dc72);color:#142416;box-shadow:0 7px 24px #b8f47726}
+.side,.card,.login,.surface-card{backdrop-filter:blur(14px)}
+.card,.surface-card{border-radius:16px}
+.btn.primary,.btn-primary{background:linear-gradient(115deg,#b8f477,#c9ff91);color:#132315;border:0;box-shadow:0 10px 28px #b8f47720}
+.nav.active{background:#b8f47718;color:#b8f477}
+.eyebrow,.link-button,.table-action{color:#b8f477}
+.field:focus-within,.field:focus,.btn:hover{border-color:#b8f47788}
+.status.verified{background:#173b2c;color:#8ce6ad}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
+</style></head>
 <body>
 <div class="shell">
 <header class="top">

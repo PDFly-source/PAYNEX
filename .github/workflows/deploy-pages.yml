@@ -1,6 +1,11 @@
 name: Deploy PAYNEX GitHub Pages
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/deploy-pages.yml"
   push:
     branches: [main]
     paths:
@@ -46,6 +51,7 @@ jobs:
         with:
           path: docs
   deploy:
+    if: github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

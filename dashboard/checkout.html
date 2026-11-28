@@ -30,10 +30,38 @@ const id=new URLSearchParams(location.search).get("link_id")||location.pathname.
 const $=x=>document.getElementById(x);let transactionId="",pollHandle=null;
 const money=(minor,currency)=>{try{return new Intl.NumberFormat("en-IN",{style:"currency",currency}).format(Number(minor)/100)}catch{return currency+" "+(Number(minor)/100).toFixed(2)}};
 async function api(path,options){const r=await fetch(path,{...options,headers:{"content-type":"application/json",...(options&&options.headers||{})},cache:"no-store"});const d=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw new Error(d.error||"Request failed");return d}
+
+function launchPaytmCheckout(payment){
+  return new Promise((resolve,reject)=>{
+    const allowedHosts=new Set(["securestage.paytmpayments.com","secure.paytmpayments.com"]);
+    if(!payment||!allowedHosts.has(payment.checkout_host)||!payment.mid||!payment.order_id||!payment.txn_token||!payment.amount) return reject(new Error("Invalid Paytm checkout configuration."));
+    const script=document.createElement("script");
+    script.src="https://"+payment.checkout_host+"/merchantpgpui/checkoutjs/merchants/"+encodeURIComponent(payment.mid)+".js";
+    script.crossOrigin="anonymous";
+    script.onload=()=>{
+      if(!window.Paytm||!window.Paytm.CheckoutJS) return reject(new Error("Paytm Checkout could not be loaded."));
+      window.Paytm.CheckoutJS.onLoad(()=>{
+        const config={
+          root:"",
+          flow:"DEFAULT",
+          data:{orderId:payment.order_id,token:payment.txn_token,tokenType:"TXN_TOKEN",amount:payment.amount},
+          handler:{notifyMerchant:function(){poll();}}
+        };
+        window.Paytm.CheckoutJS.init(config).then(()=>{
+          window.Paytm.CheckoutJS.invoke();
+          resolve(true);
+        }).catch(reject);
+      });
+    };
+    script.onerror=()=>reject(new Error("Unable to load Paytm secure checkout. Please retry."));
+    document.head.appendChild(script);
+  });
+}
+
 function showStatus(d){const el=$("status");el.classList.add("show");if(d.status==="verified"&&d.fulfillment_status==="fulfilled"){el.innerHTML='<strong class="good">Payment verified · Purchase complete</strong><div class="small muted">Your access has been activated. You can return to the merchant app.</div>'+(d.subscription_expires_at?'<div class="small">Valid until '+d.subscription_expires_at+'</div>':'');$("pay").disabled=true;clearInterval(pollHandle)}else if(d.status==="failed"||d.status==="expired"){el.innerHTML='<strong>Payment '+d.status+'</strong><div class="small muted">Contact the merchant if you believe this is incorrect.</div>';clearInterval(pollHandle)}else{el.innerHTML='<strong>Waiting for payment confirmation…</strong><div class="small muted">Transaction '+transactionId+' · Access is not active yet.</div>'}}
 async function poll(){try{const d=await api("/api/pay/status/"+encodeURIComponent(transactionId));showStatus(d)}catch(e){$("error").textContent=e.message}}
 async function init(){try{if(!/^[a-f0-9]{32}$/i.test(id))throw new Error("Invalid checkout link");const d=await api("/api/pay/"+encodeURIComponent(id));const p=d.payment_link;$("title").textContent=p.title;$("description").textContent=p.description||"";$("amount").textContent=money(p.amount_minor,p.currency);$("merchant").textContent=p.business_name;if(p.offer_kind==="subscription"||p.offer_kind==="membership")$("description").textContent=(p.description||"Subscription purchase")+" · "+p.offer_duration_days+" days · access after verified payment"}catch(e){$("title").textContent="Checkout unavailable";$("error").textContent=e.message;$("pay").disabled=true}}
-$("pay").addEventListener("click",async()=>{const email=$("customerEmail").value.trim(),ref=$("customerRef").value.trim();if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){$("error").textContent="Enter a valid email address.";return} $("error").textContent="";$("pay").disabled=true;try{const d=await api("/api/pay/"+encodeURIComponent(id)+"/initiate",{method:"POST",body:JSON.stringify({customer_email:email,customer_ref:ref})});transactionId=d.transaction_id;showStatus({status:"pending",fulfillment_status:"pending"});if(d.upi_intent){$("upiOpen").href=d.upi_intent;$("upiOpen").style.display="block";$("upiOpen").classList.remove("hidden");$("pay").textContent="Payment request created";}else $("error").textContent="Merchant has not configured a UPI receiving address.";pollHandle=setInterval(poll,4000);await poll()}catch(e){$("error").textContent=e.message;$("pay").disabled=false}});
+$("pay").addEventListener("click",async()=>{const email=$("customerEmail").value.trim(),ref=$("customerRef").value.trim();if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){$("error").textContent="Enter a valid email address.";return} $("error").textContent="";$("pay").disabled=true;try{const d=await api("/api/pay/"+encodeURIComponent(id)+"/initiate",{method:"POST",body:JSON.stringify({customer_email:email,customer_ref:ref})});transactionId=d.transaction_id;showStatus({status:"pending",fulfillment_status:"pending"});if(d.payment_provider==="paytm"&&d.paytm){$("pay").textContent="Paytm secure checkout opened";$("upiOpen").style.display="none";await launchPaytmCheckout(d.paytm);}else if(d.upi_intent){$("upiOpen").href=d.upi_intent;$("upiOpen").style.display="block";$("upiOpen").classList.remove("hidden");$("pay").textContent="Payment request created";}else $("error").textContent="No payment provider is enabled for this checkout.";pollHandle=setInterval(poll,4000);await poll()}catch(e){$("error").textContent=e.message;$("pay").disabled=false}});
 init();
 })();
 </script></body></html>

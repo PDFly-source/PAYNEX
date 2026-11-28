@@ -21,7 +21,7 @@ test('Worker exposes the D1 merchant lifecycle and recoverable API-key rotation'
 test('checkout remains pending until an authorised provider confirms settlement', () => {
   assert.ok(source.includes('status: "pending"'));
   assert.ok(source.includes('Opening a UPI app or returning from it does not confirm payment.'));
-  assert.ok(source.includes('status!=="pending"'));
+  assert.ok(source.includes('Transaction is not eligible for verification'));
 });
 
 test('UPI partner verification remains signed and amount/currency checked', () => {

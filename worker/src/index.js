@@ -199,11 +199,11 @@ async function deliverWebhookBatch(env) {
 async function runVerificationMonitor(env) {
   // A stale pending transaction is a reconciliation signal, never proof of payment.
   const stale = await env.DB.prepare(
-    "SELECT t.id,t.merchant_id,t.method FROM transactions t WHERE t.status='pending' AND t.created_at <= datetime('now','-5 minutes') AND NOT EXISTS (SELECT 1 FROM reconciliation_cases c WHERE c.transaction_id=t.id AND c.status IN ('open','investigating')) ORDER BY t.created_at ASC LIMIT 100"
+    "SELECT t.id,t.merchant_id,t.method,t.provider_code FROM transactions t WHERE t.status='pending' AND t.created_at <= datetime('now','-5 minutes') AND NOT EXISTS (SELECT 1 FROM reconciliation_cases c WHERE c.transaction_id=t.id) ORDER BY t.created_at ASC LIMIT 100"
   ).all();
   for (const tx of stale.results || []) {
-    const method = String(tx.method || '').toLowerCase();
-    const provider = method.includes('paytm') ? 'paytm' : method.includes('phonepe') ? 'phonepe' : method.includes('cashfree') ? 'cashfree' : 'unassigned';
+    const providerCode = String(tx.provider_code || '').toLowerCase();
+    const provider = ['paytm','phonepe','cashfree'].includes(providerCode) ? providerCode : 'unassigned';
     await env.DB.batch([
       env.DB.prepare("INSERT OR IGNORE INTO reconciliation_cases (id,transaction_id,merchant_id,provider,reason_code,status) VALUES (?,?,?,?,?,'open')")
         .bind(makeId(), tx.id, tx.merchant_id, provider, 'pending_confirmation_timeout'),

@@ -409,7 +409,7 @@ export default {
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
-        const issueKeyMatch = url.pathname.match(/^\\/api\\/admin\\/merchants\\/([0-9a-f-]{36})\\/issue-key$/i);
+        const issueKeyMatch = url.pathname.match(new RegExp("^/api/admin/merchants/([0-9a-f-]{36})/issue-key$", "i"));
         if (request.method === "POST" && issueKeyMatch) {
           const merchantId = issueKeyMatch[1];
           const merchant = await env.DB.prepare("SELECT id,status FROM merchants WHERE id=?").bind(merchantId).first();

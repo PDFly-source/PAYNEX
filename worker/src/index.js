@@ -1,3 +1,4 @@
+import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackFields } from "./providers/paytm.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -196,7 +197,56 @@ async function deliverWebhookBatch(env) {
   }
 }
 
+
+function getPaytmConfig(env) {
+  return { mid: env.PAYTM_MID || "", merchantKey: env.PAYTM_MERCHANT_KEY || "", environment: env.PAYTM_ENVIRONMENT || "staging" };
+}
+async function applyPaytmStatus(env, tx) {
+  const config = getPaytmConfig(env);
+  const result = await fetchPaytmPaymentStatus({ ...config, orderId: tx.provider_order_id, expectedAmountMinor: Number(tx.amount_minor) });
+  const evidenceHash = await sha256(JSON.stringify(result.evidence || result));
+  if (result.status === "succeeded") {
+    const changed = await env.DB.prepare("UPDATE transactions SET status='verified',method='paytm_pg',provider_reference=?,verification_source='paytm_v3_order_status',verified_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending' AND provider_code='paytm' AND provider_order_id=? AND amount_minor=? AND currency='INR'")
+      .bind(result.providerTransactionId, tx.id, tx.provider_order_id, tx.amount_minor).run();
+    if (changed.meta?.changes === 1) {
+      await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','verified',?,?,?)").bind(makeId(), tx.id, result.providerTransactionId, evidenceHash, 'paytm_txn_success_amount_order_mid_checksum_verified').run();
+      await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('status:' + tx.provider_order_id + ':' + result.providerTransactionId, tx.id).run();
+      const fulfillment = await fulfillVerifiedTransaction(env, tx.id);
+      await enqueueVerifiedTransactionEvent(env, tx.id, "payment.succeeded");
+      await env.DB.prepare("UPDATE provider_health SET last_success_at=datetime('now'),consecutive_errors=0,updated_at=datetime('now') WHERE provider='paytm'").run();
+      return { status: 'verified', fulfillment };
+    }
+    const current = await env.DB.prepare("SELECT status,provider_reference FROM transactions WHERE id=?").bind(tx.id).first();
+    if (current?.status === 'verified' && current.provider_reference === result.providerTransactionId) return { status: 'verified', duplicate: true };
+    await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','mismatch',?,?)").bind(makeId(), tx.id, evidenceHash, 'transaction_state_changed_before_verification').run();
+    return { status: 'pending', reason: 'transaction_state_changed' };
+  }
+  if (result.status === "failed") {
+    await env.DB.prepare("UPDATE transactions SET status='failed',verification_source='paytm_v3_order_status',updated_at=datetime('now') WHERE id=? AND status='pending' AND provider_code='paytm' AND provider_order_id=?").bind(tx.id, tx.provider_order_id).run();
+    await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','rejected',?,?)").bind(makeId(), tx.id, evidenceHash, 'paytm_txn_failure').run();
+    return { status: 'failed' };
+  }
+  await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','pending',?,?)").bind(makeId(), tx.id, evidenceHash, 'paytm_status_not_final').run();
+  return { status: 'pending' };
+}
+async function pollPaytmPendingTransactions(env) {
+  if (env.PAYTM_ENABLED !== "true" || !env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY) return { checked: 0 };
+  const rows = await env.DB.prepare("SELECT t.id,t.amount_minor,t.currency,t.provider_order_id FROM transactions t WHERE t.provider_code='paytm' AND t.status='pending' AND t.provider_order_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_attempts v WHERE v.transaction_id=t.id AND v.attempt_type='status_api' AND v.created_at>datetime('now','-45 seconds')) ORDER BY t.created_at ASC LIMIT 20").all();
+  let checked = 0;
+  for (const tx of rows.results || []) {
+    checked++;
+    try { await applyPaytmStatus(env, tx); }
+    catch (error) {
+      await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,reason_code) VALUES (?,?,'paytm','status_api','error',?)").bind(makeId(), tx.id, String(error?.message || 'paytm_status_error').slice(0,180)).run();
+      await env.DB.prepare("UPDATE provider_health SET last_error_at=datetime('now'),consecutive_errors=consecutive_errors+1,updated_at=datetime('now') WHERE provider='paytm'").run();
+    }
+  }
+  return { checked };
+}
+
 async function runVerificationMonitor(env) {
+  // Query the provider's authoritative status before opening delayed-payment cases.
+  await pollPaytmPendingTransactions(env);
   // A stale pending transaction is a reconciliation signal, never proof of payment.
   const stale = await env.DB.prepare(
     "SELECT t.id,t.merchant_id,t.method,t.provider_code FROM transactions t WHERE t.status='pending' AND t.created_at <= datetime('now','-5 minutes') AND NOT EXISTS (SELECT 1 FROM reconciliation_cases c WHERE c.transaction_id=t.id) ORDER BY t.created_at ASC LIMIT 100"
@@ -348,6 +398,22 @@ export default {
         }
         return json({ error: "Admin route not found" }, 404, origin);
       }
+
+      if (request.method === "POST" && url.pathname === "/api/providers/paytm/callback") {
+        const config = getPaytmConfig(env);
+        if (env.PAYTM_ENABLED !== "true" || !config.mid || !config.merchantKey) return json({error:"Paytm provider is not enabled"},503,origin);
+        const raw = await request.text();
+        if (raw.length > 65536) return json({error:"Paytm callback too large"},413,origin);
+        const params = Object.fromEntries(new URLSearchParams(raw).entries());
+        if (!await verifyPaytmCallbackFields(params, config.merchantKey)) return json({error:"Invalid Paytm callback checksum"},401,origin);
+        const orderId = String(params.ORDERID || params.ORDER_ID || "");
+        if (!orderId) return json({error:"Paytm callback is missing ORDERID"},400,origin);
+        const tx = await env.DB.prepare("SELECT id,amount_minor,currency,status,provider_order_id FROM transactions WHERE provider_code='paytm' AND provider_order_id=?").bind(orderId).first();
+        if (!tx) return json({error:"PAYNEX transaction not found for Paytm order"},404,origin);
+        if (tx.status === "verified") return json({received:true,duplicate:true,status:"verified"},200,origin);
+        const result = await applyPaytmStatus(env, tx);
+        return json({received:true,transaction_id:tx.id,status:result.status},200,origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/providers/upi-partner/webhook") {
         const secret=env.UPI_PROVIDER_WEBHOOK_SECRET || "";
         if(!secret) return json({error:"Authorised UPI partner webhook is not configured"},503,origin);
@@ -443,6 +509,9 @@ export default {
           return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
         }
         const transactionId = makeId();
+        const paytmEnabled = env.PAYTM_ENABLED === "true" && env.PAYTM_OWNER_MERCHANT_ID && env.PAYTM_OWNER_MERCHANT_ID === row.merchant_id;
+        if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({error:"Paytm is enabled but merchant credentials are not configured"},503,origin);
+        const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-", "").toUpperCase() : null;
         const upiIntent = row.upi_id
           ? "upi://pay?pa=" + encodeURIComponent(row.upi_id) +
             "&pn=" + encodeURIComponent(row.business_name) +
@@ -450,7 +519,13 @@ export default {
             "&cu=" + encodeURIComponent(row.currency) +
             "&tn=" + encodeURIComponent("PAYNEX " + transactionId)
           : null;
-        const responseBody = {
+        const responseBody = paytmEnabled ? {
+          transaction_id: transactionId,
+          status: "pending",
+          payment_provider: "paytm",
+          provider_order_id: providerOrderId,
+          message: "Complete Paytm Checkout; PAYNEX verifies final status server-to-server."
+        } : {
           transaction_id: transactionId,
           status: "pending",
           upi_intent: upiIntent,
@@ -463,8 +538,8 @@ export default {
               "INSERT OR IGNORE INTO idempotency_keys (key,merchant_id,response_json) VALUES (?,?,?)"
             ).bind(recordKey, row.merchant_id, JSON.stringify(responseBody)),
             env.DB.prepare(
-              "INSERT OR IGNORE INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) SELECT ?,?,?,?,?, 'pending','upi_intent','unverified' WHERE EXISTS (SELECT 1 FROM idempotency_keys WHERE key=? AND merchant_id=? AND response_json=?)"
-            ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency, recordKey, row.merchant_id, JSON.stringify(responseBody))
+              "INSERT OR IGNORE INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,provider_code,provider_order_id) SELECT ?,?,?,?,?, 'pending',?,?,?,? WHERE EXISTS (SELECT 1 FROM idempotency_keys WHERE key=? AND merchant_id=? AND response_json=?)"
+            ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency, paytmEnabled ? 'paytm_pg' : 'upi_intent', paytmEnabled ? 'paytm_pg' : 'unverified', paytmEnabled ? 'paytm' : null, providerOrderId, recordKey, row.merchant_id, JSON.stringify(responseBody))
           ]);
           if (!results[0]?.meta?.changes) {
             const prior = await env.DB.prepare(
@@ -475,11 +550,37 @@ export default {
           }
         } else {
           await env.DB.prepare(
-            "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source) VALUES (?,?,?,?,?,'pending','upi_intent','unverified')"
-          ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency).run();
+            "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,provider_code,provider_order_id) VALUES (?,?,?,?,?,'pending',?,?,?,?)"
+          ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency, paytmEnabled ? 'paytm_pg' : 'upi_intent', paytmEnabled ? 'paytm_pg' : 'unverified', paytmEnabled ? 'paytm' : null, providerOrderId).run();
         }
         if (row.offer_id) {
           await env.DB.prepare("INSERT OR IGNORE INTO payment_fulfillments (transaction_id,merchant_id,offer_id,customer_ref,customer_email,status) VALUES (?,?,?,?,?,'pending')").bind(transactionId,row.merchant_id,row.offer_id,customerRef,customerEmail).run();
+        }
+        if (paytmEnabled) {
+          try {
+            const config = getPaytmConfig(env);
+            const callbackUrl = new URL("/api/providers/paytm/callback", request.url).toString();
+            const checkout = await initiatePaytmPayment({
+              ...config, orderId: providerOrderId, amountMinor: row.amount_minor,
+              customerId: customerRef || transactionId, customerEmail, callbackUrl
+            });
+            const paytmResponse = {
+              ...responseBody,
+              paytm: {
+                mid: config.mid, order_id: checkout.orderId, txn_token: checkout.txnToken,
+                amount: checkout.amount,
+                checkout_host: config.environment === "production" ? "secure.paytmpayments.com" : "securestage.paytmpayments.com"
+              }
+            };
+            if (idempotencyKey) {
+              const recordKey = await sha256(row.merchant_id + ":" + idempotencyKey);
+              await env.DB.prepare("UPDATE idempotency_keys SET response_json=? WHERE key=? AND merchant_id=?").bind(JSON.stringify(paytmResponse), recordKey, row.merchant_id).run();
+            }
+            return json(paytmResponse, 201, origin);
+          } catch (error) {
+            await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,reason_code) VALUES (?,?,'paytm','status_api','error',?)").bind(makeId(), transactionId, String(error?.message || 'paytm_initiate_error').slice(0,180)).run();
+            return json({error:"Paytm checkout could not be initiated; transaction remains pending for reconciliation.",transaction_id:transactionId},502,origin);
+          }
         }
         return json(responseBody, 201, origin);
       }

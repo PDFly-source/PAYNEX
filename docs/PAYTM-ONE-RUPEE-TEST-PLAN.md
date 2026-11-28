@@ -26,6 +26,7 @@ Required Worker configuration:
 - `PAYTM_ENABLED=true` only after onboarding.
 - `PAYTM_ENVIRONMENT=staging` for sandbox; use `production` only after successful staging sign-off.
 - `PAYTM_OWNER_MERCHANT_ID=<PAYNEX owner merchant UUID>`.
+- `PAYTM_WEBSITE_NAME` must match the exact website name issued/configured in the Paytm merchant dashboard (staging defaults to `WEBSTAGING`; production must be explicit).
 - `PAYTM_MID` and `PAYTM_MERCHANT_KEY` as protected Worker secrets/variables.
 - Public callback URL: `https://paynex-api.sbn50088.workers.dev/api/providers/paytm/callback` (must be registered/allowed in Paytm merchant configuration).
 

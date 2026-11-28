@@ -417,9 +417,8 @@ export default {
           const issuedKey = "pn_live_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
           const keyId = makeId();
           await env.DB.batch([
-            env.DB.prepare("UPDATE api_keys SET revoked_at=datetime('now') WHERE merchant_id=? AND revoked_at IS NULL").bind(merchantId),
-            env.DB.prepare("INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,'AppDeploy bridge replacement')").bind(keyId, merchantId, await sha256(issuedKey)),
-            env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.api_key.reissued','api_key',?,?)").bind(makeId(), merchantId, keyId, JSON.stringify({ source: "appdeploy_bridge" }))
+            env.DB.prepare("INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,'AppDeploy bridge key')").bind(keyId, merchantId, await sha256(issuedKey)),
+            env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.api_key.issued_for_bridge','api_key',?,?)").bind(makeId(), merchantId, keyId, JSON.stringify({ source: "appdeploy_bridge", existing_keys_preserved: true }))
           ]);
           return json({ merchant_id: merchantId, id: keyId, api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." }, 201, origin);
         }

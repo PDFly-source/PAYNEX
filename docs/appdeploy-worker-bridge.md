@@ -16,6 +16,18 @@ The Cloudflare Worker and D1 remain authoritative for merchants, API keys, payme
 
 All `/api/admin/*` calls require `x-admin-token` and the Worker secret `ADMIN_API_TOKEN`. The AppDeploy backend must hold the same value as encrypted secret `PAYNEX_WORKER_ADMIN_TOKEN`. Never expose it to frontend code.
 
+## AppDeploy bridge routes
+
+The AppDeploy backend exposes a narrow allowlisted proxy; the browser never receives the Worker admin token or merchant API key.
+
+- Admin: `GET /api/admin/worker/status` checks Worker health and verifies that the configured admin token is accepted; `GET /api/admin/worker/merchants` reads pending, active and suspended D1 merchant records.
+- Merchant: `GET /api/merchant/worker/payment-links`, `POST /api/merchant/worker/payment-links`, and `POST /api/merchant/worker/payment-links/:id/disable` proxy link management with the merchant's server-held API key.
+- Merchant UPI profile: `POST /api/merchant/worker/upi` updates the active merchant's UPI ID using the Worker endpoint. Personal UPI is not a commercial PSP substitute; the Worker explicitly keeps UPI Intent transactions pending.
+- Public checkout: `GET /api/public/pay/:id` and `POST /api/public/pay/:id/initiate` proxy the existing Worker public checkout endpoints. The AppDeploy public checkout uses a client-generated idempotency key and only displays `PENDING` after UPI intent initiation.
+- Access control: admin suspend/reactivate first synchronizes the linked Worker merchant status; AppDeploy local access is updated only after Worker confirms the change.
+
+The AppDeploy public checkout is an alternate presentation route. Existing GitHub Pages checkout URLs and direct Worker endpoints are unchanged.
+
 ## Secret setup
 
 1. Generate a high-entropy random token (at least 32 random bytes).

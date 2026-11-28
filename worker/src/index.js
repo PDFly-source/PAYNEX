@@ -232,7 +232,7 @@ async function applyPaytmStatus(env, tx) {
   return { status: 'pending' };
 }
 async function pollPaytmPendingTransactions(env) {
-  if (env.PAYTM_ENABLED !== "true" || !env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY) return { checked: 0 };
+  if (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY) return { checked: 0 };
   const rows = await env.DB.prepare("SELECT t.id,t.amount_minor,t.currency,t.provider_order_id FROM transactions t WHERE t.provider_code='paytm' AND t.status='pending' AND t.provider_order_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_attempts v WHERE v.transaction_id=t.id AND v.attempt_type='status_api' AND v.created_at>datetime('now','-45 seconds')) ORDER BY t.created_at ASC LIMIT 20").all();
   let checked = 0;
   for (const tx of rows.results || []) {
@@ -403,7 +403,7 @@ export default {
 
       if (request.method === "POST" && url.pathname === "/api/providers/paytm/callback") {
         const config = getPaytmConfig(env);
-        if (env.PAYTM_ENABLED !== "true" || !config.mid || !config.merchantKey) return json({error:"Paytm provider is not enabled"},503,origin);
+        if (!config.mid || !config.merchantKey) return json({error:"Paytm callback verification is not configured"},503,origin);
         const raw = await request.text();
         if (raw.length > 65536) return json({error:"Paytm callback too large"},413,origin);
         const params = Object.fromEntries(new URLSearchParams(raw).entries());

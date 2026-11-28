@@ -1,6 +1,7 @@
 import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackFields } from "./providers/paytm.js";
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
+import { validateMerchantUpiId } from "./merchant-upi.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -635,6 +636,22 @@ export default {
           }
         }
         return json(responseBody, 201, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/merchant/upi") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const body = await request.json().catch(() => ({}));
+        let upiId;
+        try { upiId = validateMerchantUpiId(body.upi_id); }
+        catch (error) { return json({ error: error.message }, 400, origin); }
+        const changed = await env.DB.prepare(
+          "UPDATE merchants SET upi_id=? WHERE id=? AND status='active'"
+        ).bind(upiId, merchantId).run();
+        if (!changed.meta?.changes) return json({ error: "Active merchant profile not found" }, 404, origin);
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant',?,?)"
+        ).bind(makeId(), merchantId, "merchant.upi_id.updated", merchantId, JSON.stringify({ upi_id_configured: true })).run();
+        return json({ upi_id_configured: true, message: "Merchant UPI ID saved. UPI intent checkout is enabled; payment still requires trusted provider verification." }, 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/api/v1/api-keys") {
         const merchantId = await authenticate(request, env);

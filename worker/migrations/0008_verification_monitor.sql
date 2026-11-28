@@ -53,3 +53,5 @@ CREATE INDEX IF NOT EXISTS idx_transactions_provider_status ON transactions(prov
 
 ALTER TABLE transactions ADD COLUMN provider_order_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_provider_order ON transactions(provider_code,provider_order_id) WHERE provider_code IS NOT NULL AND provider_order_id IS NOT NULL;
+
+INSERT OR IGNORE INTO provider_health (provider,mode) VALUES ('paytm','disabled');

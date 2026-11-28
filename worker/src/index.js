@@ -224,6 +224,8 @@ async function applyPaytmStatus(env, tx) {
   if (result.status === "failed") {
     await env.DB.prepare("UPDATE transactions SET status='failed',verification_source='paytm_v3_order_status',updated_at=datetime('now') WHERE id=? AND status='pending' AND provider_code='paytm' AND provider_order_id=?").bind(tx.id, tx.provider_order_id).run();
     await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','rejected',?,?)").bind(makeId(), tx.id, evidenceHash, 'paytm_txn_failure').run();
+    await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('failed:' + tx.provider_order_id, tx.id).run();
+    await enqueueVerifiedTransactionEvent(env, tx.id, "payment.failed");
     return { status: 'failed' };
   }
   await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','pending',?,?)").bind(makeId(), tx.id, evidenceHash, 'paytm_status_not_final').run();

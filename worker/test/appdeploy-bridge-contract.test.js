@@ -14,7 +14,7 @@ test('Worker exposes the D1 merchant lifecycle and recoverable API-key rotation'
   assert.ok(source.includes('url.pathname === "/api/admin/merchants"'));
   assert.ok(source.includes('approve|suspend|reactivate'));
   assert.ok(source.includes('issue-key'));
-  assert.ok(source.includes('AppDeploy bridge replacement'));
+  assert.ok(source.includes('AppDeploy bridge key'));
   assert.ok(source.includes('Initial admin-approved key'));
 });
 

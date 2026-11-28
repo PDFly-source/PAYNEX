@@ -365,6 +365,21 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'risk_flag',?,?)").bind(makeId(),item.merchant_id,"risk_flag."+action,flagId,JSON.stringify({transaction_id:item.transaction_id,note})).run();
           return json({id:flagId,status:next},200,origin);
         }
+        if (request.method === "POST" && url.pathname === "/api/admin/merchants") {
+          const body = await request.json().catch(() => ({}));
+          const businessName = String(body.business_name || "").trim().slice(0,100);
+          const email = String(body.email || "").trim().toLowerCase().slice(0,254);
+          const upiId = String(body.upi_id || "").trim().slice(0,256) || null;
+          if (businessName.length < 2) return json({error:"Business name must contain at least 2 characters"},400,origin);
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({error:"A valid contact email is required"},400,origin);
+          if (upiId && !/^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/.test(upiId)) return json({error:"Invalid UPI ID"},400,origin);
+          const existing = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(email).first();
+          if (existing) return json({error:"A merchant with this email already exists"},409,origin);
+          const merchantId = makeId();
+          await env.DB.prepare("INSERT INTO merchants (id,business_name,email,upi_id,currency,status) VALUES (?,?,?,?,'INR','pending')").bind(merchantId,businessName,email,upiId).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.created','merchant',?,?)").bind(makeId(),merchantId,merchantId,JSON.stringify({source:"admin_dashboard"})).run();
+          return json({merchant_id:merchantId,business_name:businessName,email,status:"pending",next_step:"Admin approval is required before an API key is issued."},201,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/merchants") {
           const status = url.searchParams.get("status") || "pending";
           if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);

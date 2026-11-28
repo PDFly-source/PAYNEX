@@ -21,8 +21,8 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "payment-initiate" ? 20 : 120;
+  const routeClass = url.pathname.startsWith("/api/localproof/devices/") && url.pathname.endsWith("/nonce") ? "localproof-nonce" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "localproof-nonce" ? 30 : routeClass === "payment-initiate" ? 20 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
@@ -405,9 +405,27 @@ export default {
           throw error;
         }
         const observation = await env.DB.prepare("SELECT id FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(deviceId,eventUuid).first();
+        let possibleMatch = false;
+        if (amountMinor !== null) {
+          const candidates = await env.DB.prepare("SELECT id FROM transactions WHERE merchant_id=? AND status='pending' AND amount_minor=? AND currency='INR' AND created_at BETWEEN datetime(?,'-10 minutes') AND datetime(?,'+10 minutes') ORDER BY abs(unixepoch(created_at)-unixepoch(?)) ASC LIMIT 2")
+            .bind(device.merchant_id,amountMinor,canonical.observed_at,canonical.observed_at,canonical.observed_at).all();
+          if ((candidates.results || []).length === 1) {
+            const matched = await env.DB.prepare("UPDATE localproof_observations SET match_state='possible_match',matched_transaction_id=? WHERE id=? AND match_state='unmatched'")
+              .bind(candidates.results[0].id,observation.id).run();
+            possibleMatch = matched.meta?.changes === 1;
+            if (possibleMatch) await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'observation_matched',?,?)")
+              .bind(makeId(),device.merchant_id,deviceId,observation.id,JSON.stringify({transaction_id:candidates.results[0].id,match_type:"amount_and_time_hint"})).run();
+          }
+        }
         await env.DB.prepare("UPDATE localproof_devices SET last_seen_at=datetime('now') WHERE id=?").bind(deviceId).run();
-        await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'observation_received',?,?)").bind(makeId(),device.merchant_id,deviceId,observation.id,JSON.stringify({source_package:sourcePackage,amount_minor:amountMinor,parser_version:parserVersion})).run();
-        return json({received:true,observation_id:observation.id,status:"DEVICE_OBSERVED",payment_verification:"not_verified",fulfilment_triggered:false},201,origin);
+        await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'observation_received',?,?)").bind(makeId(),device.merchant_id,deviceId,observation.id,JSON.stringify({source_package:sourcePackage,amount_minor:amountMinor,parser_version:parserVersion,possible_match:possibleMatch})).run();
+        return json({received:true,observation_id:observation.id,status:"DEVICE_OBSERVED",match_state:possibleMatch?"possible_match":"unmatched",payment_verification:"not_verified",fulfilment_triggered:false},201,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/localproof/devices") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Valid active merchant API key required"},401,origin);
+        const rows = await env.DB.prepare("SELECT id,label,status,enrolled_at,last_seen_at,revoked_at FROM localproof_devices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50").bind(merchantId).all();
+        return json({devices:rows.results||[]},200,origin);
       }
       if (request.method === "GET" && url.pathname === "/api/localproof/observations") {
         const merchantId = await authenticate(request,env);

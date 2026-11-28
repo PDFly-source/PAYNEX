@@ -25,8 +25,10 @@ jobs:
       - name: Validate PAYNEX dashboard source
         run: |
           test -s docs/index.html
-          grep -q "API_ORIGIN" docs/index.html
-          grep -q "Connect securely" docs/index.html
+          test -s docs/dashboard/index.html
+          grep -q "Payment operations" docs/index.html
+          grep -q "API_ORIGIN" docs/dashboard/index.html
+          grep -q "Connect securely" docs/dashboard/index.html
       - uses: actions/configure-pages@v5
         with:
           enablement: true

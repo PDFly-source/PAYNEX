@@ -8,7 +8,7 @@ const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(d
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key,x-localproof-timestamp,x-localproof-signature",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"

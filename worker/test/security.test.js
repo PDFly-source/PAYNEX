@@ -7,7 +7,8 @@ const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8
 test("payment initiation never treats a UPI redirect as payment confirmation", () => {
   assert.match(source, /status:\s*"pending"/);
   assert.match(source, /does not confirm payment/);
-  assert.match(source, /verification_source\) VALUES .*'unverified'/);
+  assert.match(source, /verification_source,provider_code,provider_order_id\) VALUES/);
+  assert.match(source, /paytmEnabled \? 'paytm_pg' : 'unverified'/);
 });
 
 test("idempotency keys are validated and stored as merchant-scoped hashes", () => {

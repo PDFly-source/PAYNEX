@@ -14,6 +14,9 @@ database_id = "f62b795a-eda0-4827-9d5d-37baea1ac212"
 [vars]
 APP_ENV = "production"
 CORS_ORIGIN = "" # Set exact dashboard origins before browser-based API access
+PAYTM_ENABLED = "false" # Enable only after Paytm onboarding and staging credentials
+PAYTM_ENVIRONMENT = "staging"
+PAYTM_OWNER_MERCHANT_ID = "" # Restricts Paytm PG to PAYNEX-owned subscriptions only
 
 [triggers]
 crons = ["* * * * *"]

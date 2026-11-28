@@ -34,7 +34,7 @@ for (const expected of ["menuToggle", "mobilePanel", "/health", "./dashboard/", 
 }
 const dashboard = fs.readFileSync(path.join(root, "docs/dashboard/index.html"), "utf8");
 for (const expected of ["API_ORIGIN", "toggleKey", "id=\"transactions\"", "id=\"payment-links\"", "id=\"analytics\""]) {
-  if (!dashboard.includes(expected)) failures.push(`Merchant dashboard missing expected feature: ${expected}`);
+  if (!dashboard.includes(expected)) failures.push(`Merchant dashboard missing expected feature: ${expected}`);\nif (/localStorage|sessionStorage/.test(dashboard)) failures.push("Merchant dashboard must not persist API keys in browser storage");\nif (!dashboard.includes(\x27$("logout").addEventListener\x27)) failures.push("Merchant dashboard missing disconnect handler");\nconst docs = fs.readFileSync(path.join(root, "docs/docs/index.html"), "utf8");\nif (!docs.includes("pending until authorised provider confirmation")) failures.push("API docs missing provider-confirmation safety notice");
 }
 if (failures.length) {
   console.error(failures.join("\n"));

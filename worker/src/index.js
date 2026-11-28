@@ -201,6 +201,15 @@ async function deliverWebhookBatch(env) {
 function getPaytmConfig(env) {
   return { mid: env.PAYTM_MID || "", merchantKey: env.PAYTM_MERCHANT_KEY || "", environment: env.PAYTM_ENVIRONMENT || "staging", websiteName: env.PAYTM_WEBSITE_NAME || "" };
 }
+async function resolvePaytmReconciliation(env, transactionId, note) {
+  const result = await env.DB.prepare("UPDATE reconciliation_cases SET status='resolved',resolution_note=?,last_checked_at=datetime('now'),updated_at=datetime('now') WHERE transaction_id=? AND status IN ('open','investigating')").bind(note, transactionId).run();
+  const flags = await env.DB.prepare("UPDATE transaction_risk_flags SET status='reviewed' WHERE transaction_id=? AND flag_code='payment_confirmation_delayed' AND status='open'").bind(transactionId).run();
+  if (result.meta?.changes || flags.meta?.changes) {
+    await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,merchant_id,'provider','reconciliation.auto_resolved','transaction',?,? FROM transactions WHERE id=?")
+      .bind(makeId(), transactionId, JSON.stringify({note,source:'paytm_v3_order_status'}), transactionId).run();
+  }
+}
+
 async function applyPaytmStatus(env, tx) {
   const config = getPaytmConfig(env);
   const result = await fetchPaytmPaymentStatus({ ...config, orderId: tx.provider_order_id, expectedAmountMinor: Number(tx.amount_minor) });
@@ -211,6 +220,7 @@ async function applyPaytmStatus(env, tx) {
     if (changed.meta?.changes === 1) {
       await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','verified',?,?,?)").bind(makeId(), tx.id, result.providerTransactionId, evidenceHash, 'paytm_txn_success_amount_order_mid_checksum_verified').run();
       await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('status:' + tx.provider_order_id + ':' + result.providerTransactionId, tx.id).run();
+      await resolvePaytmReconciliation(env, tx.id, "Automatically resolved after Paytm confirmed successful payment.");
       const fulfillment = await fulfillVerifiedTransaction(env, tx.id);
       await enqueueVerifiedTransactionEvent(env, tx.id, "payment.succeeded");
       await env.DB.prepare("UPDATE provider_health SET last_success_at=datetime('now'),consecutive_errors=0,updated_at=datetime('now') WHERE provider='paytm'").run();
@@ -225,6 +235,7 @@ async function applyPaytmStatus(env, tx) {
     await env.DB.prepare("UPDATE transactions SET status='failed',verification_source='paytm_v3_order_status',updated_at=datetime('now') WHERE id=? AND status='pending' AND provider_code='paytm' AND provider_order_id=?").bind(tx.id, tx.provider_order_id).run();
     await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','rejected',?,?)").bind(makeId(), tx.id, evidenceHash, 'paytm_txn_failure').run();
     await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('failed:' + tx.provider_order_id, tx.id).run();
+    await resolvePaytmReconciliation(env, tx.id, "Automatically resolved after Paytm confirmed final transaction failure.");
     await enqueueVerifiedTransactionEvent(env, tx.id, "payment.failed");
     return { status: 'failed' };
   }

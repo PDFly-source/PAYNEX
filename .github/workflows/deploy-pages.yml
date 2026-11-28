@@ -26,9 +26,16 @@ jobs:
         run: |
           test -s docs/index.html
           test -s docs/dashboard/index.html
+          test -s docs/docs/index.html
+          test -s docs/favicon.svg
+          test -s docs/site.webmanifest
+          test -s docs/sitemap.xml
+          test -s docs/robots.txt
           grep -q "Payment operations" docs/index.html
           grep -q "API_ORIGIN" docs/dashboard/index.html
           grep -q "Connect securely" docs/dashboard/index.html
+          grep -q "Test API health" docs/docs/index.html
+          grep -q "menuToggle" docs/index.html
       - uses: actions/configure-pages@v5
         with:
           enablement: true

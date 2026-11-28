@@ -32,6 +32,14 @@ Do not deploy the Worker code before applying the migration. Do not apply this m
 
 - `GET /api/admin/reconciliation?status=open`
 - `GET /api/admin/risk-flags`
+- `GET /api/admin/verification-attempts?transaction_id=<uuid>`
+- `POST /api/admin/reconciliation/<case-id>/investigate` with an audit note
+- `POST /api/admin/reconciliation/<case-id>/resolve` with an audit note
+- `POST /api/admin/reconciliation/<case-id>/ignore` with an audit note
+- `POST /api/admin/risk-flags/<flag-id>/review` with an audit note
+- `POST /api/admin/risk-flags/<flag-id>/dismiss` with an audit note
+
+All action endpoints require the admin token and record an audit log. Resolving or ignoring a case does not change the payment status.
 
 Both require the configured `x-admin-token` secret. These endpoints are not merchant-facing.
 

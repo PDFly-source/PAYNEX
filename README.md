@@ -116,3 +116,8 @@ npx wrangler d1 execute paynex-db --remote --file=./migrations/0002_provider_eve
 ```
 
 Then configure the Razorpay webhook secret. Until the migration and secret are configured, the Razorpay callback must not be treated as operational.
+
+
+## LocalProof Android companion — current status
+
+The LocalProof notification-listener companion is **not implemented and no APK is available yet**. The implementation scope and safety gates are tracked in [docs/LOCALPROOF-STATUS.md](docs/LOCALPROOF-STATUS.md). A future Android notification observation may assist reconciliation only; it must never mark a transaction paid or activate a subscription. Only an authorised provider's authenticated server-side confirmation can do that.

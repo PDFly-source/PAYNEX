@@ -311,7 +311,7 @@ export default {
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key,x-localproof-signature,x-localproof-timestamp",
           "access-control-max-age": "600",
           "vary": "Origin"
         }
@@ -359,9 +359,11 @@ export default {
       }
       const localProofNonce = url.pathname.match(/^\/api\/localproof\/devices\/([0-9a-f-]{36})\/nonce$/i);
       if (request.method === "POST" && localProofNonce) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({error:"Valid active merchant API key required"},401,origin);
         const deviceId = localProofNonce[1];
-        const device = await env.DB.prepare("SELECT id,status FROM localproof_devices WHERE id=?").bind(deviceId).first();
-        if (!device || device.status !== "active") return json({error:"Active device not found"},404,origin);
+        const device = await env.DB.prepare("SELECT id,status FROM localproof_devices WHERE id=? AND merchant_id=?").bind(deviceId,merchantId).first();
+        if (!device || device.status !== "active") return json({error:"Active device not found for this merchant"},404,origin);
         const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");
         const nonceHash = await sha256(nonce);
         await env.DB.prepare("DELETE FROM localproof_nonces WHERE expires_at < unixepoch() OR (used_at IS NOT NULL AND used_at < datetime('now','-1 day'))").run();

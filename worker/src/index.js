@@ -199,7 +199,7 @@ async function deliverWebhookBatch(env) {
 
 
 function getPaytmConfig(env) {
-  return { mid: env.PAYTM_MID || "", merchantKey: env.PAYTM_MERCHANT_KEY || "", environment: env.PAYTM_ENVIRONMENT || "staging" };
+  return { mid: env.PAYTM_MID || "", merchantKey: env.PAYTM_MERCHANT_KEY || "", environment: env.PAYTM_ENVIRONMENT || "staging", websiteName: env.PAYTM_WEBSITE_NAME || "" };
 }
 async function applyPaytmStatus(env, tx) {
   const config = getPaytmConfig(env);

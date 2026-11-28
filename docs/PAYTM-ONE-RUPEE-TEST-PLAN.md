@@ -89,3 +89,11 @@ Do not use a personal savings account for commercial settlements unless both the
 ## Important distinction
 
 The one-time ₹1 test validates payment collection and a 30-day subscription entitlement. It does not validate recurring billing. UPI AutoPay / card recurring requires a separately enabled subscription product, mandate consent, pre-notification, renewal and cancellation APIs, and separate tests.
+
+## Official Paytm references
+
+- [Initiate Transaction API](https://www.paytmpayments.com/docs/api/initiate-transaction-api/)
+- [Transaction Status API v3](https://www.paytmpayments.com/docs/api/v3/transaction-status-api/)
+- [Checksum documentation](https://www.paytmpayments.com/docs/checksum/)
+- [Callback and webhook documentation](https://www.paytmpayments.com/docs/callback-and-webhook)
+- [Paytm JS Checkout invoke flow](https://www.paytmpayments.com/docs/jscheckout-invoke-payment)

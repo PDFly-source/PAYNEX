@@ -195,6 +195,27 @@ async function deliverWebhookBatch(env) {
     }
   }
 }
+
+async function runVerificationMonitor(env) {
+  // A stale pending transaction is a reconciliation signal, never proof of payment.
+  const stale = await env.DB.prepare(
+    "SELECT t.id,t.merchant_id,t.method FROM transactions t WHERE t.status='pending' AND t.created_at <= datetime('now','-5 minutes') AND NOT EXISTS (SELECT 1 FROM reconciliation_cases c WHERE c.transaction_id=t.id AND c.status IN ('open','investigating')) ORDER BY t.created_at ASC LIMIT 100"
+  ).all();
+  for (const tx of stale.results || []) {
+    const method = String(tx.method || '').toLowerCase();
+    const provider = method.includes('paytm') ? 'paytm' : method.includes('phonepe') ? 'phonepe' : method.includes('cashfree') ? 'cashfree' : 'unassigned';
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO reconciliation_cases (id,transaction_id,merchant_id,provider,reason_code,status) VALUES (?,?,?,?,?,'open')")
+        .bind(makeId(), tx.id, tx.merchant_id, provider, 'pending_confirmation_timeout'),
+      env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,reason_code) VALUES (?,?,?,'reconciliation','pending','authoritative_provider_status_not_configured')")
+        .bind(makeId(), tx.id, provider),
+      env.DB.prepare("INSERT OR IGNORE INTO transaction_risk_flags (id,transaction_id,flag_code,severity,details_json) VALUES (?,?,?,'medium',?)")
+        .bind(makeId(), tx.id, 'payment_confirmation_delayed', JSON.stringify({ age_minutes: 5, provider, action: 'await_authoritative_provider_confirmation' }))
+    ]);
+  }
+  return { stale_pending_detected: stale.results?.length || 0 };
+}
+
 function corsOrigin(request, env) {
   const origin = request.headers.get("origin") || "*";
   const configured = (env.CORS_ORIGIN || "").split(",").map(x => x.trim()).filter(Boolean);
@@ -239,6 +260,16 @@ export default {
       if (url.pathname.startsWith("/api/admin/")) {
         if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
         if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/reconciliation") {
+          const status = url.searchParams.get("status") || "open";
+          if (!["open","investigating","resolved","ignored"].includes(status)) return json({error:"Invalid case status"},400,origin);
+          const rows = await env.DB.prepare("SELECT c.id,c.transaction_id,c.merchant_id,m.business_name,c.provider,c.reason_code,c.status,c.last_checked_at,c.created_at,t.amount_minor,t.currency,t.method,t.created_at AS transaction_created FROM reconciliation_cases c JOIN merchants m ON m.id=c.merchant_id JOIN transactions t ON t.id=c.transaction_id WHERE c.status=? ORDER BY c.created_at ASC LIMIT 100").bind(status).all();
+          return json({cases:rows.results || []},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/risk-flags") {
+          const rows = await env.DB.prepare("SELECT f.id,f.transaction_id,f.flag_code,f.severity,f.details_json,f.status,f.created_at,t.merchant_id,m.business_name FROM transaction_risk_flags f JOIN transactions t ON t.id=f.transaction_id JOIN merchants m ON m.id=t.merchant_id WHERE f.status='open' ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,f.created_at DESC LIMIT 100").all();
+          return json({flags:rows.results || []},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/merchants") {
           const status = url.searchParams.get("status") || "pending";
           if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);
@@ -833,6 +864,6 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(deliverWebhookBatch(env));
+    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env)]));
   }
 };

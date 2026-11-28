@@ -80,7 +80,7 @@ object LocalProofClient {
     }
     fun submitObservation(c: Context, packageName: String, amountMinor: Long?, utr: String?, observedAt: Long) {
         val p = prefs(c); val deviceId = p.getString("device_id", null) ?: return
-        val nonceResult = request(c,"/api/localproof/devices/$deviceId/nonce","{}",false)
+        val nonceResult = request(c,"/api/localproof/devices/$deviceId/nonce","{}",true)
         val nonce = nonceResult.getString("nonce")
         val eventId = UUID.randomUUID().toString()
         val timestamp = (System.currentTimeMillis()/1000L).toString()

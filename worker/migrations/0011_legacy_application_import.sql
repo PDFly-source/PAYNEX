@@ -1,2 +1,5 @@
-ALTER TABLE gateway_applications ADD COLUMN legacy_source_id TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_applications_legacy_source ON gateway_applications(legacy_source_id) WHERE legacy_source_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS legacy_application_imports (
+  legacy_source_id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL UNIQUE REFERENCES gateway_applications(id) ON DELETE CASCADE,
+  imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

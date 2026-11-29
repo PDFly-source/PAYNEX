@@ -36,3 +36,6 @@ All settings changes are audited. No merchant or customer-facing payment amount 
 - A double-entry journal records commission receivable against fee revenue, and invoice payment against cash clearing and receivable. Entries must balance; the journal uses a SHA-256 previous-hash chain with a unique previous-hash constraint to prevent forks.
 - The staging workflow applies migrations 0013 and 0014 before deploying the staging Worker. Production is not targeted.
 - Provider split, UPI AutoPay, automatic bank reconciliation and customer convenience fees remain disabled pending provider approval and Phase 3 integration.
+
+- Monthly invoices are generated automatically on the first day of each month (02:00 UTC) for the previous month. Period uniqueness prevents duplicate invoices; generation is batched atomically per merchant/currency.
+- Admins can run a read-only integrity check over the SHA-256 journal chain; database triggers reject update/delete attempts against journal entries and lines.

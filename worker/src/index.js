@@ -787,7 +787,7 @@ export default {
           }
           return json({generated:generated.length,invoices:generated,note:"Invoices record PAYNEX software fees separately; no customer payment or merchant settlement was altered."},200,origin);
         }
-        const invoicePaidMatch=url.pathname.match(/^\\/api\\/admin\\/billing\\/invoices\\/([0-9a-f-]{36})\\/mark-paid$/i);
+        const invoicePaidMatch=url.pathname.match(/^\/api\/admin\/billing\/invoices\/([0-9a-f-]{36})\/mark-paid$/i);
         if (request.method === "POST" && invoicePaidMatch) {
           const invoiceId=invoicePaidMatch[1];
           const body=await request.json().catch(()=>({}));

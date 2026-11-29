@@ -321,6 +321,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     error("loginError","Account created. Check your email for the verification link, then sign in.");
    }else{
     await authRequest("sign-in/email",{email,password});
+    await api("/api/v1/summary");
     await enterDashboard();
    }
   }catch(e){error("loginError",e.message)}

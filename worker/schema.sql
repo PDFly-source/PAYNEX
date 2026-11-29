@@ -264,3 +264,14 @@ CREATE TABLE IF NOT EXISTS billing_journal_lines (
   CHECK((debit_minor > 0 AND credit_minor = 0) OR (credit_minor > 0 AND debit_minor = 0))
 );
 CREATE INDEX IF NOT EXISTS idx_billing_journal_lines_merchant ON billing_journal_lines(merchant_id,entry_id);
+
+
+-- Journal rows are append-only. The state pointer is the only mutable chain record.
+CREATE TRIGGER IF NOT EXISTS billing_journal_entries_no_update
+BEFORE UPDATE ON billing_journal_entries BEGIN SELECT RAISE(ABORT,'billing journal entries are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS billing_journal_entries_no_delete
+BEFORE DELETE ON billing_journal_entries BEGIN SELECT RAISE(ABORT,'billing journal entries are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS billing_journal_lines_no_update
+BEFORE UPDATE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal lines are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS billing_journal_lines_no_delete
+BEFORE DELETE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal lines are immutable'); END;

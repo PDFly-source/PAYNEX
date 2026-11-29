@@ -65,7 +65,7 @@ async function signAdminKeySession(payload, secret) {
 }
 async function verifyAdminKeySession(request, env) {
   const secret = String(env.ADMIN_ACCESS_KEY || "");
-  if (secret.length < 32) return false;
+  if (!/^\\d{32}$/.test(secret)) return false;
   const token = cookieValue(request, ADMIN_KEY_COOKIE);
   const parts = token.split(".");
   if (parts.length !== 3) return false;
@@ -440,13 +440,13 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/admin/key-login") {
       if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
       const configured = String(env.ADMIN_ACCESS_KEY || "");
-      if (configured.length < 32) return json({ error: "Admin secret-key login is not configured. Set ADMIN_ACCESS_KEY as a Worker secret with at least 32 characters." }, 503, origin);
+      if (!/^\\d{32}$/.test(configured)) return json({ error: "Admin secret-key login is not configured. Set ADMIN_ACCESS_KEY as a Worker secret containing exactly 32 digits." }, 503, origin);
       const rawBody = await request.text();
       if (rawBody.length > 4096) return json({ error: "Invalid request." }, 413, origin);
       let body;
       try { body = JSON.parse(rawBody); } catch { body = null; }
       const candidate = typeof body?.key === "string" ? body.key.trim() : "";
-      if (candidate.length < 32 || candidate.length > 256 || !(await secretMatches(candidate, configured))) {
+      if (!/^\\d{32}$/.test(candidate) || !(await secretMatches(candidate, configured))) {
         return json({ error: "Invalid admin secret key." }, 401, origin);
       }
       const expires = Math.floor(Date.now() / 1000) + ADMIN_KEY_SESSION_SECONDS;

@@ -1179,7 +1179,7 @@ export default {
           message:"UPI intent is not payment confirmation. Status remains pending until an authorised bank/provider confirms the transaction."
         },201,origin);
       }
-      const checkoutEventsMatch = url.pathname.match(/^\\/api\\/checkout-sessions\\/([0-9a-f-]{36})\\/events$/i);
+      const checkoutEventsMatch = url.pathname.match(/^\/api\/checkout-sessions\/([0-9a-f-]{36})\/events$/i);
       if (request.method === "GET" && checkoutEventsMatch) {
         const sessionId = checkoutEventsMatch[1];
         const token = String(url.searchParams.get("token") || "");
@@ -1190,8 +1190,8 @@ export default {
         let closed = false;
         const stream = new ReadableStream({
           start(controller) {
-            const send = (event,data) => controller.enqueue(encoder.encode("event: "+event+"\\ndata: "+JSON.stringify(data)+"\\n\\n"));
-            const heartbeat = () => controller.enqueue(encoder.encode(": keep-alive\\n\\n"));
+            const send = (event,data) => controller.enqueue(encoder.encode("event: "+event+"\ndata: "+JSON.stringify(data)+"\n\n"));
+            const heartbeat = () => controller.enqueue(encoder.encode(": keep-alive\n\n"));
             const run = async () => {
               const started = Date.now();
               let last = "";

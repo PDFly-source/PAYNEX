@@ -13,6 +13,8 @@ feature/pay-nex-10-system-foundation
 - No live provider account or API credential has been activated.
 - No real UPI/card payment has been processed by these changes.
 - New API routes, dashboard screens, SDKs, reconciliation import processor, invoice PDF renderer and refund/dispute provider workflows are not implemented by this foundation commit.
+- GitHub Actions worker test suite: **passed** on PR #15.
+- GitHub Pages source-validation/build job: **passed**; PR builds do not deploy the site.
 - No production deployment has been triggered by this branch.
 
 ## Required next steps

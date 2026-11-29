@@ -19,7 +19,7 @@ PAYTM_ENVIRONMENT = "staging"
 PAYTM_OWNER_MERCHANT_ID = "" # Restricts Paytm PG to PAYNEX-owned subscriptions only
 
 [triggers]
-crons = ["* * * * *"]
+crons = ["* * * * *", "0 2 1 * *"]
 
 # The staging deployment intentionally reuses this repository's source and
 # dashboard while keeping a separate Worker name and isolated D1 database.
@@ -45,4 +45,4 @@ database_name = "paynex-v2-staging"
 database_id = "dc516ecb-1cf7-4065-82f8-9a76be22ed38"
 
 [env.staging.triggers]
-crons = []
+crons = ["0 2 1 * *"]

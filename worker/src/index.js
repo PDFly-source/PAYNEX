@@ -3,6 +3,7 @@ import { buildUpiIntent } from "./providers/upi-intent.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
 import { calculateSaasFee } from "./payments-core.js";
+import { redactPublicConfig } from "./public-config.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -78,21 +79,6 @@ async function decryptSecret(value, masterKey) {
   const ciphertext = packed.slice(12);
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
   return new TextDecoder().decode(plain);
-}
-function redactPublicConfig(value, depth = 0) {
-  if (depth > 4) return null;
-  if (Array.isArray(value)) return value.slice(0,50).map(item=>redactPublicConfig(item,depth+1));
-  if (value && typeof value === "object") {
-    const safe = {};
-    for (const [key,item] of Object.entries(value).slice(0,100)) {
-      if (/(secret|token|password|api.?key|private|credential|authorization|signature)/i.test(key)) continue;
-      safe[String(key).slice(0,80)] = redactPublicConfig(item,depth+1);
-    }
-    return safe;
-  }
-  if (typeof value === "string") return value.slice(0,500);
-  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
-  return null;
 }
 async function signWebhook(secret, timestamp, body) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

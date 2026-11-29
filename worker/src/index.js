@@ -342,6 +342,9 @@ export default {
       }
     }
     const origin = corsOrigin(request, env);
+    if (request.method === "GET" && url.pathname === "/api/config") {
+      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL) }, environment: String(env.APP_ENV || "unknown") }, 200, "*");
+    }
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,

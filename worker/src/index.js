@@ -1182,7 +1182,7 @@ export default {
           const active=await env.DB.prepare("SELECT id,status FROM payment_attempts WHERE merchant_id=? AND order_id=? AND status IN ('created','pending','unknown') ORDER BY created_at DESC LIMIT 1").bind(merchantId,orderId).first();
           if (active) return json({error:"An earlier attempt is unresolved; resolve it before trying another rail",active_attempt:active},409,origin);
           const connections=await env.DB.prepare("SELECT rail_type,provider_code FROM merchant_provider_connections WHERE merchant_id=? AND status='active' AND environment='live'").bind(merchantId).all();
-          const merchant=await env.DB.prepare("SELECT upi_id,upi_account_type,upi_ownership_verified FROM merchants WHERE id=?").bind(merchantId).first();
+          const merchant=await env.DB.prepare("SELECT upi_id,business_name,upi_account_type,upi_ownership_verified FROM merchants WHERE id=?").bind(merchantId).first();
           const available=[...new Set((connections.results||[]).map(x=>x.rail_type))];
           if (merchant?.upi_id && merchant.upi_account_type === "business" && Number(merchant.upi_ownership_verified) === 1) available.push("direct_upi");
           const ruleRows=await env.DB.prepare("SELECT id,priority,enabled,min_amount_minor,max_amount_minor,currency,allowed_rails_json,fee_mode FROM payment_routing_rules WHERE merchant_id=? AND enabled=1 ORDER BY priority ASC").bind(merchantId).all();
@@ -1200,12 +1200,19 @@ export default {
           if(!selected) return json({error:"No live payment rail is configured for this merchant. Add an approved provider connection or merchant UPI ID."},409,origin);
           const id=makeId();
           const provider=(connections.results||[]).find(x=>x.rail_type===selected.rail)?.provider_code || null;
+          let upiIntent=null;
+          if(selected.rail==="direct_upi"){
+            if(order.currency!=="INR" || order.amount_minor>100000000) return json({error:"Direct UPI intent supports INR amounts up to ₹10,00,000 per attempt"},400,origin);
+            try { upiIntent=buildUpiIntent({upiId:merchant.upi_id,payeeName:merchant.business_name,amountMinor:order.amount_minor,currency:order.currency,transactionId:id}); }
+            catch { return json({error:"Merchant UPI details are not valid for intent generation"},409,origin); }
+          }
+          const initialStatus=selected.rail==="direct_upi"?"pending":"created";
           await env.DB.batch([
-            env.DB.prepare("INSERT INTO payment_attempts (id,merchant_id,order_id,rail_type,provider_code,status,amount_minor,currency,idempotency_key) VALUES (?,?,?,?,?,'created',?,?,?)").bind(id,merchantId,orderId,selected.rail,provider,order.amount_minor,order.currency,idem),
+            env.DB.prepare("INSERT INTO payment_attempts (id,merchant_id,order_id,rail_type,provider_code,status,amount_minor,currency,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?)").bind(id,merchantId,orderId,selected.rail,provider,initialStatus,order.amount_minor,order.currency,idem),
             env.DB.prepare("UPDATE orders SET status='awaiting_payment',updated_at=datetime('now') WHERE id=? AND merchant_id=?").bind(orderId,merchantId),
             env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'payment_attempt',?,?)").bind(makeId(),merchantId,"payment_attempt.created",id,JSON.stringify({rail:selected.rail,provider}))
           ]);
-          return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:"created",amount_minor:order.amount_minor,currency:order.currency},routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Attempt created only. Do not mark payment successful until signed provider status or authoritative bank evidence confirms it."},201,origin);
+          return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:initialStatus,amount_minor:order.amount_minor,currency:order.currency},upi_intent:upiIntent,routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Payment is not confirmed. UPI intent only starts a transfer; merchant bank evidence or an authorised provider confirmation is still required."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
           const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();

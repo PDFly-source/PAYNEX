@@ -174,3 +174,5 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - Public Direct UPI checkout requires a business UPI ID and administrator-approved bank ownership. Personal UPI is private-test-only and cannot be used for public checkout.
 - Hosted checkout renders the generated UPI intent as a dynamic QR with the locally vendored QRCode.js library at `dashboard/vendor/qrcode.min.js`; no external QR API/CDN is used. The library's MIT notice is included in `dashboard/vendor/QRCODE-LICENSE.txt`.
 - A QR scan or UPI app launch is not payment confirmation. Trusted bank/provider evidence or explicit merchant review after checking the bank statement remains required.
+
+- After business UPI ownership is approved, the Merchant Dashboard generates a static UPI QR (customer enters amount) and supports PNG download. Hosted checkout renders a separate dynamic transaction QR with exact amount/reference.

@@ -217,7 +217,7 @@ async function fulfillVerifiedTransaction(env, transactionId) {
  if (row.kind === "subscription" || row.kind === "membership") {
   const days=Number(row.duration_days||0);
   if(!Number.isInteger(days)||days<1||days>3660) throw new Error("Invalid subscription duration");
-  const renewalFilter="merchant_id=? AND offer_id=? AND status='active' AND expires_at>datetime('now') AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))";
+  const renewalFilter="merchant_id=? AND offer_id=? AND status='active' AND datetime(expires_at)>datetime('now') AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))";
   const renewalArgs=[row.merchant_id,row.offer_id,row.customer_ref,row.customer_ref,row.customer_email,row.customer_email];
   statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) SELECT ?,?,?,?,?,?,'active',COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),'+' || ? || ' days')").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,...renewalArgs,...renewalArgs,days));
  }
@@ -1143,8 +1143,8 @@ export default {
         const preferences = await env.DB.prepare("SELECT unique_paise_enabled,max_offset_paise FROM merchant_checkout_preferences WHERE merchant_id=?").bind(row.merchant_id).first();
         let offset = 0;
         if (preferences?.unique_paise_enabled === 1) {
-          await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE expires_at<=datetime('now')").run();
-          const occupiedRows = await env.DB.prepare("SELECT offset_paise FROM merchant_unique_paise_slots WHERE merchant_id=? AND base_amount_minor=? AND expires_at>datetime('now')").bind(row.merchant_id,row.amount_minor).all();
+          await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE datetime(expires_at)<=datetime('now')").run();
+          const occupiedRows = await env.DB.prepare("SELECT offset_paise FROM merchant_unique_paise_slots WHERE merchant_id=? AND base_amount_minor=? AND datetime(expires_at)>datetime('now')").bind(row.merchant_id,row.amount_minor).all();
           offset = chooseUniquePaiseOffset({ occupiedOffsets:(occupiedRows.results||[]).map(x=>x.offset_paise),maxOffsetPaise:Number(preferences.max_offset_paise||3) });
           if (offset === null) return json({ error:"No unique-paise amount is currently available for this base amount. Retry later or disable the optional offset.", code:"UNIQUE_PAISE_CAPACITY" },409,origin);
           try {
@@ -1410,7 +1410,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/api/v1/subscriptions") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
-        const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,CASE WHEN status='active' AND expires_at<=datetime('now') THEN 'expired' ELSE status END AS status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,CASE WHEN status='active' AND datetime(expires_at)<=datetime('now') THEN 'expired' ELSE status END AS status,starts_at,expires_at,created_at FROM subscriptions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({subscriptions:rows.results || []},200,origin);
       }
       if (request.method === "POST" && url.pathname.startsWith("/api/v1/purchases/") && url.pathname.endsWith("/mark-delivered")) {
@@ -1453,7 +1453,7 @@ export default {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
         const subscriptionId = url.pathname.split("/")[4];
-        const result = await env.DB.prepare("UPDATE subscriptions SET status='cancelled' WHERE id=? AND merchant_id=? AND status='active' AND expires_at>datetime('now')").bind(subscriptionId,merchantId).run();
+        const result = await env.DB.prepare("UPDATE subscriptions SET status='cancelled' WHERE id=? AND merchant_id=? AND status='active' AND datetime(expires_at)>datetime('now')").bind(subscriptionId,merchantId).run();
         if (!result.meta?.changes) return json({error:"Active subscription not found"},404,origin);
         await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'subscription',?)").bind(makeId(),merchantId,"subscription.cancelled",subscriptionId).run();
         return json({id:subscriptionId,status:"cancelled"},200,origin);
@@ -1464,7 +1464,7 @@ export default {
         const customerRef = String(url.searchParams.get("customer_ref") || "").trim().slice(0,120);
         const customerEmail = String(url.searchParams.get("customer_email") || "").trim().slice(0,254);
         if (!customerRef && !customerEmail) return json({error:"customer_ref or customer_email is required"},400,origin);
-        const clauses = ["merchant_id=?","status='active'","expires_at>datetime('now')"];
+        const clauses = ["merchant_id=?","status='active'","datetime(expires_at)>datetime('now')"];
         const binds = [merchantId];
         const identity = [];
         if (customerRef) { identity.push("customer_ref=?"); binds.push(customerRef); }

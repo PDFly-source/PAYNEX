@@ -44,7 +44,7 @@ Existing API routes remain available for payment links, offers, subscriptions, w
 
     { "order_id": "ORDER_UUID" }
 
-The API selects only rails that are active for that merchant in live mode. A created attempt is not a successful payment. An unresolved created, pending or unknown attempt blocks a second rail attempt.
+The API selects only rails that are active for that merchant in live mode. Direct UPI is eligible only when the merchant account is typed as business and bank ownership review is approved. Personal UPI IDs are excluded from public checkout. A created attempt is not a successful payment. An unresolved created, pending or unknown attempt blocks a second rail attempt.
 
 ## Configure a merchant provider
 

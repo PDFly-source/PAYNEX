@@ -82,3 +82,10 @@
 - These changes are source/CI work only. Staging and production remain unchanged pending branch integration and controlled staging QA.
 
 - The Merchant Dashboard now also generates a static UPI QR for approved business profiles and downloads it as PNG; hosted checkout uses a separate amount/reference-bound dynamic QR. The static QR remains hidden until ownership approval.
+
+## Phase B adapter contract and fail-closed routing
+
+- Added a provider-neutral adapter contract and registry requiring create-payment, status-fetch, webhook-verification and refund methods.
+- Payment routing now filters merchant connection rows through the adapter registry. A row manually marked active cannot create an external provider attempt unless a matching executable adapter is registered.
+- The registry is intentionally empty in this phase: no live SMEPay, Razorpay, Cashfree, Paytm or bank adapter is claimed by this increment. Direct UPI remains the available Phase A route only after approved business UPI ownership.
+- A provider connection record is not payment network access, and no adapter is enabled by configuration alone.

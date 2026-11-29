@@ -349,11 +349,39 @@ async function recordCommissionAccrual(env, transactionId) {
   return { accrued:!existing, duplicate:Boolean(existing), fee_amount_minor:feeMinor, currency:tx.currency };
 }
 
+async function reverseCommissionAccrual(env, transactionId) {
+  const ledger=await env.DB.prepare("SELECT id,merchant_id,commission_amount_minor,currency,status FROM commission_ledger WHERE transaction_id=?").bind(transactionId).first();
+  if(!ledger || ["waived","failed"].includes(ledger.status)) return {reversed:false,reason:"no_reversible_accrual"};
+  if(ledger.status==="collected"){
+    await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'provider','billing.refund_after_invoice_paid_review','commission',?,?)").bind(makeId(),ledger.merchant_id,ledger.id,JSON.stringify({transaction_id:transactionId,commission_amount_minor:ledger.commission_amount_minor,requires_manual_credit_note:true})).run();
+    return {reversed:false,requires_manual_credit_note:true};
+  }
+  if(ledger.status==="invoiced"){
+    const item=await env.DB.prepare("SELECT x.id,x.invoice_id,i.status AS invoice_status,i.subtotal_minor FROM billing_invoice_items x JOIN billing_invoices i ON i.id=x.invoice_id WHERE x.commission_ledger_id=?").bind(ledger.id).first();
+    if(item?.invoice_status==="paid"){
+      await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'provider','billing.refund_after_invoice_paid_review','commission',?,?)").bind(makeId(),ledger.merchant_id,ledger.id,JSON.stringify({transaction_id:transactionId,commission_amount_minor:ledger.commission_amount_minor,invoice_id:item.invoice_id,requires_manual_credit_note:true})).run();
+      return {reversed:false,requires_manual_credit_note:true};
+    }
+    if(item?.invoice_status==="open"){
+      await env.DB.batch([
+        env.DB.prepare("UPDATE billing_invoice_items SET status='credited' WHERE id=? AND status='active'").bind(item.id),
+        env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=MAX(0,subtotal_minor-?),status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open'").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id)
+      ]);
+    }
+  }
+  await env.DB.prepare("UPDATE commission_ledger SET status='waived',updated_at=datetime('now') WHERE id=? AND status IN ('pending','invoiced')").bind(ledger.id).run();
+  await appendBillingJournal(env,"commission-reversal:"+transactionId,ledger.merchant_id,ledger.currency,[
+    {account_code:"fee_revenue",debit_minor:ledger.commission_amount_minor,credit_minor:0},
+    {account_code:"commission_receivable",debit_minor:0,credit_minor:ledger.commission_amount_minor}
+  ],{transaction_id:transactionId,reason:"provider_confirmed_full_refund"});
+  return {reversed:true,amount_minor:ledger.commission_amount_minor,currency:ledger.currency};
+}
+
 async function generateCommissionInvoices(env, periodStart, periodEnd, dueDays = 7) {
-  const groups = await env.DB.prepare("SELECT merchant_id,currency FROM commission_ledger WHERE status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) GROUP BY merchant_id,currency").bind(periodStart,periodEnd).all();
+  const groups = await env.DB.prepare("SELECT merchant_id,currency FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) GROUP BY c.merchant_id,c.currency").bind(periodStart,periodEnd).all();
   const generated=[];
   for (const group of groups.results||[]) {
-    const rows=await env.DB.prepare("SELECT id,commission_amount_minor FROM commission_ledger WHERE merchant_id=? AND currency=? AND status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) ORDER BY created_at,id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();
+    const rows=await env.DB.prepare("SELECT c.id,c.commission_amount_minor FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.merchant_id=? AND c.currency=? AND c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) ORDER BY c.created_at,c.id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();
     const items=rows.results||[];
     const total=items.reduce((sum,item)=>sum+Number(item.commission_amount_minor||0),0);
     if(!items.length || !Number.isSafeInteger(total) || total<1) continue;
@@ -926,6 +954,7 @@ export default {
             env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId)
           ]);
           if(changed[0]?.meta?.changes!==1 || changed[1]?.meta?.changes!==1) return json({error:"Refund state changed during settlement processing"},409,origin);
+          await reverseCommissionAccrual(env,transactionId);
           await enqueueVerifiedTransactionEvent(env,transactionId,"payment.refunded");
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) SELECT ?,merchant_id,'provider','refund.settled','refund',? FROM transactions WHERE id=?").bind(makeId(),refund.id,transactionId).run();
           return json({received:true,transaction_id:transactionId,status:"refunded"},200,origin);

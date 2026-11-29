@@ -351,7 +351,11 @@ async function recordCommissionAccrual(env, transactionId) {
 
 async function reverseCommissionAccrual(env, transactionId) {
   const ledger=await env.DB.prepare("SELECT id,merchant_id,commission_amount_minor,currency,status FROM commission_ledger WHERE transaction_id=?").bind(transactionId).first();
-  if(!ledger || ["waived","failed"].includes(ledger.status)) return {reversed:false,reason:"no_reversible_accrual"};
+  if(!ledger || ledger.status==="failed") return {reversed:false,reason:"no_reversible_accrual"};
+  if(ledger.status==="waived"){
+    await appendBillingJournal(env,"commission-reversal:"+transactionId,ledger.merchant_id,ledger.currency,[{account_code:"fee_revenue",debit_minor:ledger.commission_amount_minor,credit_minor:0},{account_code:"commission_receivable",debit_minor:0,credit_minor:ledger.commission_amount_minor}],{transaction_id:transactionId,reason:"provider_confirmed_full_refund"});
+    return {reversed:true,duplicate:true,amount_minor:ledger.commission_amount_minor,currency:ledger.currency};
+  }
   if(ledger.status==="collected"){
     await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'provider','billing.refund_after_invoice_paid_review','commission',?,?)").bind(makeId(),ledger.merchant_id,ledger.id,JSON.stringify({transaction_id:transactionId,commission_amount_minor:ledger.commission_amount_minor,requires_manual_credit_note:true})).run();
     return {reversed:false,requires_manual_credit_note:true};
@@ -363,10 +367,9 @@ async function reverseCommissionAccrual(env, transactionId) {
       return {reversed:false,requires_manual_credit_note:true};
     }
     if(item?.invoice_status==="open"){
-      await env.DB.batch([
-        env.DB.prepare("UPDATE billing_invoice_items SET status='credited' WHERE id=? AND status='active'").bind(item.id),
-        env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=MAX(0,subtotal_minor-?),status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open'").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id)
-      ]);
+      const adjusted=await env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=MAX(0,subtotal_minor-?),status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open'").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id).run();
+      if(adjusted.meta?.changes!==1) return {reversed:false,requires_manual_credit_note:true};
+      await env.DB.prepare("UPDATE billing_invoice_items SET status='credited' WHERE id=? AND status='active'").bind(item.id).run();
     }
   }
   await env.DB.prepare("UPDATE commission_ledger SET status='waived',updated_at=datetime('now') WHERE id=? AND status IN ('pending','invoiced')").bind(ledger.id).run();
@@ -936,7 +939,10 @@ export default {
         const transactionId=String(payment.transaction_id || "");
         if(!eventId || eventId.length>200 || !transactionId || !Number.isSafeInteger(payment.amount_minor) || typeof payment.currency!=="string") return json({error:"Invalid signed payment event envelope"},400,origin);
         const prior=await env.DB.prepare("SELECT provider_event_id FROM provider_events WHERE provider='upi_partner' AND provider_event_id=?").bind(eventId).first();
-        if(prior) return json({received:true,duplicate:true},200,origin);
+        if(prior){
+          if(payload.event==="refund.success" && payment.status==="settled") await reverseCommissionAccrual(env,transactionId);
+          return json({received:true,duplicate:true},200,origin);
+        }
         if(payload.event==="refund.success" && payment.status==="settled"){
           const refundId=String(payment.refund_id || "");
           if(!refundId) return json({error:"Settled refund event requires refund_id"},400,origin);

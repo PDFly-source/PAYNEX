@@ -59,7 +59,7 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 <header class="top"><div class="brand"><div class="mark">P</div><div>PAYNEX <div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.16em">ADMIN CONTROL CENTRE</div></div></div><button class="btn hidden" id="disconnect">Disconnect</button></header>
 <section class="panel login" id="login"><div class="muted">RESTRICTED ADMIN ACCESS</div><h1>Admin sign in</h1><p class="muted">Continue with the single Google account authorised for PAYNEX administration. Other accounts cannot access the admin workspace.</p><button class="btn primary" id="googleAdminSignIn" type="button">Continue with Google</button><div class="error" id="loginError"></div></section>
 <main id="app" class="hidden">
-<nav class="admin-quicknav" aria-label="Admin workspace sections"><a href="#applicationPanel">Applications</a><a href="#merchantPanel">Merchants & keys</a><a href="#refundPanel">Refunds</a><a href="#verificationPanel">Verification & risk</a><a href="#auditPanel">Audit log</a><a href="#healthPanel">System health</a></nav>
+<nav class="admin-quicknav" aria-label="Admin workspace sections"><a href="#applicationPanel">Applications</a><a href="#merchantPanel">Merchants & keys</a><a href="#refundPanel">Refunds</a><a href="#verificationPanel">Verification & risk</a><a href="#auditPanel">Audit log</a><a href="#healthPanel">System health</a><a href="#gatewayPanel">Gateway readiness</a><a href="#accessPanel">Access policy</a></nav>
 <section class="admin-overview" aria-label="Workspace overview"><div><div class="eyebrow">PAYNEX OPERATIONS</div><h1>Admin Control Centre</h1><p>One secure workspace for merchant onboarding, API access and payment operations.</p></div><div class="overview-chips"><span class="live-tag"><i></i> STAGING ENVIRONMENT</span><span class="security-tag">Google session protected</span></div></section>
 <div class="admin-overview-grid"><article class="overview-stat"><small>APPLICATION QUEUE</small><b id="overviewApplications">Loading…</b><span>Gateway review</span></article><article class="overview-stat"><small>MERCHANT QUEUE</small><b id="overviewMerchants">Loading…</b><span>Worker D1 status filter</span></article><article class="overview-stat"><small>API KEY CONTROL</small><b id="overviewKeys">Loading…</b><span>Active keys in Worker D1</span></article><article class="overview-stat"><small>PAYMENT GATEWAY</small><b id="overviewProvider">Loading…</b><span>No simulated live activation</span></article></div>
 <div class="head" style="margin:30px 0 20px"><div><div class="muted">OPERATIONS / MERCHANTS</div><h1 style="margin:6px 0">Merchant management</h1><div class="muted">Review applications and control merchant access.</div></div><button class="btn" id="refresh">↻ Refresh</button></div>
@@ -83,6 +83,26 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
  </div>
  <div class="muted" id="healthCheckedAt"></div>
 </section>
+<section class="card" id="gatewayPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Gateway setup & readiness</strong><div class="muted" style="font-size:13px">Provider state is reported from the Worker configuration; no gateway is marked live without official approval and verified credentials.</div></div><span class="pill warm" id="gatewayProviderStatus">Checking…</span></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Payment provider</small><b id="gatewayProviderName">Checking…</b></article>
+  <article class="health-tile"><small>Production payments</small><b>Not enabled</b></article>
+  <article class="health-tile"><small>Provider credentials</small><b>Not exposed</b></article>
+  <article class="health-tile"><small>Activation gate</small><b>Manual verification</b></article>
+ </div>
+ <p class="muted">Complete provider onboarding, KYC and bank verification, configure credentials server-side, and test signed webhook settlement before enabling production collection.</p>
+</section>
+<section class="card" id="accessPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Access governance & platform settings</strong><div class="muted" style="font-size:13px">Read-only security controls for this staging workspace.</div></div><span class="pill good">Session protected</span></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Admin access</small><b>Allowlisted Google session</b></article>
+  <article class="health-tile"><small>Merchant sign-in</small><b id="accessGoogle">Checking…</b></article>
+  <article class="health-tile"><small>Email/password sign-in</small><b id="accessEmail">Checking…</b></article>
+  <article class="health-tile"><small>API key policy</small><b>One-time reveal</b></article>
+ </div>
+ <p class="muted">No team-invite or editable platform-setting endpoint is enabled in this Worker build. The portal does not show fake switches; admin access stays restricted to the server-side allowlist.</p>
+</section>
 <div id="keyNotice" class="notice hidden"><strong>One-time merchant API key</strong><p>Copy and deliver securely. It cannot be retrieved again.</p><code id="issuedKey"></code><div style="margin-top:10px"><button class="btn" id="copyKey">Copy key</button></div></div>
 </main></div>
 <script>
@@ -101,6 +121,10 @@ async function loadHealth(){
  $("healthMerchants").textContent=String(d.merchant_records??"—");
  $("healthProvider").textContent=d.payment_provider==="not_enabled"?"Not enabled":"Flag enabled";
  $("healthCheckedAt").textContent="Last checked: "+new Date(d.checked_at).toLocaleString();
+ $("gatewayProviderStatus").textContent=d.payment_provider==="not_enabled"?"Provider disabled":"Provider flag enabled";
+ $("gatewayProviderName").textContent=d.payment_provider==="not_enabled"?"No live provider":"Provider flag enabled";
+ $("accessGoogle").textContent=d.google_auth?"Google configured":"Google not configured";
+ $("accessEmail").textContent=d.email_auth?"Email sender configured":"Google-only until sender is verified";
  }catch(e){$("healthDatabase").textContent="Unavailable";$("healthCheckedAt").textContent=e.message}
 }
 async function loadAudit(){
@@ -116,7 +140,7 @@ async function downloadAdminReport(){
    api("/api/admin/merchants?status=pending"),api("/api/admin/merchants?status=active"),
    api("/api/admin/merchants?status=suspended"),api("/api/admin/audit")
   ]);
-  const report={generated_at:new Date().toISOString(),environment:overview.environment,overview:overview.counts,applications:applications.applications||[],merchants:{pending:pending.merchants||[],active:active.merchants||[],suspended:suspended.merchants||[]},audit:audit.events||[]};
+  const report={generated_at:new Date().toISOString(),environment:overview.environment,overview:overview.counts,health:await api("/api/admin/health"),applications:applications.applications||[],merchants:{pending:pending.merchants||[],active:active.merchants||[],suspended:suspended.merchants||[]},audit:audit.events||[]};
   const blob=new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="paynex-admin-report-"+new Date().toISOString().slice(0,10)+".json";link.click();URL.revokeObjectURL(url);
  }catch(e){alert("Report export failed: "+e.message)}

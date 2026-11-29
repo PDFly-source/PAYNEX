@@ -80,3 +80,5 @@
 - Added a locally vendored QRCode.js renderer (MIT license retained) and dynamic QR rendering in hosted checkout from the exact server-generated UPI intent. No external QR API/CDN is used.
 - Public payment-link initiation now fails closed unless the UPI account is a business account with approved ownership.
 - These changes are source/CI work only. Staging and production remain unchanged pending branch integration and controlled staging QA.
+
+- The Merchant Dashboard now also generates a static UPI QR for approved business profiles and downloads it as PNG; hosted checkout uses a separate amount/reference-bound dynamic QR. The static QR remains hidden until ownership approval.

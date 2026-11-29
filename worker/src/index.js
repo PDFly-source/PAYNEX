@@ -48,16 +48,31 @@ async function authenticateAdmin(request, env) {
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
   if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
-  if (!key) return null;
-  const keyHash = await sha256(key);
-  const row = await env.DB.prepare(
-    "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
-  ).bind(keyHash).first();
-  if (row) {
-    await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
-      .bind(keyHash).run();
+  if (key) {
+    const keyHash = await sha256(key);
+    const row = await env.DB.prepare(
+      "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
+    ).bind(keyHash).first();
+    if (row) {
+      await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
+        .bind(keyHash).run();
+      return row.merchant_id;
+    }
   }
-  return row?.merchant_id || null;
+
+  // Browser dashboard authentication: require a valid Better Auth session
+  // and a verified email that exactly matches an active merchant record.
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user?.email || session.user.emailVerified !== true) return null;
+    const merchant = await env.DB.prepare(
+      "SELECT id FROM merchants WHERE lower(email)=lower(?) AND status='active' LIMIT 1"
+    ).bind(session.user.email).first();
+    return merchant?.id || null;
+  } catch {
+    return null;
+  }
 }
 async function encryptSecret(value, masterKey) {
   if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");

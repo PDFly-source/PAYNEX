@@ -235,7 +235,6 @@ CREATE TABLE IF NOT EXISTS billing_invoice_items (
   invoice_id TEXT NOT NULL REFERENCES billing_invoices(id),
   commission_ledger_id TEXT NOT NULL UNIQUE REFERENCES commission_ledger(id),
   amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
-  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','credited')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_billing_invoice_items_invoice ON billing_invoice_items(invoice_id);
@@ -280,3 +279,11 @@ BEFORE DELETE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal
 
 -- Phase 2 unique invoice payment reference guard.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_invoice_paid_reference ON billing_invoices(paid_reference) WHERE paid_reference IS NOT NULL;
+
+
+-- Immutable, idempotent credit records for refunded invoice line items.
+CREATE TABLE IF NOT EXISTS billing_invoice_item_credits (
+  invoice_item_id TEXT PRIMARY KEY REFERENCES billing_invoice_items(id),
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

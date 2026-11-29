@@ -182,3 +182,8 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - External payment rails are selected only when a server-side adapter is registered for the merchant's exact provider code and rail.
 - Every adapter must implement create-payment, status fetch, webhook verification and refund operations.
 - The current registry is intentionally empty. Provider connection rows are metadata only and cannot activate an external payment rail. Do not add live provider credentials until official provider approval, documented contracts and end-to-end sandbox tests are complete.
+
+
+## PAYNEX V2 migration ordering
+
+The consolidated branch reserves migrations `0009`–`0012` for Better Auth, legacy import and merchant UPI profile; `0013`–`0016` for billing; `0017` for unified checkout; and `0018`–`0020` for the 10-system foundation, Direct UPI ownership gate and V2 merchant ledger. Apply only the ordered, reviewed staging migration workflow. Do not use production-targeted remote shortcuts for feature migrations.

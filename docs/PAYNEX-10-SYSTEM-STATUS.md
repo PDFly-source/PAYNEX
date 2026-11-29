@@ -68,7 +68,7 @@
 - Added Merchant Dashboard ledger journal list and debit/credit detail view.
 - Added canonical `worker/schema.sql`, local/remote migration commands, and CI local migration validation for migration 0011.
 - This ledger is an accounting mirror of merchant receipts directly into the merchant's bank/provider account. It is not a PAYNEX wallet, pooled account, payable balance or settlement engine.
-- **Validation at this update:** GitHub Actions worker test run 423 was observed running after the ledger changes; do not treat the tests or migration as passed until the run concludes successfully.
-- **Not deployed:** migration 0011 and updated Worker bundle have not been applied to staging or production. No production database or payment flow has been changed.
+- **Validation passed:** GitHub Actions run 437 on commit `dc495b2c` completed successfully: Worker syntax, Merchant/Admin dashboard JavaScript syntax, **96/96 Node tests**, and clean local D1 schema plus migrations 0009, 0010 and 0011 all passed. GitHub Pages validation/build also passed on the same commit.
+- **Not deployed:** migration 0011 and updated Worker bundle have not been applied to staging or production. No production database or payment flow has been changed. Staging deployment remains blocked until this older PR branch is reconciled with the separate admin/auth staging branch and its changes are tested together.
 
 - Hardened the legacy public payment-link checkout path: Direct UPI initiation now requires `upi_account_type='business'` and `upi_ownership_verified=1`; personal or unreviewed UPI profiles are rejected before creating a payment attempt. This closes the older checkout path as well as the newer V2 order/attempt path.

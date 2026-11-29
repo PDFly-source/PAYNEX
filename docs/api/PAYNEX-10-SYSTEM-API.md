@@ -167,3 +167,22 @@ Returns one merchant-owned journal and its debit/credit lines. The API returns 4
 A journal is posted only for a transaction already in `verified` state and requires a SHA-256 evidence hash from the trusted provider event/status response or the merchant's explicit bank-statement review attestation. The current standard mirror posts a debit to the external merchant bank/UPI cash account and a credit to merchant collection clearing. This is bookkeeping for a receipt already made to the merchant; it does not initiate a transfer, hold customer money, or prove a settlement beyond the supplied verification evidence.
 
 Apply the additive migration `worker/migrations/0011_v2_double_entry_ledger.sql` to the target D1 database before enabling the new ledger endpoints. The Worker test workflow validates a clean local schema plus migrations 0009, 0010 and 0011.
+
+## Merchant UPI address manager
+
+    GET /api/v1/merchant/upi
+    x-api-key: pn_live_...
+
+Returns the authenticated merchant's UPI ID, account type, ownership-review state and whether public Direct UPI checkout is eligible.
+
+    POST /api/v1/merchant/upi
+    x-api-key: pn_live_...
+    content-type: application/json
+
+    { "upi_id": "business@bank", "account_type": "business" }
+
+Saving or changing the UPI ID resets bank-ownership approval. A personal UPI profile is for private testing only and cannot be used for public merchant checkout. Public Direct UPI requires a business UPI account plus administrator-approved bank ownership. The merchant dashboard exposes this profile and readiness state.
+
+## Dynamic UPI QR
+
+When hosted checkout creates a Direct UPI intent, it now renders that exact intent as a dynamic QR using a locally vendored QRCode.js library. The QR payload is generated in the browser from the Worker's UPI intent; no third-party QR API or CDN receives payment details. Scanning or opening the intent still does not confirm payment; the customer must authorise inside their UPI app and payment remains pending until trusted evidence or merchant bank-statement review.

@@ -146,7 +146,7 @@ html{scroll-padding-top:88px}
  <div class="admin-auth-divider"><span>OR USE ADMIN SECRET KEY</span></div>
  <form id="adminSecretForm" autocomplete="on">
   <label for="adminSecretKey" class="muted">32-digit admin secret key</label>
-  <input class="field" id="adminSecretKey" name="admin_secret" type="password" minlength="32" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your admin secret key" required>
+  <input class="field" id="adminSecretKey" name="admin_secret" type="password" minlength="32" maxlength="32" pattern="[0-9]{32}" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your 32-digit admin secret key" required>
   <button class="btn primary" id="adminSecretSubmit" type="submit" style="width:100%">Unlock Admin Dashboard</button>
  </form>
  <p class="muted" style="font-size:11px;margin-top:12px">The key is sent only to the PAYNEX staging Worker over HTTPS. It is never saved in browser storage or displayed in the dashboard.</p>

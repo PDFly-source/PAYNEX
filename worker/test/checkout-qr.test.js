@@ -22,5 +22,8 @@ test("merchant UPI profile API returns ownership state and dashboard can save it
   assert.match(worker,/upi_ownership_verified=0/);
   assert.match(dashboard,/id="powerUpiId"/);
   assert.match(dashboard,/id="powerUpiType"/);
+  assert.match(dashboard,/id="powerStaticQrPanel"/);
+  assert.match(dashboard,/new QRCode\(\$\("powerStaticQr"\),\{text:staticIntent/);
+  assert.match(dashboard,/profile\.public_collection_eligible/);
   assert.match(dashboard,/api\("\/api\/v1\/merchant\/upi"/);
 });

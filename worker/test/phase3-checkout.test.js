@@ -61,7 +61,9 @@ test("Phase 3 migration stores sessions, provider credentials and bounded unique
 test("unified checkout session API only creates pending direct-UPI transactions and SSE is capability-token protected", () => {
   assert.ok(worker.includes('url.pathname === "/api/checkout-sessions"'));
   assert.ok(worker.includes("status,method,verification_source,provider_code,provider_order_id,base_amount_minor,unique_paise_offset_minor"));
-  assert.ok(worker.includes("'pending','upi_intent','unverified'"));
+  assert.ok(worker.includes("const paymentMethod = paytmEnabled ? \"paytm_pg\" : \"upi_intent\""));
+  assert.ok(worker.includes("const verificationSource = paytmEnabled ? \"paytm_pg\" : \"unverified\""));
+  assert.ok(worker.includes("VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?)"));
   assert.ok(worker.includes('url.pathname.match(/^\\/api\\/checkout-sessions'));
   assert.ok(worker.includes('content-type":"text/event-stream'));
   assert.ok(worker.includes('secretMatches(await sha256(token),session.token_hash)'));

@@ -15,6 +15,8 @@ Base URL: your deployed PAYNEX Worker URL. All merchant routes require the heade
 | GET | /api/v1/provider-connections | List connection metadata; never returns credentials |
 | POST | /api/v1/routing-rules | Create amount/currency/rail routing rule |
 | GET | /api/v1/routing-rules | List merchant routing rules |
+| GET | /api/v1/reconciliation | List reconciliation batches |
+| GET | /api/v1/reconciliation/:id | Read a merchant-owned batch and its matched/unmatched rows |
 | POST | /api/v1/reconciliation/rows | Import up to 500 statement rows for exact-reference matching |
 | GET | /api/v1/saas/billing | Read SaaS billing profile and invoices |
 | GET | /api/admin/merchants/:id/reviews | Admin-only review records |

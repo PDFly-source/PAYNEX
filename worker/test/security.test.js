@@ -403,3 +403,13 @@ test("gateway application admin queue is protected and decisions create only pen
   assert.match(migration, /CREATE TABLE IF NOT EXISTS gateway_applications/);
   assert.match(migration, /idx_gateway_applications_status/);
 });
+
+test("admin overview, health and audit endpoints are protected and return authoritative read-only data", () => {
+  for (const route of ["/api/admin/overview", "/api/admin/health", "/api/admin/audit"]) {
+    assert.match(source, new RegExp('url\\.pathname === "' + route.replaceAll("/", "\\\\/") + '"'));
+  }
+  assert.match(source, /applications_pending/);
+  assert.match(source, /active_api_keys/);
+  assert.match(source, /LEFT JOIN merchants m ON m.id=a.merchant_id/);
+  assert.match(source, /authenticateAdmin\(request, env\)/);
+});

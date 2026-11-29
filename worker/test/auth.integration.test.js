@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import workerApp from "../src/index.js";
 
 const migration = await readFile(new URL("../migrations/0010_better_auth_core.sql", import.meta.url), "utf8");
 const auth = await readFile(new URL("../src/auth.js", import.meta.url), "utf8");
@@ -32,9 +31,9 @@ test("Worker mounts auth endpoints and gates merchant session access", () => {
   assert.match(worker, /status='active'/);
 });
 
-test("Dashboard exposes Google, email sign-in and password reset", () => {
+test("Merchant dashboard exposes Google, email sign-in and password reset", () => {
   for (const id of ["googleSignIn", "authEmail", "authPassword", "forgotPassword"]) {
-    assert.match(adminDashboard, new RegExp('id="' + id + '"'));
+    assert.match(dashboard, new RegExp('id="' + id + '"'));
   }
 });
 

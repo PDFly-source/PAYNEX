@@ -79,6 +79,21 @@ async function decryptSecret(value, masterKey) {
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
   return new TextDecoder().decode(plain);
 }
+function redactPublicConfig(value, depth = 0) {
+  if (depth > 4) return null;
+  if (Array.isArray(value)) return value.slice(0,50).map(item=>redactPublicConfig(item,depth+1));
+  if (value && typeof value === "object") {
+    const safe = {};
+    for (const [key,item] of Object.entries(value).slice(0,100)) {
+      if (/(secret|token|password|api.?key|private|credential|authorization|signature)/i.test(key)) continue;
+      safe[String(key).slice(0,80)] = redactPublicConfig(item,depth+1);
+    }
+    return safe;
+  }
+  if (typeof value === "string") return value.slice(0,500);
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+  return null;
+}
 async function signWebhook(secret, timestamp, body) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(timestamp + "." + body)));
@@ -1193,7 +1208,7 @@ export default {
           const id=makeId();
           try {
             await env.DB.prepare("INSERT INTO merchant_provider_connections (id,merchant_id,provider_code,rail_type,environment,status,credential_ciphertext,credential_key_version,public_config_json) VALUES (?,?,?,?,?,'pending_review',?,?,?)")
-              .bind(id,merchantId,provider,rail,environment,encrypted,encrypted ? "v1" : null,JSON.stringify(body.public_config && typeof body.public_config === "object" && !Array.isArray(body.public_config) ? body.public_config : {}).slice(0,4000)).run();
+              .bind(id,merchantId,provider,rail,environment,encrypted,encrypted ? "v1" : null,JSON.stringify(redactPublicConfig(body.public_config && typeof body.public_config === "object" && !Array.isArray(body.public_config) ? body.public_config : {})).slice(0,4000)).run();
           } catch { return json({error:"Provider connection already exists or could not be saved"},409,origin); }
           return json({id,provider_code:provider,rail_type:rail,environment,status:"pending_review",credentials_returned:false},201,origin);
         }

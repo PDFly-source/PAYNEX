@@ -72,3 +72,11 @@
 - **Not deployed:** migration 0011 and updated Worker bundle have not been applied to staging or production. No production database or payment flow has been changed. Staging deployment remains blocked until this older PR branch is reconciled with the separate admin/auth staging branch and its changes are tested together.
 
 - Hardened the legacy public payment-link checkout path: Direct UPI initiation now requires `upi_account_type='business'` and `upi_ownership_verified=1`; personal or unreviewed UPI profiles are rejected before creating a payment attempt. This closes the older checkout path as well as the newer V2 order/attempt path.
+
+## Phase A UPI address manager and dynamic QR
+
+- Added authenticated `GET /api/v1/merchant/upi` to return the merchant UPI profile and business-ownership eligibility; existing POST save continues to reset ownership approval on changes.
+- Added a Merchant Dashboard UPI address manager with account-type selection and public collection readiness status.
+- Added a locally vendored QRCode.js renderer (MIT license retained) and dynamic QR rendering in hosted checkout from the exact server-generated UPI intent. No external QR API/CDN is used.
+- Public payment-link initiation now fails closed unless the UPI account is a business account with approved ownership.
+- These changes are source/CI work only. Staging and production remain unchanged pending branch integration and controlled staging QA.

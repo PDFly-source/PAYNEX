@@ -276,3 +276,7 @@ CREATE TRIGGER IF NOT EXISTS billing_journal_lines_no_update
 BEFORE UPDATE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal lines are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS billing_journal_lines_no_delete
 BEFORE DELETE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal lines are immutable'); END;
+
+
+-- Phase 2 unique invoice payment reference guard.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_invoice_paid_reference ON billing_invoices(paid_reference) WHERE paid_reference IS NOT NULL;

@@ -176,3 +176,9 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - A QR scan or UPI app launch is not payment confirmation. Trusted bank/provider evidence or explicit merchant review after checking the bank statement remains required.
 
 - After business UPI ownership is approved, the Merchant Dashboard generates a static UPI QR (customer enters amount) and supports PNG download. Hosted checkout renders a separate dynamic transaction QR with exact amount/reference.
+
+## Provider adapter registry
+
+- External payment rails are selected only when a server-side adapter is registered for the merchant's exact provider code and rail.
+- Every adapter must implement create-payment, status fetch, webhook verification and refund operations.
+- The current registry is intentionally empty. Provider connection rows are metadata only and cannot activate an external payment rail. Do not add live provider credentials until official provider approval, documented contracts and end-to-end sandbox tests are complete.

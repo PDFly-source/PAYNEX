@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feat/provider-contract-hardening]
+    branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email]
 
 jobs:
   worker-tests:
@@ -19,5 +19,9 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Check Worker and auth syntax
+        run: |
+          node --check src/index.js
+          node --check src/auth.js
       - name: Run worker tests
         run: npm test

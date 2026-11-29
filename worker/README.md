@@ -157,3 +157,12 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - Current Cloudflare Worker bindings include `WEBHOOK_ENCRYPTION_KEY` but do not include `ADMIN_API_TOKEN` or `UPI_PROVIDER_WEBHOOK_SECRET`. Admin operations and bank/PSP auto-verification are therefore not enabled in the current deployment.
 - The provider contract supports settled payment events and full-refund settlement notifications. It does not create UPI credentials, bank connectivity, settlement accounts, NPCI membership, or a payment-aggregator licence. PAYNEX is the software orchestration layer; the bank/PSP/NPCI rails remain external.
 - UPI AutoPay mandates, automated recurring debit, partial refunds, chargebacks, bank-side refund initiation and merchant payout/settlement APIs are not implemented. Subscription renewal extends access only after a separate verified payment; it does not automatically debit the customer.
+
+## PAYNEX V2 merchant ledger
+
+- Apply the additive migration with `npm run db:migrate:v2-ledger:local` in local development, or `npm run db:migrate:v2-ledger:remote` only after confirming the configured D1 target, backup and release approval.
+- Merchant APIs: `GET /api/v1/ledger/journals` and `GET /api/v1/ledger/journals/:id`. Both require the owning merchant API key.
+- Verified Direct UPI bank-review attestations, authenticated settled partner webhook events and Paytm status-API confirmations post an immutable two-line balanced journal with evidence-source metadata and evidence hash.
+- A scheduled repair retries journal posting for verified transactions that have a persisted verified evidence hash but no journal yet.
+- The journal is an accounting mirror of money already credited to the merchant's own external account. It is not a wallet, custody account, pooled balance or settlement service.
+- The merchant dashboard shows journal history and debit/credit details after migration 0011 is applied.

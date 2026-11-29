@@ -350,21 +350,29 @@ async function recordCommissionAccrual(env, transactionId) {
 }
 
 async function generateCommissionInvoices(env, periodStart, periodEnd, dueDays = 7) {
-  const groups = await env.DB.prepare("SELECT merchant_id,currency,SUM(commission_amount_minor) AS total FROM commission_ledger WHERE status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) GROUP BY merchant_id,currency HAVING total>0").bind(periodStart,periodEnd).all();
+  const groups = await env.DB.prepare("SELECT merchant_id,currency FROM commission_ledger WHERE status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) GROUP BY merchant_id,currency").bind(periodStart,periodEnd).all();
   const generated=[];
   for (const group of groups.results||[]) {
+    const rows=await env.DB.prepare("SELECT id,commission_amount_minor FROM commission_ledger WHERE merchant_id=? AND currency=? AND status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) ORDER BY created_at,id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();
+    const items=rows.results||[];
+    const total=items.reduce((sum,item)=>sum+Number(item.commission_amount_minor||0),0);
+    if(!items.length || !Number.isSafeInteger(total) || total<1) continue;
     const invoiceId=makeId();
     const dueAt=new Date(Date.now()+dueDays*86400000).toISOString().slice(0,10);
-    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO billing_invoices (id,merchant_id,period_start,period_end,subtotal_minor,currency,status,due_at) VALUES (?,?,?,?,?,?,'open',?)").bind(invoiceId,group.merchant_id,periodStart,periodEnd,group.total,group.currency,dueAt).run();
-    if(inserted.meta?.changes!==1) continue;
-    const rows=await env.DB.prepare("SELECT id,commission_amount_minor FROM commission_ledger WHERE merchant_id=? AND currency=? AND status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) ORDER BY created_at,id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();
-    const statements=[];
-    for(const item of rows.results||[]){
-      statements.push(env.DB.prepare("INSERT OR IGNORE INTO billing_invoice_items (id,invoice_id,commission_ledger_id,amount_minor) VALUES (?,?,?,?)").bind(makeId(),invoiceId,item.id,item.commission_amount_minor));
-      statements.push(env.DB.prepare("UPDATE commission_ledger SET status='invoiced',updated_at=datetime('now') WHERE id=? AND status='pending'").bind(item.id));
+    const statements=[
+      env.DB.prepare("INSERT OR IGNORE INTO billing_invoices (id,merchant_id,period_start,period_end,subtotal_minor,currency,status,due_at) VALUES (?,?,?,?,?,?,'open',?)").bind(invoiceId,group.merchant_id,periodStart,periodEnd,total,group.currency,dueAt),
+      ...items.flatMap(item=>[
+        env.DB.prepare("INSERT INTO billing_invoice_items (id,invoice_id,commission_ledger_id,amount_minor) VALUES (?,?,?,?)").bind(makeId(),invoiceId,item.id,item.commission_amount_minor),
+        env.DB.prepare("UPDATE commission_ledger SET status='invoiced',updated_at=datetime('now') WHERE id=? AND status='pending'").bind(item.id)
+      ]),
+      env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,'system','billing.invoice_generated','billing_invoice',?,?)").bind(makeId(),invoiceId,JSON.stringify({merchant_id:group.merchant_id,period_start:periodStart,period_end:periodEnd,subtotal_minor:total,currency:group.currency}))
+    ];
+    try {
+      await env.DB.batch(statements);
+      generated.push({invoice_id:invoiceId,merchant_id:group.merchant_id,amount_minor:total,currency:group.currency});
+    } catch {
+      // A unique period invoice already exists or the batch failed; keep ledger entries pending for reconciliation.
     }
-    if(statements.length) await env.DB.batch(statements);
-    generated.push({invoice_id:invoiceId,merchant_id:group.merchant_id,amount_minor:group.total,currency:group.currency});
   }
   return generated;
 }

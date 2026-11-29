@@ -217,7 +217,7 @@ async function fulfillVerifiedTransaction(env, transactionId) {
  if (row.kind === "subscription" || row.kind === "membership") {
   const days=Number(row.duration_days||0);
   if(!Number.isInteger(days)||days<1||days>3660) throw new Error("Invalid subscription duration");
-  const renewalFilter="merchant_id=? AND offer_id=? AND status='active' AND datetime(expires_at)>datetime('now') AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))";
+  const renewalFilter="merchant_id=? AND offer_id=? AND status='active' AND expires_at>datetime('now') AND ((? IS NOT NULL AND customer_ref=?) OR (? IS NOT NULL AND lower(customer_email)=lower(?)))";
   const renewalArgs=[row.merchant_id,row.offer_id,row.customer_ref,row.customer_ref,row.customer_email,row.customer_email];
   statements.push(env.DB.prepare("INSERT OR IGNORE INTO subscriptions (id,merchant_id,offer_id,transaction_id,customer_ref,customer_email,status,starts_at,expires_at) SELECT ?,?,?,?,?,?,'active',COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions WHERE "+renewalFilter+"),datetime('now')),'+' || ? || ' days')").bind(makeId(),row.merchant_id,row.offer_id,transactionId,row.customer_ref,row.customer_email,...renewalArgs,...renewalArgs,days));
  }
@@ -1453,7 +1453,7 @@ export default {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
         const subscriptionId = url.pathname.split("/")[4];
-        const result = await env.DB.prepare("UPDATE subscriptions SET status='cancelled' WHERE id=? AND merchant_id=? AND status='active' AND datetime(expires_at)>datetime('now')").bind(subscriptionId,merchantId).run();
+        const result = await env.DB.prepare("UPDATE subscriptions SET status='cancelled' WHERE id=? AND merchant_id=? AND status='active' AND expires_at>datetime('now')").bind(subscriptionId,merchantId).run();
         if (!result.meta?.changes) return json({error:"Active subscription not found"},404,origin);
         await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id) VALUES (?,?,?,'subscription',?)").bind(makeId(),merchantId,"subscription.cancelled",subscriptionId).run();
         return json({id:subscriptionId,status:"cancelled"},200,origin);
@@ -1464,7 +1464,7 @@ export default {
         const customerRef = String(url.searchParams.get("customer_ref") || "").trim().slice(0,120);
         const customerEmail = String(url.searchParams.get("customer_email") || "").trim().slice(0,254);
         if (!customerRef && !customerEmail) return json({error:"customer_ref or customer_email is required"},400,origin);
-        const clauses = ["merchant_id=?","status='active'","datetime(expires_at)>datetime('now')"];
+        const clauses = ["merchant_id=?","status='active'","expires_at>datetime('now')"];
         const binds = [merchantId];
         const identity = [];
         if (customerRef) { identity.push("customer_ref=?"); binds.push(customerRef); }

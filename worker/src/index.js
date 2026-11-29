@@ -715,6 +715,36 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'refund',?,?)").bind(makeId(),refund.merchant_id,"refund."+action,refundId,JSON.stringify({reason:reason || null})).run();
           return json({id:refundId,status:next,provider_execution_required:action==="approve"},200,origin);
         }
+        if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings") {
+          const settings = await env.DB.prepare("SELECT settlement_model,commission_basis_points,commission_collection_mode,provider_split_approved,provider_name,provider_approval_reference,updated_by,updated_at FROM platform_commercial_settings WHERE id=1").first();
+          return json({ settings: settings || { settlement_model:"direct_merchant",commission_basis_points:0,commission_collection_mode:"disabled",provider_split_approved:0,provider_name:null,provider_approval_reference:null }, safety: { live_collection_enabled:false, note:"A configured rate is not permission to collect. Provider split remains unavailable until an approved provider integration is implemented and independently verified." } },200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings/preview") {
+          const amountMinor = Number(url.searchParams.get("amount_minor"));
+          const rate = Number(url.searchParams.get("commission_basis_points") || 0);
+          if (!Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 10000000000 || ![0,100,200].includes(rate)) return json({error:"Provide a valid amount_minor and commission_basis_points of 0, 100 or 200"},400,origin);
+          const feeMinor = Math.floor((amountMinor * rate + 5000) / 10000);
+          return json({gross_amount_minor:amountMinor,commission_basis_points:rate,estimated_fee_minor:feeMinor,merchant_gross_settlement_minor:amountMinor,collection_status:"preview_only",money_moved:false,note:"Preview only. The merchant still receives the full gross amount in the current direct-settlement mode; no customer surcharge or deduction is applied."},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/commercial-settings") {
+          const body = await request.json().catch(()=>({}));
+          const settlement = String(body.settlement_model || "direct_merchant");
+          const rate = Number(body.commission_basis_points ?? 0);
+          const mode = String(body.commission_collection_mode || "disabled");
+          const providerName = String(body.provider_name || "").trim().slice(0,100) || null;
+          const approvalRef = String(body.provider_approval_reference || "").trim().slice(0,200) || null;
+          const approved = body.provider_split_approved === true;
+          if (!["direct_merchant","platform_managed"].includes(settlement) || ![0,100,200].includes(rate) || !["disabled","provider_split","separate_invoice"].includes(mode)) return json({error:"Invalid commercial settings"},400,origin);
+          if (mode==="provider_split" && (!approved || !providerName || !approvalRef)) return json({error:"Provider split is locked. Record explicit provider approval, provider name and approval reference first."},409,origin);
+          if (mode!=="disabled" && rate===0) return json({error:"A non-zero commission rate is required for a collection mode"},400,origin);
+          if (settlement==="platform_managed") return json({error:"Platform-managed settlement is not enabled. Obtain the required authorised PA/provider arrangement and compliance review first; direct merchant settlement remains the supported default."},409,origin);
+          await env.DB.prepare("UPDATE platform_commercial_settings SET settlement_model=?,commission_basis_points=?,commission_collection_mode=?,provider_split_approved=?,provider_name=?,provider_approval_reference=?,updated_by=?,updated_at=datetime('now') WHERE id=1")
+            .bind(settlement,rate,mode,approved?1:0,providerName,approvalRef,adminAuth.email).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'platform_settings','commercial',?)")
+            .bind(makeId(),adminAuth.email,"commercial_settings.updated",JSON.stringify({settlement_model:settlement,commission_basis_points:rate,commission_collection_mode:mode,provider_split_approved:approved,provider_name:providerName,provider_approval_reference:approvalRef})).run();
+          const settings = await env.DB.prepare("SELECT settlement_model,commission_basis_points,commission_collection_mode,provider_split_approved,provider_name,provider_approval_reference,updated_by,updated_at FROM platform_commercial_settings WHERE id=1").first();
+          return json({settings,live_collection_enabled:false,note:"Settings saved. Live commission collection is still disabled until a matching provider adapter, signed settlement evidence and end-to-end tests are implemented."},200,origin);
+        }
         return json({ error: "Admin route not found" }, 404, origin);
       }
 

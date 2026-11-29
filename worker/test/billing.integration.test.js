@@ -9,10 +9,10 @@ test("billing migration defines invoice, item and chained double-entry journal t
   for (const table of ["billing_invoices","billing_invoice_items","billing_journal_state","billing_journal_entries","billing_journal_lines"]) {
     assert.match(migration, new RegExp("CREATE TABLE IF NOT EXISTS " + table + "\\b"));
   }
-  assert.match(migration, /UNIQUE\\(merchant_id,period_start,period_end,currency\\)/);
+  assert.ok(migration.includes("UNIQUE(merchant_id,period_start,period_end,currency)"));
   assert.match(migration, /previous_hash TEXT NOT NULL UNIQUE/);
   assert.match(migration, /entry_hash TEXT NOT NULL UNIQUE/);
-  assert.match(migration, /CHECK\\(\\(debit_minor > 0 AND credit_minor = 0\\) OR \\(credit_minor > 0 AND debit_minor = 0\\)\\)/);
+  assert.ok(migration.includes("CHECK((debit_minor > 0 AND credit_minor = 0) OR (credit_minor > 0 AND debit_minor = 0))"));
 });
 
 test("only verified payments in separate-invoice mode accrue commission", () => {

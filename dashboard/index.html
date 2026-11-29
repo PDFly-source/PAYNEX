@@ -20,11 +20,22 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  <div class="top-actions"><span class="pill">SECURE SESSION · KEY NOT SAVED</span><button class="btn" id="logout" disabled>Disconnect</button></div>
 </header>
 <section id="login" class="login">
- <div class="eyebrow">MERCHANT ACCESS</div><h2>Connect your PAYNEX account</h2>
- <p>Enter your merchant API key to load your private dashboard. Your key stays in this browser tab's memory and is never saved to local storage.</p>
- <label for="apiKey">Merchant API key</label><input class="field" id="apiKey" type="password" autocomplete="off" placeholder="Paste your PAYNEX API key">
- <button class="btn primary" id="connect">Connect securely</button><div class="error" id="loginError"></div>
- <p class="muted">API endpoint: same-origin PAYNEX Worker. Never share this key or paste it into an untrusted device.</p>
+ <div class="eyebrow">PAYNEX ACCOUNT ACCESS</div><h2>Welcome to PAYNEX</h2>
+ <p>Sign in with Google or your verified email address. Dashboard access is available only when your verified email matches an active PAYNEX merchant account.</p>
+ <button class="btn" id="googleSignIn" type="button">Continue with Google</button>
+ <div style="display:flex;align-items:center;gap:10px;margin:16px 0;color:var(--muted);font-size:12px"><span style="height:1px;background:var(--line);flex:1"></span>OR EMAIL<span style="height:1px;background:var(--line);flex:1"></span></div>
+ <div id="authMode" class="muted" style="font-size:12px">Create an account</div>
+ <label for="authName">Name</label><input class="field" id="authName" maxlength="100" autocomplete="name" placeholder="Your name">
+ <label for="authEmail">Email address</label><input class="field" id="authEmail" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com">
+ <label for="authPassword">Password</label><input class="field" id="authPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters">
+ <button class="btn primary" id="emailAuth" type="button">Create account</button>
+ <button class="btn" id="toggleAuth" type="button" style="width:100%;margin-top:8px">Already have an account? Sign in</button>
+ <div class="error" id="loginError"></div>
+ <div style="height:1px;background:var(--line);margin:18px 0"></div>
+ <details><summary class="muted" style="cursor:pointer">Existing merchant API key</summary>
+  <label for="apiKey">Merchant API key</label><input class="field" id="apiKey" type="password" autocomplete="off" placeholder="Paste your PAYNEX API key">
+  <button class="btn" id="connect" type="button" style="width:100%;margin-top:10px">Connect with API key</button>
+ </details>
 </section>
 <div id="app" class="layout hidden">
  <aside class="side">
@@ -122,7 +133,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
 </div>
 <script>
 (()=> {
- let apiKey="",offset=0,totalRows=0,limit=25;
+ let apiKey="",offset=0,totalRows=0,limit=25,authMode="signup";
  const $=id=>document.getElementById(id);
  const fmt=n=>Number(n||0).toLocaleString("en-IN");
  const money=(minor,currency)=>{try{const digits=new Intl.NumberFormat("en",{style:"currency",currency}).resolvedOptions().maximumFractionDigits;return new Intl.NumberFormat("en-IN",{style:"currency",currency,minimumFractionDigits:digits,maximumFractionDigits:digits}).format(Number(minor||0)/Math.pow(10,digits));}catch{return currency+" "+fmt(minor)+" minor units";}};
@@ -280,17 +291,77 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ async function enterDashboard(){
+  $("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;
+  await load();
+ }
  async function connect(){
   apiKey=$("apiKey").value.trim();
   if(!apiKey){error("loginError","Enter your merchant API key.");return}
   $("connect").disabled=true;$("connect").textContent="Connecting…";error("loginError","");
-  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();}
+  try{await api("/api/v1/summary");$("apiKey").value="";await enterDashboard();}
   catch(e){apiKey="";error("loginError",e.message)}
-  finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
+  finally{$("connect").disabled=false;$("connect").textContent="Connect with API key"}
+ }
+ async function authRequest(path,payload){
+  const response=await fetch("/api/auth/"+path,{method:"POST",headers:{"content-type":"application/json","accept":"application/json"},credentials:"same-origin",body:JSON.stringify(payload)});
+  const data=await response.json().catch(()=>({message:"Invalid authentication response"}));
+  if(!response.ok)throw new Error(data.message||data.error||"Authentication failed");
+  return data;
+ }
+ async function emailAuth(){
+  const email=$("authEmail").value.trim(),password=$("authPassword").value,name=$("authName").value.trim();
+  if(!email||!password){error("loginError","Enter your email address and password.");return}
+  if(password.length<8){error("loginError","Password must be at least 8 characters.");return}
+  $("emailAuth").disabled=true;error("loginError","");
+  try{
+   if(authMode==="signup"){
+    if(!name){error("loginError","Enter your name to create an account.");return}
+    await authRequest("sign-up/email",{name,email,password});
+    error("loginError","Account created. Check your email for the verification link, then sign in.");
+   }else{
+    await authRequest("sign-in/email",{email,password});
+    await enterDashboard();
+   }
+  }catch(e){error("loginError",e.message)}
+  finally{$("emailAuth").disabled=false}
+ }
+ async function googleSignIn(){
+  error("loginError","");
+  try{
+   await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/"});
+   // Better Auth responds with a provider authorization URL for browser redirect.
+   const response=await fetch("/api/auth/get-session",{credentials:"same-origin"});
+   if(response.ok)await enterDashboard();
+  }catch(e){error("loginError",e.message)}
+ }
+ async function checkExistingSession(){
+  try{
+   const response=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)return;
+   const session=await response.json();
+   if(session?.user?.email)await enterDashboard();
+  }catch{}
  }
  $("connect").addEventListener("click",connect);
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
- $("logout").addEventListener("click",()=>{apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";});
+ $("emailAuth").addEventListener("click",emailAuth);
+ $("googleSignIn").addEventListener("click",googleSignIn);
+ $("toggleAuth").addEventListener("click",()=>{
+  authMode=authMode==="signup"?"signin":"signup";
+  $("authName").classList.toggle("hidden",authMode==="signin");
+  $("authName").previousElementSibling.classList.toggle("hidden",authMode==="signin");
+  $("authPassword").autocomplete=authMode==="signup"?"new-password":"current-password";
+  $("authMode").textContent=authMode==="signup"?"Create an account":"Sign in to your account";
+  $("emailAuth").textContent=authMode==="signup"?"Create account":"Sign in";
+  $("toggleAuth").textContent=authMode==="signup"?"Already have an account? Sign in":"New to PAYNEX? Create account";
+  error("loginError","");
+ });
+ $("logout").addEventListener("click",async()=>{
+  try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"});}catch{}
+  apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";
+ });
+ checkExistingSession();
  $("refresh").addEventListener("click",load);
  $("loadLinks").addEventListener("click",load);
  $("refreshKeys").addEventListener("click",load);

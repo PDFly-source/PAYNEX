@@ -57,8 +57,8 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 @media(max-width:760px){.admin-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.audit-event{grid-template-columns:1fr}}
 
 /* Old PAYNEX workspace shell: sidebar, topbar, spacing and responsive drawer */
-.admin-shell{max-width:none!important;min-height:100vh;padding:0 34px 70px 306px!important;margin:0;background:radial-gradient(ellipse at 85% -10%,#203d5b55 0,transparent 36%),#08111e}
-.admin-sidebar{position:fixed;z-index:50;inset:0 auto 0 0;width:272px;padding:25px 16px 18px;background:linear-gradient(180deg,#0b1726f5,#081321f8);border-right:1px solid #9db3cc20;backdrop-filter:blur(18px);display:flex;flex-direction:column;overflow:auto}
+.admin-shell{max-width:none!important;min-height:100vh;padding:0 34px 70px!important;margin:0;background:radial-gradient(ellipse at 85% -10%,#203d5b55 0,transparent 36%),#08111e}
+.admin-shell.admin-authenticated{padding:0 34px 70px 306px!important}\n.admin-sidebar{position:fixed;z-index:50;inset:0 auto 0 0;width:272px;padding:25px 16px 18px;background:linear-gradient(180deg,#0b1726f5,#081321f8);border-right:1px solid #9db3cc20;backdrop-filter:blur(18px);display:flex;flex-direction:column;overflow:auto}
 .admin-side-brand{display:flex;align-items:center;gap:11px;padding:0 9px 29px;color:#f3f7fc;letter-spacing:.12em;font-weight:850}
 .admin-side-brand .mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#b8f477,#77c8ff);color:#132315;display:grid;place-items:center;font-size:21px;box-shadow:0 7px 24px #b8f47726}
 .admin-side-brand small{display:block;color:#8ca1b9;font-size:9px;letter-spacing:.18em;margin-top:4px}
@@ -71,7 +71,7 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 .admin-nav a>span{white-space:nowrap}
 .admin-sidebar-foot{margin-top:auto;padding:18px 9px 0}
 .admin-secure{display:block;padding:10px;border:1px solid #b8f47720;border-radius:10px;background:#b8f47709;color:#b8f477;font-size:9px}
-.admin-shell>.top{top:0;margin:0 -34px 0 -306px;padding:14px 34px 14px 306px;min-height:76px}
+.admin-shell>.top{top:0;margin:0 -34px;padding:14px 34px;min-height:76px}\n.admin-shell.admin-authenticated>.top{margin:0 -34px 0 -306px;padding:14px 34px 14px 306px}
 .admin-top-actions{display:flex;align-items:center;gap:9px}
 .admin-session-chip{font-size:9px;color:#b8f477;border:1px solid #b8f47722;border-radius:30px;padding:9px 12px;background:#b8f47709}
 .admin-top-actions .btn{min-height:38px}
@@ -80,7 +80,7 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 .admin-drawer-scrim,.admin-mobile-menu{display:none}
 #adminOverview,#applicationPanel,#legacyImportPanel,#merchantPanel,#refundPanel,#verificationPanel,#auditPanel,#healthPanel,#gatewayPanel,#accessPanel{scroll-margin-top:100px}
 @media(max-width:900px){
- .admin-shell{padding:0 16px 55px!important}
+ .admin-shell{padding:0 16px 55px!important}.admin-shell.admin-authenticated{padding:0 16px 55px!important}
  .admin-sidebar{transform:translateX(-105%);transition:transform .25s ease;box-shadow:0 22px 70px #0008}
  .admin-sidebar.drawer-open{transform:translateX(0)}
  .admin-drawer-scrim{position:fixed;inset:0;z-index:45;border:0;background:#020711b8;backdrop-filter:blur(3px)}
@@ -258,7 +258,7 @@ async function decideApplication(button){
 async function api(path,options={}){const r=await fetch(path,{...options,credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},cache:"no-store"});const data=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw Error(data.error||"Request failed");return data}
 async function authRequest(path,payload){const r=await fetch("/api/auth/"+path,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});const data=await r.json().catch(()=>({message:"Invalid authentication response"}));if(!r.ok)throw Error(data.message||data.error||"Authentication failed");return data}
 async function beginAdminGoogleSignIn(){const b=$("googleAdminSignIn");b.disabled=true;$("loginError").textContent="";try{const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/admin"});if(!result.url)throw new Error("Google authorization URL was not returned");location.assign(result.url)}catch(e){$("loginError").textContent=e.message;b.disabled=false}}
-async function verifyAdminSession(){try{const r=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error("Could not verify sign-in session");const session=await r.json();if(!session?.user?.email) return;await api("/api/admin/merchants?status=pending");await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");$("disconnect").classList.remove("hidden")}catch(e){$("loginError").textContent=e.message}}
+async function verifyAdminSession(){try{const r=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error("Could not verify sign-in session");const session=await r.json();if(!session?.user?.email) return;await api("/api/admin/merchants?status=pending");await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden")}catch(e){$("loginError").textContent=e.message}}
 
 
 let caseStatus="open";
@@ -315,7 +315,7 @@ async function load(){ $("appError").textContent="";try{const [data,refundData]=
 async function decideRefund(b){const action=b.dataset.refundAction;const reason=prompt(action==="approve"?"Approval note (optional):":"Reason for rejecting this refund:");if(action==="reject"&&!reason?.trim())return;b.disabled=true;try{const result=await api("/api/admin/refunds/"+b.dataset.id+"/"+action,{method:"POST",body:JSON.stringify({reason:reason||""})});alert(result.status==="approved_waiting_provider"?"Approved. No money has moved; wait for authorised partner settlement.":"Refund request rejected.");await load()}catch(e){$("appError").textContent=e.message;b.disabled=false}}
 async function change(b){const action=b.dataset.action;if(!confirm(action==="approve"?"Approve this merchant and issue a new API key? Verify KYC and business ownership first.":action+" this merchant?"))return;b.disabled=true;try{const result=await api("/api/admin/merchants/"+b.dataset.id+"/"+action,{method:"POST"});if(result.api_key){$("issuedKey").textContent=result.api_key;$("keyNotice").classList.remove("hidden")}await load()}catch(e){$("appError").textContent=e.message;b.disabled=false}}
 $("googleAdminSignIn").addEventListener("click",beginAdminGoogleSignIn);
-$("disconnect").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}finally{$("app").classList.add("hidden");$("login").classList.remove("hidden");$("disconnect").classList.add("hidden");$("keyNotice").classList.add("hidden");$("issuedKey").textContent=""}});
+$("disconnect").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}finally{$("app").classList.add("hidden");document.querySelector(".admin-shell")?.classList.remove("admin-authenticated");$("login").classList.remove("hidden");$("disconnect").classList.add("hidden");$("keyNotice").classList.add("hidden");$("issuedKey").textContent=""}});
 verifyAdminSession();
 $("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]));$("importLegacyApplications").addEventListener("click",importLegacyApplications);document.querySelectorAll("[data-app-status]").forEach(b=>b.addEventListener("click",()=>{applicationStatus=b.dataset.appStatus;document.querySelectorAll("[data-app-status]").forEach(x=>x.classList.toggle("active",x===b));loadApplications()}));$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("refreshAudit").addEventListener("click",loadAudit);$("exportReport").addEventListener("click",downloadAdminReport);$("refreshHealth").addEventListener("click",loadHealth);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 document.querySelectorAll("[data-status]").forEach(b=>b.addEventListener("click",()=>{status=b.dataset.status;document.querySelectorAll("[data-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));

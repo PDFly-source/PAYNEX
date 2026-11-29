@@ -1,5 +1,7 @@
 import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackFields } from "./providers/paytm.js";
 import { buildUpiIntent } from "./providers/upi-intent.js";
+import { createCheckoutSessionToken, chooseUniquePaiseOffset, buildCheckoutStatusPayload, TERMINAL_CHECKOUT_STATES } from "./checkout-session.js";
+import { getPaymentAdapter } from "./providers/registry.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
 import { createPaynexAuth } from "./auth.js";
@@ -1123,6 +1125,135 @@ export default {
           }
         }
         return json(responseBody, 201, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/checkout-sessions") {
+        const body = await request.json().catch(() => ({}));
+        const linkId = String(body.payment_link_id || "");
+        if (!/^[a-f0-9]{32}$/i.test(linkId)) return json({ error: "A valid payment_link_id is required" }, 400, origin);
+        const row = await env.DB.prepare("SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name,o.id AS offer_id FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id AND o.status='active' WHERE p.id=? AND p.status='active' AND m.status='active'")
+          .bind(linkId).first();
+        if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
+        if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
+        if (row.currency !== "INR") return json({ error: "Unified checkout session currently supports direct UPI in INR; use the existing provider checkout for other currencies." }, 409, origin);
+        if (!row.upi_id) return json({ error: "Merchant has no direct UPI profile configured. Use an enabled official provider checkout." }, 409, origin);
+        const customerRef = String(body.customer_ref || "").trim().slice(0,120) || null;
+        const customerEmail = String(body.customer_email || "").trim().slice(0,254) || null;
+        if (customerEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
+        const transactionId = makeId();
+        const preferences = await env.DB.prepare("SELECT unique_paise_enabled,max_offset_paise FROM merchant_checkout_preferences WHERE merchant_id=?").bind(row.merchant_id).first();
+        let offset = 0;
+        if (preferences?.unique_paise_enabled === 1) {
+          await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE expires_at<=datetime('now')").run();
+          const occupiedRows = await env.DB.prepare("SELECT offset_paise FROM merchant_unique_paise_slots WHERE merchant_id=? AND base_amount_minor=? AND expires_at>datetime('now')").bind(row.merchant_id,row.amount_minor).all();
+          offset = chooseUniquePaiseOffset({ occupiedOffsets:(occupiedRows.results||[]).map(x=>x.offset_paise),maxOffsetPaise:Number(preferences.max_offset_paise||3) });
+          if (offset === null) return json({ error:"No unique-paise amount is currently available for this base amount. Retry later or disable the optional offset.", code:"UNIQUE_PAISE_CAPACITY" },409,origin);
+          try {
+            await env.DB.prepare("INSERT INTO merchant_unique_paise_slots (merchant_id,base_amount_minor,offset_paise,transaction_id,expires_at) VALUES (?,?,?,?,datetime('now','+15 minutes'))").bind(row.merchant_id,row.amount_minor,offset,transactionId).run();
+          } catch {
+            return json({ error:"A concurrent checkout reserved this unique-paise amount. Retry safely.",code:"UNIQUE_PAISE_RACE" },409,origin);
+          }
+        }
+        const payableAmount = Number(row.amount_minor) + offset;
+        if (!Number.isSafeInteger(payableAmount) || payableAmount > 100000000) return json({ error:"Payable amount exceeds supported UPI limit" },400,origin);
+        let upiIntent;
+        try { upiIntent = buildUpiIntent({ upiId:row.upi_id,payeeName:row.business_name,amountMinor:payableAmount,currency:row.currency,transactionId }); }
+        catch { return json({ error:"Merchant UPI details are invalid; contact the merchant." },503,origin); }
+        const sessionId = makeId();
+        const sessionToken = createCheckoutSessionToken();
+        const tokenHash = await sha256(sessionToken);
+        const expiresAt = new Date(Date.now()+30*60*1000).toISOString();
+        const statements = [
+          env.DB.prepare("INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,base_amount_minor,unique_paise_offset_minor) VALUES (?,?,?,?,?,'pending','upi_intent','unverified',?,?)").bind(transactionId,row.merchant_id,row.id,payableAmount,row.currency,row.amount_minor,offset),
+          env.DB.prepare("INSERT INTO checkout_sessions (id,transaction_id,merchant_id,token_hash,expires_at) VALUES (?,?,?,?,?)").bind(sessionId,transactionId,row.merchant_id,tokenHash,expiresAt)
+        ];
+        if (row.offer_id) statements.push(env.DB.prepare("INSERT OR IGNORE INTO payment_fulfillments (transaction_id,merchant_id,offer_id,customer_ref,customer_email,status) VALUES (?,?,?,?,?,'pending')").bind(transactionId,row.merchant_id,row.offer_id,customerRef,customerEmail));
+        try { await env.DB.batch(statements); }
+        catch {
+          await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
+          return json({ error:"Could not create checkout session. No payment was initiated." },503,origin);
+        }
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'checkout_session',?,?)").bind(makeId(),row.merchant_id,"checkout_session.created",sessionId,JSON.stringify({transaction_id:transactionId,base_amount_minor:row.amount_minor,amount_minor:payableAmount,unique_paise_offset_minor:offset})).run();
+        return json({
+          transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:offset,currency:row.currency,upi_intent:upiIntent,
+          checkout_session:{id:sessionId,token:sessionToken,expires_at:expiresAt,events_url:"/api/checkout-sessions/"+sessionId+"/events"},
+          message:"UPI intent is not payment confirmation. Status remains pending until an authorised bank/provider confirms the transaction."
+        },201,origin);
+      }
+      const checkoutEventsMatch = url.pathname.match(/^\\/api\\/checkout-sessions\\/([0-9a-f-]{36})\\/events$/i);
+      if (request.method === "GET" && checkoutEventsMatch) {
+        const sessionId = checkoutEventsMatch[1];
+        const token = String(url.searchParams.get("token") || "");
+        if (!/^[a-f0-9]{64}$/.test(token)) return json({error:"A valid checkout session token is required"},401,origin);
+        const session = await env.DB.prepare("SELECT id,transaction_id,merchant_id,token_hash,expires_at FROM checkout_sessions WHERE id=?").bind(sessionId).first();
+        if (!session || Date.parse(session.expires_at+"Z") <= Date.now() || !await secretMatches(await sha256(token),session.token_hash)) return json({error:"Checkout session is invalid or expired"},401,origin);
+        const encoder = new TextEncoder();
+        let closed = false;
+        const stream = new ReadableStream({
+          start(controller) {
+            const send = (event,data) => controller.enqueue(encoder.encode("event: "+event+"\\ndata: "+JSON.stringify(data)+"\\n\\n"));
+            const heartbeat = () => controller.enqueue(encoder.encode(": keep-alive\\n\\n"));
+            const run = async () => {
+              const started = Date.now();
+              let last = "";
+              try {
+                while (!closed && Date.now()-started < 25000 && Date.parse(session.expires_at+"Z") > Date.now()) {
+                  const row = await env.DB.prepare("SELECT t.id,t.status,t.amount_minor,t.currency,t.verified_at,f.status AS fulfillment_status,s.expires_at AS subscription_expires_at FROM transactions t LEFT JOIN payment_fulfillments f ON f.transaction_id=t.id LEFT JOIN subscriptions s ON s.transaction_id=t.id WHERE t.id=? AND t.merchant_id=?").bind(session.transaction_id,session.merchant_id).first();
+                  if (!row) { send("error",{error:"Checkout transaction not found"}); break; }
+                  const payload = buildCheckoutStatusPayload(row);
+                  const signature = JSON.stringify(payload);
+                  if (signature !== last) { send("status",payload); last = signature; }
+                  if (TERMINAL_CHECKOUT_STATES.includes(row.status)) break;
+                  heartbeat();
+                  await new Promise(resolve => setTimeout(resolve,2000));
+                }
+                if (!closed) send("stream_end",{reconnect:true});
+              } catch { if (!closed) send("error",{error:"Status stream temporarily unavailable"}); }
+              finally { if (!closed) { closed=true; controller.close(); } }
+            };
+            run();
+          },
+          cancel() { closed = true; }
+        });
+        return new Response(stream,{status:200,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no","access-control-allow-origin":origin,"vary":"Origin"}});
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/merchant/checkout-preferences") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const row = await env.DB.prepare("SELECT unique_paise_enabled,max_offset_paise,updated_at FROM merchant_checkout_preferences WHERE merchant_id=?").bind(merchantId).first();
+        return json({unique_paise_enabled:Boolean(row?.unique_paise_enabled),max_offset_paise:Number(row?.max_offset_paise||3),updated_at:row?.updated_at||null},200,origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/merchant/checkout-preferences") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const body = await request.json().catch(()=>({}));
+        const enabled = body.unique_paise_enabled === true;
+        const maxOffset = Number(body.max_offset_paise ?? 3);
+        if (!Number.isInteger(maxOffset) || maxOffset < 1 || maxOffset > 9) return json({error:"max_offset_paise must be an integer from 1 to 9"},400,origin);
+        await env.DB.prepare("INSERT INTO merchant_checkout_preferences (merchant_id,unique_paise_enabled,max_offset_paise,updated_at) VALUES (?,?,?,datetime('now')) ON CONFLICT(merchant_id) DO UPDATE SET unique_paise_enabled=excluded.unique_paise_enabled,max_offset_paise=excluded.max_offset_paise,updated_at=datetime('now')").bind(merchantId,enabled?1:0,maxOffset).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant_checkout_preferences',?,?)").bind(makeId(),merchantId,"checkout_preferences.updated",merchantId,JSON.stringify({unique_paise_enabled:enabled,max_offset_paise:maxOffset})).run();
+        return json({unique_paise_enabled:enabled,max_offset_paise:maxOffset},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/merchant/provider-connections") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows = await env.DB.prepare("SELECT id,provider_code,public_config_json,status,created_at,updated_at FROM merchant_provider_connections WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
+        return json({connections:rows.results||[],note:"Credentials are never returned. Pending-review connections are not used for checkout."},200,origin);
+      }
+      if (request.method === "POST" && url.pathname === "/api/v1/merchant/provider-connections") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Unauthorised"},401,origin);
+        const body = await request.json().catch(()=>({}));
+        const providerCode = String(body.provider_code||"").toLowerCase();
+        const adapter = getPaymentAdapter(providerCode);
+        const credentials = body.credentials && typeof body.credentials === "object" && !Array.isArray(body.credentials) ? body.credentials : null;
+        const credentialText = credentials ? JSON.stringify(credentials) : "";
+        if (!adapter || !credentials || credentialText.length < 8 || credentialText.length > 12000) return json({error:"Supported provider_code and credentials object (8–12000 characters) are required"},400,origin);
+        if (!env.WEBHOOK_ENCRYPTION_KEY) return json({error:"Credential encryption is unavailable; connection was not saved"},503,origin);
+        const encrypted = await encryptSecret(credentialText,env.WEBHOOK_ENCRYPTION_KEY);
+        const connectionId = makeId();
+        await env.DB.prepare("INSERT INTO merchant_provider_connections (id,merchant_id,provider_code,credentials_encrypted,public_config_json,status) VALUES (?,?,?,?,?,'pending_review') ON CONFLICT(merchant_id,provider_code) DO UPDATE SET credentials_encrypted=excluded.credentials_encrypted,public_config_json=excluded.public_config_json,status='pending_review',updated_at=datetime('now')").bind(connectionId,merchantId,providerCode,encrypted,JSON.stringify({capabilities:adapter.capabilities,adapter_status:adapter.adapter_status,checkout_enabled:false})).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'provider_connection',?,?)").bind(makeId(),merchantId,"provider_connection.submitted",connectionId,JSON.stringify({provider_code:providerCode,status:"pending_review"})).run();
+        return json({provider_code:providerCode,status:"pending_review",checkout_enabled:false,adapter_status:adapter.adapter_status,note:"Credentials encrypted at rest and not returned. This adapter is not yet live; official provider onboarding and signed verification integration are required."},202,origin);
       }
       if (request.method === "GET" && url.pathname === "/api/v1/merchant/upi") {
         const merchantId = await authenticate(request, env);

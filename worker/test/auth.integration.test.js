@@ -7,6 +7,7 @@ const migration = await readFile(new URL("../migrations/0010_better_auth_core.sq
 const auth = await readFile(new URL("../src/auth.js", import.meta.url), "utf8");
 const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
+const adminDashboard = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
 
 test("Better Auth migration creates core identity and session tables", () => {
   for (const table of ["user", "session", "account", "verification"]) {
@@ -33,7 +34,7 @@ test("Worker mounts auth endpoints and gates merchant session access", () => {
 
 test("Dashboard exposes Google, email sign-in and password reset", () => {
   for (const id of ["googleSignIn", "authEmail", "authPassword", "forgotPassword"]) {
-    assert.match(dashboard, new RegExp('id="' + id + '"'));
+    assert.match(adminDashboard, new RegExp('id="' + id + '"'));
   }
 });
 
@@ -79,7 +80,7 @@ test("admin secret key login issues an HttpOnly Secure SameSite=Strict session a
   assert.match(cookieHeader, /SameSite=Strict/);
   assert.doesNotMatch(cookieHeader, new RegExp(secret));
   const cookie = cookieHeader.split(";")[0];
-  const session = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/session", {
+  const session = await workerApp.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/session", {
     headers: { cookie }
   }), env, {});
   assert.equal(session.status, 200);
@@ -103,7 +104,7 @@ test("admin secret key login rejects wrong keys and cross-origin requests", asyn
 });
 
 test("admin secret-key session is cleared by the same-origin logout endpoint", async () => {
-  const env = adminAuthEnv("PAYNEX-test-admin-secret-key-0123456789");
+  const env = adminAuthEnv("12345678901234567890123456789012");
   const logout = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-logout", {
     method: "POST",
     headers: { origin: "https://paynex-api-v2-staging.sbn50088.workers.dev" }
@@ -133,8 +134,8 @@ test("admin portal offers both Google and secret-key login without browser key s
   for (const id of ["googleAdminSignIn", "adminSecretForm", "adminSecretKey", "adminSecretSubmit"]) {
     assert.match(dashboard, new RegExp('id="' + id + '"'));
   }
-  assert.ok(dashboard.includes("/api/admin/key-login"));
-  assert.ok(dashboard.includes("/api/admin/key-logout"));
-  assert.doesNotMatch(dashboard, /localStorage\.(?:setItem|getItem).*adminSecretKey/i);
-  assert.doesNotMatch(dashboard, /sessionStorage\.(?:setItem|getItem).*adminSecretKey/i);
+  assert.ok(adminDashboard.includes("/api/admin/key-login"));
+  assert.ok(adminDashboard.includes("/api/admin/key-logout"));
+  assert.doesNotMatch(adminDashboard, /localStorage\.(?:setItem|getItem).*adminSecretKey/i);
+  assert.doesNotMatch(adminDashboard, /sessionStorage\.(?:setItem|getItem).*adminSecretKey/i);
 });

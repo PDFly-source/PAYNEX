@@ -19,6 +19,7 @@ Base URL: your deployed PAYNEX Worker URL. All merchant routes require the heade
 | GET | /api/v1/saas/billing | Read SaaS billing profile and invoices |
 | GET | /api/admin/merchants/:id/reviews | Admin-only review records |
 | POST | /api/admin/merchants/:id/reviews | Admin records identity/business/bank ownership review |
+| POST | /api/admin/merchants/:id/saas-billing | Admin configures separate SaaS fee/subscription/exemption |
 
 Existing API routes remain available for payment links, offers, subscriptions, webhooks, analytics, refunds, merchant UPI and transaction listing.
 
@@ -131,3 +132,18 @@ PAYNEX does not hold, pool, route or settle customer funds. Provider agreements,
     }
 
 This route is restricted to an unresolved Direct UPI attempt and requires exact amount/currency plus a unique bank reference. It records the merchant's explicit attestation after the merchant checks its own bank statement, then marks the order paid. PAYNEX does not independently access the bank account; do not use a customer-provided screenshot or typed UTR as proof without checking the actual bank credit.
+
+## Configure SaaS billing (admin only)
+
+    POST /api/admin/merchants/MERCHANT_UUID/saas-billing
+    x-admin-token: <admin token>
+    content-type: application/json
+
+    {
+      "billing_mode": "transaction_fee",
+      "fee_basis_points": 100,
+      "grace_days": 7,
+      "own_business_exempt": false
+    }
+
+The scheduled monthly invoice cycle reads only verified INR transactions from the previous calendar month. It creates a separate PAYNEX SaaS invoice and per-transaction fee lines. It does not deduct fees from customer payments or merchant settlements. The merchant's own account can be exempted by an administrator. Tax is not calculated by this cycle; GST treatment and invoice tax configuration must be completed separately before issuing tax invoices.

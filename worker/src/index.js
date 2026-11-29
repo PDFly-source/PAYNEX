@@ -1299,7 +1299,7 @@ export default {
           const rows=await env.DB.prepare("SELECT id,source_type,file_name,status,total_rows,matched_rows,unmatched_rows,created_at,completed_at FROM reconciliation_batches WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
           return json({batches:rows.results || []},200,origin);
         }
-        const reconciliationDetail=url.pathname.match(/^\\/api\\/v1\\/reconciliation\\/([0-9a-f-]{36})$/i);
+        const reconciliationDetail=url.pathname.match(/^\/api\/v1\/reconciliation\/([0-9a-f-]{36})$/i);
         if (request.method === "GET" && reconciliationDetail) {
           const batch=await env.DB.prepare("SELECT id,source_type,file_name,status,total_rows,matched_rows,unmatched_rows,created_at,completed_at FROM reconciliation_batches WHERE id=? AND merchant_id=?").bind(reconciliationDetail[1],merchantId).first();
           if(!batch) return json({error:"Reconciliation batch not found"},404,origin);

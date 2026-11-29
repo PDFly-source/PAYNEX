@@ -9,7 +9,7 @@ const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(d
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -48,6 +48,12 @@ async function authenticateAdmin(request, env) {
     }
     if (email !== allowedEmail) {
       return { ok: false, status: 403, error: "This account is not authorised for the PAYNEX Admin Portal" };
+    }
+    const googleAccount = await env.DB.prepare(
+      "SELECT id FROM account WHERE userId=? AND providerId='google' LIMIT 1"
+    ).bind(session.user.id).first();
+    if (!googleAccount) {
+      return { ok: false, status: 403, error: "Link and sign in with the authorised Google account to access the Admin Portal" };
     }
     return { ok: true, email };
   } catch {
@@ -331,7 +337,7 @@ export default {
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
           "access-control-max-age": "600",
           "vary": "Origin"
         }

@@ -381,7 +381,7 @@ test("refund administration is admin-authenticated and auditable", () => {
 });
 
 test("legacy public checkout cannot initiate Direct UPI for personal or unverified merchant UPI profiles", () => {
-  const start=source.indexOf('url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate")');
+  const start=source.indexOf('if (request.method === "POST" && url.pathname.startsWith("/api/pay/")');
   const route=source.slice(start,start+5200);
   assert.match(route,/m\.upi_account_type,m\.upi_ownership_verified/);
   assert.match(route,/row\.upi_account_type !== "business"/);

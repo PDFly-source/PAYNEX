@@ -41,3 +41,4 @@ All settings changes are audited. No merchant or customer-facing payment amount 
 - Admins can run a read-only integrity check over the SHA-256 journal chain; database triggers reject update/delete attempts against journal entries and lines.
 - Merchants can view their own invoice history through the authenticated merchant API and workspace. The endpoint is merchant-scoped and does not expose other merchants' invoices.
 - A provider-confirmed full refund waives pending commission and credits an open invoice line before reversing receivable/revenue in the journal. If the invoice was already paid, the system creates an audit review event requiring a manual credit note rather than silently issuing a refund.
+- Refund credits are represented in a separate idempotent invoice-item credit table, avoiding schema rewrites and preventing the same line from being credited twice.

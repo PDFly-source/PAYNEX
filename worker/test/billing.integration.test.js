@@ -55,3 +55,10 @@ test("merchant invoice history is scoped to the authenticated merchant", () => {
   assert.ok(merchantDashboard.includes('id="merchantBilling"'));
   assert.ok(merchantDashboard.includes('id="refreshMerchantBilling"'));
 });
+
+test("provider-confirmed refunds reverse unpaid commission and flag paid invoices for credit-note review", () => {
+  assert.ok(worker.includes("reverseCommissionAccrual(env,transactionId)"));
+  assert.ok(worker.includes("commission-reversal:"));
+  assert.ok(worker.includes("billing.refund_after_invoice_paid_review"));
+  assert.ok(worker.includes("status='credited'"));
+});

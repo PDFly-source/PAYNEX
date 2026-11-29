@@ -89,3 +89,11 @@
 - Payment routing now filters merchant connection rows through the adapter registry. A row manually marked active cannot create an external provider attempt unless a matching executable adapter is registered.
 - The registry is intentionally empty in this phase: no live SMEPay, Razorpay, Cashfree, Paytm or bank adapter is claimed by this increment. Direct UPI remains the available Phase A route only after approved business UPI ownership.
 - A provider connection record is not payment network access, and no adapter is enabled by configuration alone.
+
+
+## PAYNEX V2 ledger staging migration — 2026-11-29 19:32 UTC
+- Applied only additive migration `0011_v2_double_entry_ledger.sql` to isolated Cloudflare staging D1 `paynex-v2-staging` (`dc516ecb-1cf7-4065-82f8-9a76be22ed38`). No production database was touched.
+- Recorded schema migration version `0011` and verified all three tables (`ledger_accounts`, `ledger_journals`, `ledger_entries`) plus five append-only triggers exist.
+- Read-back confirmed ledger row counts are all zero (accounts 0, journals 0, entries 0); no payment or merchant financial records were created or changed.
+- The running staging Worker has not been replaced with the V2 branch bundle. Ledger API/UI routes are source-level only until the auth/staging branches are reconciled and a safe combined Worker build is deployed.
+- No live payment, refund, provider activation, or customer-money operation was performed.

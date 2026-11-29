@@ -166,7 +166,7 @@ Returns one merchant-owned journal and its debit/credit lines. The API returns 4
 
 A journal is posted only for a transaction already in `verified` state and requires a SHA-256 evidence hash from the trusted provider event/status response or the merchant's explicit bank-statement review attestation. The current standard mirror posts a debit to the external merchant bank/UPI cash account and a credit to merchant collection clearing. This is bookkeeping for a receipt already made to the merchant; it does not initiate a transfer, hold customer money, or prove a settlement beyond the supplied verification evidence.
 
-Apply the additive migration `worker/migrations/0011_v2_double_entry_ledger.sql` to the target D1 database before enabling the new ledger endpoints. The Worker test workflow validates a clean local schema plus migrations 0009, 0010 and 0011.
+Apply the additive migration `worker/migrations/0020_v2_double_entry_ledger.sql` to the target D1 database before enabling the new ledger endpoints. The Worker test workflow validates a clean local schema plus migrations 0009, 0010 and 0011.
 
 ## Merchant UPI address manager
 

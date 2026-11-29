@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS payment_links (
   title TEXT NOT NULL,
   description TEXT,
   amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+  base_amount_minor INTEGER,
+  unique_paise_offset_minor INTEGER NOT NULL DEFAULT 0 CHECK(unique_paise_offset_minor BETWEEN 0 AND 9),
   currency TEXT NOT NULL DEFAULT 'INR',
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled','expired')),
   expires_at TEXT,
@@ -290,9 +292,6 @@ CREATE TABLE IF NOT EXISTS billing_invoice_item_credits (
 
 -- Phase 3 foundation: portable checkout sessions, secure BYOK onboarding and optional UPI unique-paise offsets.
 -- Defaults are disabled. No provider credentials are activated by this migration.
-ALTER TABLE transactions ADD COLUMN base_amount_minor INTEGER;
-ALTER TABLE transactions ADD COLUMN unique_paise_offset_minor INTEGER NOT NULL DEFAULT 0 CHECK(unique_paise_offset_minor BETWEEN 0 AND 9);
-
 CREATE TABLE IF NOT EXISTS merchant_checkout_preferences (
   merchant_id TEXT PRIMARY KEY REFERENCES merchants(id) ON DELETE CASCADE,
   unique_paise_enabled INTEGER NOT NULL DEFAULT 0 CHECK(unique_paise_enabled IN (0,1)),

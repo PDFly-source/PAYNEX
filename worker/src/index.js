@@ -1309,6 +1309,12 @@ export default {
         const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at,created_at FROM purchase_records WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({purchases:rows.results || []},200,origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/billing/invoices") {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows=await env.DB.prepare("SELECT id,period_start,period_end,subtotal_minor,currency,status,due_at,paid_at,paid_reference,created_at FROM billing_invoices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({invoices:rows.results||[],note:"These are separate PAYNEX platform-service invoices; they do not reduce your customer payment settlements."},200,origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);

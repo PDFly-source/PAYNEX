@@ -12,7 +12,7 @@
 - Idempotency-key enforcement and unresolved-attempt duplicate-payment guard.
 - Routing only considers active live provider connections; provider onboarding remains pending until manually reviewed and an adapter is implemented.
 - Direct UPI intent generation is available only for a business UPI account after an administrator approves bank ownership. Personal UPI IDs cannot be routed into public merchant checkout.
-- Direct UPI intent never marks an order paid. A bank statement match/manual merchant review or an authorised provider confirmation is still required.
+- Direct UPI intent never marks an order paid. A dedicated manual bank-review endpoint requires explicit merchant attestation, exact amount/currency, a unique bank reference and an unresolved Direct UPI attempt; it records the audit trail but does not independently access the bank.
 - Admin review-record API for identity, business and bank ownership; merchant live approval and live API-key issuance require all three reviews approved.
 - Payment fee calculation, rule selection and exact-reference reconciliation pure functions with unit tests.
 - API reference documentation and explicit migration commands.

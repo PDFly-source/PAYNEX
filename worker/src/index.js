@@ -1185,7 +1185,7 @@ export default {
         const token = String(url.searchParams.get("token") || "");
         if (!/^[a-f0-9]{64}$/.test(token)) return json({error:"A valid checkout session token is required"},401,origin);
         const session = await env.DB.prepare("SELECT id,transaction_id,merchant_id,token_hash,expires_at FROM checkout_sessions WHERE id=?").bind(sessionId).first();
-        if (!session || Date.parse(session.expires_at+"Z") <= Date.now() || !await secretMatches(await sha256(token),session.token_hash)) return json({error:"Checkout session is invalid or expired"},401,origin);
+        if (!session || Date.parse(session.expires_at) <= Date.now() || !await secretMatches(await sha256(token),session.token_hash)) return json({error:"Checkout session is invalid or expired"},401,origin);
         const encoder = new TextEncoder();
         let closed = false;
         const stream = new ReadableStream({
@@ -1196,7 +1196,7 @@ export default {
               const started = Date.now();
               let last = "";
               try {
-                while (!closed && Date.now()-started < 25000 && Date.parse(session.expires_at+"Z") > Date.now()) {
+                while (!closed && Date.now()-started < 25000 && Date.parse(session.expires_at) > Date.now()) {
                   const row = await env.DB.prepare("SELECT t.id,t.status,t.amount_minor,t.currency,t.verified_at,f.status AS fulfillment_status,s.expires_at AS subscription_expires_at FROM transactions t LEFT JOIN payment_fulfillments f ON f.transaction_id=t.id LEFT JOIN subscriptions s ON s.transaction_id=t.id WHERE t.id=? AND t.merchant_id=?").bind(session.transaction_id,session.merchant_id).first();
                   if (!row) { send("error",{error:"Checkout transaction not found"}); break; }
                   const payload = buildCheckoutStatusPayload(row);
@@ -1250,8 +1250,10 @@ export default {
         if (!adapter || !credentials || credentialText.length < 8 || credentialText.length > 12000) return json({error:"Supported provider_code and credentials object (8–12000 characters) are required"},400,origin);
         if (!env.WEBHOOK_ENCRYPTION_KEY) return json({error:"Credential encryption is unavailable; connection was not saved"},503,origin);
         const encrypted = await encryptSecret(credentialText,env.WEBHOOK_ENCRYPTION_KEY);
-        const connectionId = makeId();
-        await env.DB.prepare("INSERT INTO merchant_provider_connections (id,merchant_id,provider_code,credentials_encrypted,public_config_json,status) VALUES (?,?,?,?,?,'pending_review') ON CONFLICT(merchant_id,provider_code) DO UPDATE SET credentials_encrypted=excluded.credentials_encrypted,public_config_json=excluded.public_config_json,status='pending_review',updated_at=datetime('now')").bind(connectionId,merchantId,providerCode,encrypted,JSON.stringify({capabilities:adapter.capabilities,adapter_status:adapter.adapter_status,checkout_enabled:false})).run();
+        const proposedConnectionId = makeId();
+        await env.DB.prepare("INSERT INTO merchant_provider_connections (id,merchant_id,provider_code,credentials_encrypted,public_config_json,status) VALUES (?,?,?,?,?,'pending_review') ON CONFLICT(merchant_id,provider_code) DO UPDATE SET credentials_encrypted=excluded.credentials_encrypted,public_config_json=excluded.public_config_json,status='pending_review',updated_at=datetime('now')").bind(proposedConnectionId,merchantId,providerCode,encrypted,JSON.stringify({capabilities:adapter.capabilities,adapter_status:adapter.adapter_status,checkout_enabled:false})).run();
+        const savedConnection = await env.DB.prepare("SELECT id FROM merchant_provider_connections WHERE merchant_id=? AND provider_code=?").bind(merchantId,providerCode).first();
+        const connectionId = savedConnection?.id || proposedConnectionId;
         await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'provider_connection',?,?)").bind(makeId(),merchantId,"provider_connection.submitted",connectionId,JSON.stringify({provider_code:providerCode,status:"pending_review"})).run();
         return json({provider_code:providerCode,status:"pending_review",checkout_enabled:false,adapter_status:adapter.adapter_status,note:"Credentials encrypted at rest and not returned. This adapter is not yet live; official provider onboarding and signed verification integration are required."},202,origin);
       }

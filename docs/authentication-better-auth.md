@@ -1,63 +1,61 @@
 # PAYNEX external authentication: Better Auth
 
-## Selected methods
+## Selected sign-in methods
 
 - Google OAuth
-- Email + password
+- Email + password, with email verification and password-reset email delivery
 
-AppDeploy's built-in auth is not the identity authority for the PAYNEX Worker.
-Better Auth v1.5+ is configured against the existing Cloudflare D1 binding using its native D1 support.
+AppDeploy's built-in authentication is not the identity authority for the PAYNEX Worker.
+Better Auth v1.5+ uses the existing Cloudflare D1 binding directly.
 
-## Runtime requirements
+## Required Worker secrets and variables
 
-Set these Worker secrets / variables before enabling the auth route:
+Set these only through the Cloudflare Worker secret/configuration interface. Never commit values:
 
-- `BETTER_AUTH_SECRET`: high-entropy secret, at least 32 characters
-- `BETTER_AUTH_URL`: exact public origin of the Worker auth endpoint
+- `BETTER_AUTH_SECRET`: cryptographically random secret, at least 32 characters
+- `BETTER_AUTH_URL`: canonical public Worker origin, including scheme
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
-- `AUTH_TRUSTED_ORIGINS`: comma-separated exact dashboard and app origins
+- `RESEND_API_KEY`: Resend transactional email API key
+- `RESEND_FROM_EMAIL`: sender address on a domain verified with Resend
+- `AUTH_TRUSTED_ORIGINS`: comma-separated exact browser origins allowed by Better Auth
 
 Google OAuth redirect URI:
 
 `<BETTER_AUTH_URL>/api/auth/callback/google`
 
-Use Google OAuth consent-screen settings appropriate for a public application.
-Never place the client secret in dashboard JavaScript or commit it to Git.
+The dashboard must be served through the Worker origin or explicitly configured to call the Worker API with credentialed CORS. Do not use wildcard credentialed CORS. Verify cookie domain, SameSite, Secure and trusted-origin settings in a real browser before rollout.
+
+## Email delivery
+
+Verification and password-reset messages use the Resend HTTP API. Configure a verified sending domain and test actual delivery, link expiry, replay behavior and failure handling. Resend has its own free-tier limits and may require sender/domain verification; do not promise unlimited or unconditional free email delivery.
 
 ## Database
 
-Migration `0010_better_auth_core.sql` creates only Better Auth's core
-`user`, `session`, `account`, and `verification` tables. It is additive.
-It does not change existing merchant, API-key, payment, or admin-token records.
+Migration `0010_better_auth_core.sql` creates Better Auth's core `user`, `session`, `account`, and `verification` tables. It is additive and does not change existing merchant, API-key, payment, or admin-token records.
 
-Apply to a non-production D1 database first. Do not apply to production until
-schema validation, OAuth callback tests, cookie/session tests, and the account
-linking policy have passed.
+Apply the migration to a non-production D1 database first. Compare the migration against the exact installed Better Auth schema before applying it anywhere persistent.
 
-## Email/password caveat
+## Merchant authorization
 
-Email/password sign-in is enabled. Email verification is temporarily disabled
-because no transactional email sender has been configured. Before public
-rollout, configure a verified sender and implement verification + password
-reset delivery, then set `requireEmailVerification: true`. Do not claim that
-verification or reset emails work until end-to-end delivery is tested.
+The dashboard supports Google and email/password sign-in. Worker API authorization accepts a Better Auth session only when the session email is verified and exactly matches an existing active merchant's email address. This does not automatically create or activate a merchant account.
 
-## Rollout safety
+New users without an active merchant record cannot access merchant data. Merchant onboarding, operator approval, and explicit admin-role provisioning remain separate work. Admin endpoints continue to require the existing admin token; a Google identity or matching email must never imply admin access.
 
-This commit is an integration foundation, not a live cutover. The auth handler
-is mounted at `/api/auth/*` in this branch. Before cutover, authenticated dashboard requests must validate Better Auth sessions server-side, and merchant/admin authorization must be mapped explicitly. The auth handler
-must be mounted at `/api/auth/*`, authenticated dashboard requests must validate
-Better Auth sessions server-side, and merchant/admin authorization must be
-mapped explicitly before this provider can replace any existing credential flow.
+Existing merchant API keys remain supported for server integrations. They are not replaced by browser sessions.
 
-Do not infer admin privileges from Google email addresses. Admin access must be
-granted server-side through an explicit allowlisted role assignment and audited.
-Existing API-key authentication remains separate for merchant integrations.
+## Rollout status and safety
 
-## Free-cost boundary
+This branch mounts Better Auth at `/api/auth/*`, adds dashboard login controls, and adds verified-session lookup for merchant API requests. It is not a production cutover.
 
-Better Auth is open source and Cloudflare D1/Workers may fit within free usage
-allowances, but Google OAuth credentials and email delivery are separate
-configuration dependencies. Email delivery must not be assumed free or working
-until a provider and its limits are confirmed.
+No secrets were committed, no production D1 migration was applied, and no Worker deployment was performed. Before production use:
+
+1. Configure all required secrets and exact origins.
+2. Apply migration to staging D1 and verify the schema.
+3. Run CI, then browser tests for Google OAuth, email signup/verification, sign-in, password reset, logout, cookie/session expiry and unauthorized merchant access.
+4. Test that an unverified email and an email without an active merchant record cannot access merchant endpoints.
+5. Verify dashboard hosting and credentialed CORS from the actual browser origin.
+
+## Cost boundary
+
+Better Auth is open source. Cloudflare Worker/D1 usage and Resend email delivery are subject to their respective free allowances and limits. Google OAuth credentials and a verified email sender are still required. No payment PSP, KYC, or bank-verification capability is provided by this authentication integration.

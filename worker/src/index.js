@@ -37,13 +37,22 @@ async function enforceRateLimit(env, request, url) {
   }
 }
 async function authenticateAdmin(request, env) {
-  const supplied = request.headers.get("x-admin-token") || "";
-  const expected = env.ADMIN_API_TOKEN || "";
-  if (!expected || !supplied || supplied.length > 512) return false;
-  const [a, b] = await Promise.all([sha256(supplied), sha256(expected)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+  if (!allowedEmail) return { ok: false, status: 503, error: "Admin email allowlist is not configured" };
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    const email = String(session?.user?.email || "").trim().toLowerCase();
+    if (!email || session?.user?.emailVerified !== true) {
+      return { ok: false, status: 401, error: "A verified Google/email session is required" };
+    }
+    if (email !== allowedEmail) {
+      return { ok: false, status: 403, error: "This account is not authorised for the PAYNEX Admin Portal" };
+    }
+    return { ok: true, email };
+  } catch {
+    return { ok: false, status: 401, error: "Admin session could not be verified" };
+  }
 }
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
@@ -328,6 +337,10 @@ export default {
         }
       });
     }
+    if (request.method === "GET" && ["/admin", "/admin/", "/admin.html"].includes(url.pathname) && env.ASSETS) {
+      const assetUrl = new URL("/admin.html", request.url);
+      return env.ASSETS.fetch(new Request(assetUrl, request));
+    }
     if (request.method === "GET" && ["/", "/dashboard", "/dashboard/"].includes(url.pathname) && env.ASSETS) {
       const assetUrl = new URL("/index.html", request.url);
       return env.ASSETS.fetch(new Request(assetUrl, request));
@@ -349,8 +362,8 @@ export default {
     }
     try {
       if (url.pathname.startsWith("/api/admin/")) {
-        if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
-        if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);
+        const adminAuth = await authenticateAdmin(request, env);
+        if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
         if (request.method === "GET" && url.pathname === "/api/admin/reconciliation") {
           const status = url.searchParams.get("status") || "open";
           if (!["open","investigating","resolved","ignored"].includes(status)) return json({error:"Invalid case status"},400,origin);

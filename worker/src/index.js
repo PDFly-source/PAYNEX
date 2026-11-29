@@ -1218,7 +1218,7 @@ export default {
           ]);
           return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:initialStatus,amount_minor:order.amount_minor,currency:order.currency},upi_intent:upiIntent,routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Payment is not confirmed. UPI intent only starts a transfer; merchant bank evidence or an authorised provider confirmation is still required."},201,origin);
         }
-        const directReviewRoute=url.pathname.match(/^\\/api\\/v1\\/payment-attempts\\/([0-9a-f-]{36})\\/confirm-direct-upi$/i);
+        const directReviewRoute=url.pathname.match(/^\/api\/v1\/payment-attempts\/([0-9a-f-]{36})\/confirm-direct-upi$/i);
         if (request.method === "POST" && directReviewRoute) {
           const attemptId=directReviewRoute[1];
           const attempt=await env.DB.prepare("SELECT p.id,p.order_id,p.rail_type,p.status,p.amount_minor,p.currency,p.transaction_id,o.status AS order_status FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id WHERE p.id=? AND p.merchant_id=?").bind(attemptId,merchantId).first();

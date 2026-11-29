@@ -166,6 +166,14 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
      <div class="metric-label">PAYNEX SaaS billing</div><div id="powerBilling"><div class="empty">Connect to load billing profile.</div></div>
     </article>
    </div>
+  <section class="section">
+   <div class="section-head"><h2>Merchant financial ledger</h2><button class="btn" id="powerRefreshLedger">↻ Refresh ledger</button></div>
+   <div class="card">
+    <p class="muted">Append-only double-entry mirror for verified merchant receipts. This records funds received directly by the merchant; PAYNEX does not hold, route or settle these funds.</p>
+    <div id="powerLedger"><div class="empty">Connect to load ledger journals.</div></div>
+    <div id="powerLedgerDetail" class="section"></div>
+   </div>
+  </section>
    <div class="notice">Security boundary: PAYNEX does not hold or settle customer money. A UPI intent is not payment proof. Only an authorised provider confirmation or a merchant's checked bank statement may be used to record a payment.</div>
   </section>
   <div class="notice">Payment safety: a UPI intent, redirect, screenshot, or client-side callback is not payment confirmation. Only authorised provider-side verification can mark a transaction verified. Revenue figures are separated by currency and are not combined.</div>
@@ -346,9 +354,9 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  }
  async function refreshPowerSuite(){
   const tasks=await Promise.allSettled([
-   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing")
+   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing"),api("/api/v1/ledger/journals").catch(()=>({journals:[]}))
   ]);
-  const [orders,attempts,providers,rules,recon,billing]=tasks;
+  const [orders,attempts,providers,rules,recon,billing,ledger]=tasks;
   if(orders.status==="fulfilled"){
    const rows=orders.value.orders||[];
    $("powerOrders").innerHTML=rows.length?rows.slice(0,12).map(o=>'<div class="currency-row"><div><strong>'+esc(o.order_number)+'</strong><br><small class="muted">'+money(o.amount_minor,o.currency)+' · '+esc(o.status)+'</small></div>'+(["created","awaiting_payment"].includes(o.status)?'<button class="btn" data-start-order="'+esc(o.id)+'">Start payment</button>':'')+'</div>').join(""):'<div class="empty">No orders yet.</div>';
@@ -380,6 +388,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   else $("powerReconBatches").innerHTML='<div class="empty">'+esc(recon.reason.message)+'</div>';
   if(billing.status==="fulfilled"){const p=billing.value.profile||{};$("powerBilling").innerHTML='<div class="currency-row"><span>Billing mode</span><strong>'+esc(p.billing_mode||"transaction_fee")+'</strong></div><div class="currency-row"><span>Fee rate</span><strong>'+((Number(p.fee_basis_points??100)/100).toFixed(2))+'%</strong></div><div class="currency-row"><span>Grace period</span><strong>'+fmt(p.grace_days??7)+' days</strong></div><div class="currency-row"><span>Own business exempt</span><strong>'+(p.own_business_exempt?'Yes':'No')+'</strong></div>'+((billing.value.invoices||[]).map(i=>'<div class="currency-row"><div><strong>'+esc(i.invoice_number)+'</strong><br><small class="muted">'+esc(i.period_start)+' – '+esc(i.period_end)+'</small></div><strong>'+money(i.total_minor,i.currency)+'</strong></div>').join("")||'<div class="empty">No SaaS invoices issued yet.</div>');}
   else $("powerBilling").innerHTML='<div class="empty">'+esc(billing.reason.message)+'</div>';
+  const journals=ledger.status==="fulfilled"?(ledger.value.journals||[]):[];
+  $("powerLedger").innerHTML=journals.length?journals.map(j=>'<div class="currency-row"><div><strong>'+esc(j.transaction_id)+'</strong><br><small class="muted">'+esc(j.evidence_type)+' · '+esc(j.posted_at)+'</small></div><div style="text-align:right"><strong>'+money(j.total_minor,j.currency)+'</strong><br><button class="btn" data-ledger-detail="'+esc(j.id)+'">View entries</button></div></div>').join(""):'<div class="empty">No verified receipts have been posted to the ledger yet.</div>';
+  if(ledger.status!=="fulfilled") $("powerLedger").innerHTML='<div class="empty">Ledger is unavailable until the V2 ledger migration is deployed.</div>';
+  $("powerLedger").querySelectorAll("[data-ledger-detail]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{const d=await api("/api/v1/ledger/journals/"+encodeURIComponent(b.dataset.ledgerDetail));$("powerLedgerDetail").innerHTML='<h3 style="font-size:14px">Journal '+esc(d.journal.id)+'</h3><div class="muted">'+esc(d.journal.source)+' · '+esc(d.journal.evidence_type)+' · '+money(d.journal.total_minor,d.journal.currency)+'</div>'+((d.entries||[]).map(e=>'<div class="currency-row"><span>'+esc(e.account_name)+' · '+esc(e.side)+'</span><strong>'+money(e.amount_minor,e.currency)+'</strong></div>').join(""));}catch(e){$("powerLedgerDetail").textContent=e.message;}finally{b.disabled=false;}}));
  }
  async function createPowerOrder(){
   powerError("powerOrderError","");$("powerOrderResult").classList.add("hidden");
@@ -418,6 +430,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
  }
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
+ $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);
  $("powerAddProvider").addEventListener("click",addPowerProvider);
  $("powerSaveRule").addEventListener("click",savePowerRule);

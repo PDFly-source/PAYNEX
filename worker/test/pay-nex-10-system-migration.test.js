@@ -41,3 +41,18 @@ test("provider connection foundation uses a versioned table name to preserve leg
   assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS merchant_provider_connections/i);
   assert.match(worker, /merchant_payment_provider_connections/);
 });
+
+test("admin authentication accepts the configured Cloudflare ADMIN_ACCESS_KEY secret", async () => {
+  const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(worker, /env\.ADMIN_API_TOKEN\s*\|\|\s*env\.ADMIN_ACCESS_KEY/);
+  assert.match(worker, /env\.ADMIN_API_TOKEN\s*\|\|\s*env\.ADMIN_ACCESS_KEY/);
+});
+
+test("Direct UPI bank confirmation records verification evidence and dispatches post-verification work", async () => {
+  const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(worker, /merchant_manual_bank_statement_attestation/);
+  assert.match(worker, /enqueueVerifiedTransactionEvent\(env,transactionId,"payment\.succeeded"\)/);
+  assert.match(worker, /fulfillVerifiedTransaction\(env,transactionId\)/);
+  assert.match(worker, /bank_reference:bankReference/);
+  assert.match(worker, /PAYNEX did not independently access or verify the bank account/);
+});

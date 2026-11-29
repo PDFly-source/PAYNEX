@@ -429,7 +429,7 @@ export default {
           status: 429,
           headers: {
             "content-type": "application/json; charset=utf-8",
-            "retry-after": String(rate.retryAfter),
+            "retry-after": String(rate.retryAfter || 60),
             "cache-control": "no-store",
             "access-control-allow-origin": origin,
             "vary": "Origin"
@@ -441,7 +441,10 @@ export default {
       if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
       const configured = String(env.ADMIN_ACCESS_KEY || "");
       if (configured.length < 32) return json({ error: "Admin secret-key login is not configured. Set ADMIN_ACCESS_KEY as a Worker secret with at least 32 characters." }, 503, origin);
-      const body = await request.json().catch(() => null);
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) return json({ error: "Invalid request." }, 413, origin);
+      let body;
+      try { body = JSON.parse(rawBody); } catch { body = null; }
       const candidate = typeof body?.key === "string" ? body.key.trim() : "";
       if (candidate.length < 32 || candidate.length > 256 || !(await secretMatches(candidate, configured))) {
         return json({ error: "Invalid admin secret key." }, 401, origin);

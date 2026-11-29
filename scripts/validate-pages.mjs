@@ -39,8 +39,8 @@ for (const expected of ["Merchant Portal", "paynex-api-v2-staging.sbn50088.worke
   if (!dashboard.includes(expected)) failures.push(`Legacy dashboard route missing secure merchant redirect: ${expected}`);
 }
 const admin = fs.readFileSync(path.join(root, "docs/admin/index.html"), "utf8");
-for (const expected of ["ADMIN CONTROL", "Approve + issue key", 'location.assign(ADMIN_ORIGIN+"/admin")']) {
-  if (!admin.includes(expected)) failures.push(`Admin portal missing expected feature: ${expected}`);
+for (const expected of ["Admin Portal", "paynex-api-v2-staging.sbn50088.workers.dev/admin"]) {
+  if (!admin.includes(expected)) failures.push(`Admin portal missing secure workspace entry: ${expected}`);
 }
 const merchantPortal = fs.readFileSync(path.join(root, "docs/merchant/index.html"), "utf8");
 for (const expected of ["Merchant Portal", "paynex-api-v2-staging.sbn50088.workers.dev/dashboard"]) {

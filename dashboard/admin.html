@@ -163,6 +163,7 @@ html{scroll-padding-top:88px}
   <a href="#gatewayPanel" data-admin-nav="gatewayPanel">◈ <span>Gateway setup</span></a>
   <a href="#accessPanel" data-admin-nav="accessPanel">♧ <span>Team & roles / Settings</span></a>
   <a href="#commercialPanel" data-admin-nav="commercialPanel">％ <span>Settlement & commission</span></a>
+  <a href="#billingPanel" data-admin-nav="billingPanel">▤ <span>Billing & invoices</span></a>
   <a href="#auditPanel" data-admin-nav="auditPanel">≋ <span>Audit log & reports</span></a>
   <a href="#healthPanel" data-admin-nav="healthPanel">⌁ <span>System health</span></a>
   <div class="admin-label admin-extra-label">WORKER OPERATIONS</div>
@@ -242,6 +243,18 @@ html{scroll-padding-top:88px}
  <div class="error" id="commercialError" role="alert"></div>
  <p class="muted">Important: provider split cannot be enabled just by selecting it. PAYNEX requires documented approval and a provider adapter that actually implements and verifies split settlement. Until then, keep collection disabled or use a separately agreed merchant invoice for PAYNEX software fees.</p>
 </section>
+<section class="card" id="billingPanel" style="margin-top:18px">
+ <div class="section-heading"><div><strong>Merchant billing & invoices</strong><div class="muted" style="font-size:13px">Separate PAYNEX software-fee invoices. No deduction from merchant settlement and no customer payment is changed.</div></div><span class="pill">Phase 2 · manual payment confirmation</span></div>
+ <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:15px">
+  <label class="muted">Period start<input class="field" id="billingPeriodStart" type="date"></label>
+  <label class="muted">Period end<input class="field" id="billingPeriodEnd" type="date"></label>
+  <label class="muted">Payment due in days<input class="field" id="billingDueDays" type="number" min="1" max="60" value="7"></label>
+ </div>
+ <div class="actions" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn primary" id="generateBillingInvoices">Generate invoices from pending commission entries</button><button class="btn" id="refreshBillingInvoices">↻ Refresh invoices</button></div>
+ <div class="error" id="billingError" role="alert"></div>
+ <div class="notice" id="billingNotice" aria-live="polite">Only successful provider-verified transactions accrue fees when collection mode is set to Separate merchant invoice and rate is 1% or 2%. Payment marked paid here is a manual admin attestation, not automatic UPI verification.</div>
+ <div id="billingInvoices"><p class="muted">No invoice data loaded.</p></div>
+</section>
 <div id="keyNotice" class="notice hidden"><strong>One-time merchant API key</strong><p>Copy and deliver securely. It cannot be retrieved again.</p><code id="issuedKey"></code><div style="margin-top:10px"><button class="btn" id="copyKey">Copy key</button></div></div>
 </main></div>
 <script>
@@ -261,6 +274,35 @@ async function importLegacyApplications(){
   await Promise.all([loadApplications(),load(),loadOverview(),loadAudit()]);
  }catch(e){$("legacyImportError").textContent=e.message||"Legacy import failed."}
  finally{button.disabled=false;button.textContent="Import applications"}
+}
+async function loadBillingInvoices(){
+ $("billingError").textContent="";
+ try{
+  const d=await api("/api/admin/billing/invoices");const rows=d.invoices||[];
+  $("billingInvoices").innerHTML=rows.length?rows.map(i=>'<article class="merchant"><div><strong>'+esc(i.business_name)+' · ₹'+(Number(i.subtotal_minor)/100).toFixed(2)+' '+esc(i.currency)+'</strong><div class="muted">'+esc(i.period_start)+' → '+esc(i.period_end)+' · Due '+esc(i.due_at)+' · '+esc(i.status)+'</div><small class="muted">Invoice '+esc(i.id)+' · '+esc(i.item_count)+' transactions · '+esc(i.email||"No billing email")+'</small>'+(i.paid_reference?'<small class="muted">Payment ref: '+esc(i.paid_reference)+'</small>':'')+'</div><div class="actions">'+(i.status==="open"?'<button class="btn primary" data-invoice-paid="'+esc(i.id)+'">Record payment received</button>':'<span class="pill">'+esc(i.status)+'</span>')+'</div></article>').join(""):'<p class="muted">No invoices yet. Choose Separate merchant invoice and a non-zero rate, then generate invoices for the period.</p>';
+  $("billingInvoices").querySelectorAll("[data-invoice-paid]").forEach(b=>b.addEventListener("click",()=>markBillingInvoicePaid(b)));
+ }catch(e){$("billingError").textContent=e.message}
+}
+async function generateBillingInvoices(){
+ const button=$("generateBillingInvoices");button.disabled=true;$("billingError").textContent="";
+ try{
+  const result=await api("/api/admin/billing/invoices/generate",{method:"POST",body:JSON.stringify({period_start:$("billingPeriodStart").value,period_end:$("billingPeriodEnd").value,due_days:Number($("billingDueDays").value)})});
+  $("billingNotice").textContent="Generated "+result.generated+" invoice(s). "+result.note;
+  await loadBillingInvoices();
+ }catch(e){$("billingError").textContent=e.message}
+ finally{button.disabled=false}
+}
+async function markBillingInvoicePaid(button){
+ const reference=prompt("Enter the external UPI/bank transaction reference after checking your bank statement:");
+ if(reference===null)return;
+ const note=prompt("Optional reconciliation note (e.g. payer name / date):")||"";
+ if(!reference.trim())return;
+ button.disabled=true;
+ try{
+  const result=await api("/api/admin/billing/invoices/"+encodeURIComponent(button.dataset.invoicePaid)+"/mark-paid",{method:"POST",body:JSON.stringify({payment_reference:reference.trim(),note})});
+  $("billingNotice").textContent="Invoice recorded as paid with manual admin attestation. "+result.note;
+  await loadBillingInvoices();await loadAudit();
+ }catch(e){$("billingError").textContent=e.message;button.disabled=false}
 }
 async function loadCommercialSettings(){
  const d=await api("/api/admin/commercial-settings");const x=d.settings||{};
@@ -350,7 +392,7 @@ async function decideApplication(button){
 async function api(path,options={}){const r=await fetch(path,{...options,credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},cache:"no-store"});const data=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw Error(data.error||"Request failed");return data}
 async function authRequest(path,payload){const r=await fetch("/api/auth/"+path,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});const data=await r.json().catch(()=>({message:"Invalid authentication response"}));if(!r.ok)throw Error(data.message||data.error||"Authentication failed");return data}
 async function beginAdminGoogleSignIn(){const b=$("googleAdminSignIn");b.disabled=true;$("loginError").textContent="";try{const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/admin"});if(!result.url)throw new Error("Google authorization URL was not returned");location.assign(result.url)}catch(e){$("loginError").textContent=e.message;b.disabled=false}}
-async function verifyAdminSession(){try{const r=await fetch("/api/admin/session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const session=await r.json();if(!session?.authenticated)return;await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden");window.scrollTo({top:0,left:0,behavior:"instant"});}catch(e){$("loginError").textContent=e.message}}
+async function verifyAdminSession(){try{const r=await fetch("/api/admin/session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const session=await r.json();if(!session?.authenticated)return;await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings(),loadBillingInvoices()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden");window.scrollTo({top:0,left:0,behavior:"instant"});}catch(e){$("loginError").textContent=e.message}}
 async function submitAdminSecret(event){event.preventDefault();const input=$("adminSecretKey"),button=$("adminSecretSubmit");const key=input.value.trim();$("loginError").textContent="";if(!/^[0-9a-f]{64}$/i.test(key)){$("loginError").textContent="Enter exactly 64 hexadecimal characters (32 bytes) for the admin secret key.";return}button.disabled=true;try{const response=await fetch("/api/admin/key-login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify({key})});const data=await response.json().catch(()=>({error:"Invalid authentication response"}));if(!response.ok)throw new Error(data.error||"Admin key login failed");input.value="";await verifyAdminSession();if(!$("app").classList.contains("hidden"))return;throw new Error("The admin session could not be verified.");}catch(error){$("loginError").textContent=error.message;input.value="";input.focus()}finally{button.disabled=false}}
 
 
@@ -411,7 +453,7 @@ $("googleAdminSignIn").addEventListener("click",beginAdminGoogleSignIn);
 $("adminSecretForm").addEventListener("submit",submitAdminSecret);
 $("disconnect").addEventListener("click",async()=>{try{await Promise.all([fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"}),fetch("/api/admin/key-logout",{method:"POST",credentials:"same-origin"})])}finally{$("app").classList.add("hidden");document.querySelector(".admin-shell")?.classList.remove("admin-authenticated");$("login").classList.remove("hidden");$("disconnect").classList.add("hidden");$("keyNotice").classList.add("hidden");$("issuedKey").textContent=""}});
 verifyAdminSession();
-$("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings()]));$("importLegacyApplications").addEventListener("click",importLegacyApplications);document.querySelectorAll("[data-app-status]").forEach(b=>b.addEventListener("click",()=>{applicationStatus=b.dataset.appStatus;document.querySelectorAll("[data-app-status]").forEach(x=>x.classList.toggle("active",x===b));loadApplications()}));$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("refreshAudit").addEventListener("click",loadAudit);$("exportReport").addEventListener("click",downloadAdminReport);$("refreshHealth").addEventListener("click",loadHealth);$("refreshCommercial").addEventListener("click",loadCommercialSettings);$("saveCommercial").addEventListener("click",saveCommercialSettings);$("previewCommercial").addEventListener("click",previewCommercial);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
+$("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings()]));$("importLegacyApplications").addEventListener("click",importLegacyApplications);document.querySelectorAll("[data-app-status]").forEach(b=>b.addEventListener("click",()=>{applicationStatus=b.dataset.appStatus;document.querySelectorAll("[data-app-status]").forEach(x=>x.classList.toggle("active",x===b));loadApplications()}));$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("refreshAudit").addEventListener("click",loadAudit);$("exportReport").addEventListener("click",downloadAdminReport);$("refreshHealth").addEventListener("click",loadHealth);$("refreshCommercial").addEventListener("click",loadCommercialSettings);$("refreshBillingInvoices").addEventListener("click",loadBillingInvoices);$("generateBillingInvoices").addEventListener("click",generateBillingInvoices);$("saveCommercial").addEventListener("click",saveCommercialSettings);$("previewCommercial").addEventListener("click",previewCommercial);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 document.querySelectorAll("[data-status]").forEach(b=>b.addEventListener("click",()=>{status=b.dataset.status;document.querySelectorAll("[data-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("issuedKey").textContent);$("copyKey").textContent="Copied"}catch{$("copyKey").textContent="Copy unavailable"}});
 })();

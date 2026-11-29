@@ -546,7 +546,7 @@ export default {
           const rawBody = await request.text();
           if (rawBody.length > 1_000_000) return json({ error: "Legacy import file exceeds the 1 MB limit" }, 413, origin);
           const body = (() => { try { return JSON.parse(rawBody); } catch { return {}; } })();
-          const items = Array.isArray(body) ? body : body.applications;
+          const items = Array.isArray(body) ? body : (body && typeof body === "object" ? body.applications : null);
           if (!Array.isArray(items) || items.length === 0) return json({ error: "A non-empty applications array is required" }, 400, origin);
           if (items.length > 500) return json({ error: "Import is limited to 500 applications per file" }, 413, origin);
           let imported = 0, skipped = 0, rejected = 0, merchantsCreated = 0;
@@ -578,9 +578,11 @@ export default {
             }
             const applicantName = String(item.applicantName || item.applicant_name || "").trim().slice(0,100) || null;
             const reviewNote = String(item.reviewNote || item.review_note || "").trim().slice(0,500) || (status === "approved" ? "Imported as approved in legacy AppDeploy. Worker merchant access still requires separate manual approval." : null);
+            const sourceDate = String(item.createdAt || item.created_at || "");
+            const createdAt = sourceDate && !Number.isNaN(Date.parse(sourceDate)) ? new Date(sourceDate).toISOString() : new Date().toISOString();
             const id = makeId();
-            await env.DB.prepare("INSERT INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
-              .bind(id,email,applicantName,businessName,businessType,website,country,monthlyVolume,useCase,status,gatewayStatus,reviewNote,merchantId).run();
+            await env.DB.prepare("INSERT INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+              .bind(id,email,applicantName,businessName,businessType,website,country,monthlyVolume,useCase,status,gatewayStatus,reviewNote,merchantId,createdAt,createdAt).run();
             await env.DB.prepare("INSERT INTO legacy_application_imports (legacy_source_id,application_id) VALUES (?,?)").bind(legacyId,id).run();
             await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'legacy_application.imported','gateway_application',?,?)")
               .bind(makeId(),merchantId,adminAuth.email,id,JSON.stringify({legacy_source_id:legacyId,legacy_status:status,api_key_issued:false})).run();

@@ -64,3 +64,14 @@ test("provider-confirmed refunds reverse unpaid commission and flag paid invoice
   assert.ok(worker.includes("billing.refund_after_invoice_paid_review"));
   assert.ok(worker.includes("billing_invoice_item_credits"));
 });
+
+test("invoice payment state, audit and journal append share one atomic batch", () => {
+  const start = worker.indexOf('const extraStatements=invoice.status==="open"?');
+  const end = worker.indexOf('if(!journal.appended && !journal.duplicate)', start);
+  assert.ok(start >= 0 && end > start);
+  const block = worker.slice(start, end);
+  assert.ok(block.includes('UPDATE billing_invoices SET status=\'paid\''));
+  assert.ok(block.includes('UPDATE commission_ledger SET status=\'collected\''));
+  assert.ok(block.includes('billing.invoice_marked_paid'));
+  assert.ok(block.includes('},extraStatements)'));
+});

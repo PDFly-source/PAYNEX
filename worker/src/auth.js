@@ -45,7 +45,7 @@ export function createPaynexAuth(env) {
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins,
     emailAndPassword: {
-      enabled: true,
+      enabled: Boolean(env.RESEND_FROM_EMAIL),
       requireEmailVerification: true,
       sendResetPassword: async ({ user, url }) => {
         const resetUrl = String(url);
@@ -58,7 +58,7 @@ export function createPaynexAuth(env) {
       }
     },
     emailVerification: {
-      sendOnSignUp: true,
+      sendOnSignUp: Boolean(env.RESEND_FROM_EMAIL),
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
         const verificationUrl = String(url);

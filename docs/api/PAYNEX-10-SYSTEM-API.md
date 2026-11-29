@@ -10,6 +10,7 @@ Base URL: your deployed PAYNEX Worker URL. All merchant routes require the heade
 | GET | /api/v1/orders | List the authenticated merchant's orders |
 | POST | /api/v1/payment-attempts | Create an idempotent attempt using configured live rails |
 | GET | /api/v1/payment-attempts | List payment attempts |
+| POST | /api/v1/payment-attempts/:id/confirm-direct-upi | Record merchant manual bank-statement confirmation for an eligible Direct UPI attempt |
 | POST | /api/v1/provider-connections | Save per-merchant provider connection; credentials encrypted server-side |
 | GET | /api/v1/provider-connections | List connection metadata; never returns credentials |
 | POST | /api/v1/routing-rules | Create amount/currency/rail routing rule |
@@ -114,3 +115,19 @@ An administrator records separate approved reviews for identity, business and ba
 - A successful end-to-end live transaction.
 
 PAYNEX does not hold, pool, route or settle customer funds. Provider agreements, KYC, commercial terms and payment-network permissions belong to each merchant and its chosen authorised provider.
+
+## Confirm a Direct UPI payment after bank review
+
+    POST /api/v1/payment-attempts/ATTEMPT_UUID/confirm-direct-upi
+    x-api-key: pn_live_...
+    content-type: application/json
+
+    {
+      "merchant_confirmed_in_bank_statement": true,
+      "bank_reference": "BANK-UTR-123456",
+      "bank_posted_at": "2026-11-29T17:00:00+05:30",
+      "bank_amount_minor": 159900,
+      "currency": "INR"
+    }
+
+This route is restricted to an unresolved Direct UPI attempt and requires exact amount/currency plus a unique bank reference. It records the merchant's explicit attestation after the merchant checks its own bank statement, then marks the order paid. PAYNEX does not independently access the bank account; do not use a customer-provided screenshot or typed UTR as proof without checking the actual bank credit.

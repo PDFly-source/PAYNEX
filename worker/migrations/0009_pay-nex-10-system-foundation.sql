@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 -- PAYNEX 10-system foundation. Additive only; existing records are preserved.
 -- Provider credentials MUST be encrypted by the Worker before insertion.
-CREATE TABLE IF NOT EXISTS merchant_provider_connections (
+CREATE TABLE IF NOT EXISTS merchant_payment_provider_connections (
  id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
  provider_code TEXT NOT NULL, rail_type TEXT NOT NULL CHECK(rail_type IN ('upi_api','gateway')),
  environment TEXT NOT NULL DEFAULT 'test' CHECK(environment IN ('test','live')),
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS merchant_provider_connections (
  verified_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
  UNIQUE(merchant_id,provider_code,environment)
 );
-CREATE INDEX IF NOT EXISTS idx_provider_connections_merchant ON merchant_provider_connections(merchant_id,status);
+CREATE INDEX IF NOT EXISTS idx_provider_connections_merchant ON merchant_payment_provider_connections(merchant_id,status);
 
 CREATE TABLE IF NOT EXISTS payment_routing_rules (
  id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,

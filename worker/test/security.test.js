@@ -413,3 +413,15 @@ test("admin overview, health and audit endpoints are protected and return author
   assert.match(source, /LEFT JOIN merchants m ON m.id=a.merchant_id/);
   assert.match(source, /authenticateAdmin\(request, env\)/);
 });
+
+test("legacy AppDeploy application import is admin-protected, bounded, idempotent and never issues keys", async () => {
+  assert.match(source, /url\.pathname === "\/api\/admin\/legacy-applications\/import"/);
+  assert.match(source, /items\.length > 500/);
+  assert.match(source, /legacy_source_id/);
+  assert.match(source, /api_keys_issued: 0/);
+  assert.match(source, /status === "approved"/);
+  assert.match(source, /status='pending'/);
+  const migration = await readFile(new URL("../migrations/0011_legacy_application_import.sql", import.meta.url), "utf8");
+  assert.match(migration, /ADD COLUMN legacy_source_id TEXT/);
+  assert.match(migration, /idx_gateway_applications_legacy_source/);
+});

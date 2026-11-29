@@ -1117,6 +1117,10 @@ export default {
           const currency = String(body.currency || "INR").toUpperCase();
           const orderNumber = String(body.order_number || makeId()).slice(0,80);
           if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000000000 || !/^[A-Z]{3}$/.test(currency)) return json({error:"Valid positive amount_minor and ISO currency are required"},400,origin);
+          if (body.offer_id) {
+            const ownedOffer = await env.DB.prepare("SELECT id FROM offer_catalog WHERE id=? AND merchant_id=? AND status='active'").bind(String(body.offer_id),merchantId).first();
+            if (!ownedOffer) return json({error:"offer_id must reference an active offer owned by this merchant"},400,origin);
+          }
           const id = makeId();
           try {
             await env.DB.prepare("INSERT INTO orders (id,merchant_id,offer_id,order_number,customer_ref,customer_name,customer_email,amount_minor,currency,description,metadata_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'created')")
@@ -1213,6 +1217,31 @@ export default {
             env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'payment_attempt',?,?)").bind(makeId(),merchantId,"payment_attempt.created",id,JSON.stringify({rail:selected.rail,provider}))
           ]);
           return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:initialStatus,amount_minor:order.amount_minor,currency:order.currency},upi_intent:upiIntent,routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Payment is not confirmed. UPI intent only starts a transfer; merchant bank evidence or an authorised provider confirmation is still required."},201,origin);
+        }
+        const directReviewRoute=url.pathname.match(/^\\/api\\/v1\\/payment-attempts\\/([0-9a-f-]{36})\\/confirm-direct-upi$/i);
+        if (request.method === "POST" && directReviewRoute) {
+          const attemptId=directReviewRoute[1];
+          const attempt=await env.DB.prepare("SELECT p.id,p.order_id,p.rail_type,p.status,p.amount_minor,p.currency,p.transaction_id,o.status AS order_status FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id WHERE p.id=? AND p.merchant_id=?").bind(attemptId,merchantId).first();
+          if(!attempt) return json({error:"Payment attempt not found"},404,origin);
+          if(attempt.rail_type!=="direct_upi" || !["created","pending","unknown"].includes(attempt.status) || attempt.transaction_id) return json({error:"Only an unresolved Direct UPI attempt can be reviewed"},409,origin);
+          if(body.merchant_confirmed_in_bank_statement!==true) return json({error:"Merchant must explicitly confirm the credit in their own bank statement"},400,origin);
+          const bankReference=String(body.bank_reference||"").trim().slice(0,120);
+          const bankPostedAt=String(body.bank_posted_at||"").trim().slice(0,50);
+          const bankAmount=Number(body.bank_amount_minor);
+          const bankCurrency=String(body.currency||attempt.currency).toUpperCase();
+          if(bankReference.length<4 || !Number.isSafeInteger(bankAmount) || bankAmount!==Number(attempt.amount_minor) || bankCurrency!==attempt.currency || !bankPostedAt || Number.isNaN(Date.parse(bankPostedAt))) return json({error:"Bank reference, valid posting date, exact amount and matching currency are required"},400,origin);
+          const existing=await env.DB.prepare("SELECT id FROM transactions WHERE merchant_id=? AND method='direct_upi' AND provider_reference=?").bind(merchantId,bankReference).first();
+          if(existing) return json({error:"This bank reference has already been used for another transaction"},409,origin);
+          const transactionId=makeId();
+          try {
+            await env.DB.batch([
+              env.DB.prepare("INSERT INTO transactions (id,merchant_id,amount_minor,currency,status,method,payer_reference,provider_reference,verification_source,verified_at) VALUES (?,?,?,?,'verified','direct_upi',?,?, 'merchant_manual_bank_review',datetime('now'))").bind(transactionId,merchantId,attempt.amount_minor,attempt.currency,String(body.payer_reference||"").slice(0,120)||null,bankReference),
+              env.DB.prepare("UPDATE payment_attempts SET transaction_id=?,provider_reference=?,status='verified',updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status IN ('created','pending','unknown')").bind(transactionId,bankReference,attemptId,merchantId),
+              env.DB.prepare("UPDATE orders SET status='paid',paid_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status='awaiting_payment'").bind(attempt.order_id,merchantId),
+              env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'merchant',?,'payment_attempt',?,?)").bind(makeId(),merchantId,"payment_attempt.direct_upi_verified",attemptId,JSON.stringify({transaction_id:transactionId,bank_reference:bankReference,bank_posted_at:bankPostedAt,amount_minor:bankAmount,currency:bankCurrency,verification_source:"merchant_manual_bank_review"}))
+            ]);
+          } catch { return json({error:"Could not record bank-statement review; verify the reference is unique and retry"},409,origin); }
+          return json({attempt_id:attemptId,transaction_id:transactionId,status:"verified",verification_source:"merchant_manual_bank_review",note:"Merchant attestation recorded. PAYNEX did not independently access or verify the bank account."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
           const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();

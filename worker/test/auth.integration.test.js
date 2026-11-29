@@ -33,7 +33,7 @@ test("Worker mounts auth endpoints and gates merchant session access", () => {
 
 test("Merchant dashboard exposes Google, email sign-in and password reset", () => {
   for (const id of ["googleSignIn", "authEmail", "authPassword", "forgotPassword"]) {
-    assert.match(adminDashboard, new RegExp('id="' + id + '"'));
+    assert.match(dashboard, new RegExp('id="' + id + '"'));
   }
 });
 

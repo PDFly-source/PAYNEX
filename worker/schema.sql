@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS merchants (
   business_name TEXT NOT NULL,
   email TEXT,
   upi_id TEXT,
+  upi_account_type TEXT NOT NULL DEFAULT 'personal' CHECK(upi_account_type IN ('personal','business')),
   currency TEXT NOT NULL DEFAULT 'INR',
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','suspended')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))

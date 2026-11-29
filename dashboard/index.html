@@ -11,6 +11,62 @@
 button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;margin:auto;padding:24px}.top{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:26px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,var(--cyan),#718aff);display:grid;place-items:center;color:#06111b;font-weight:900;font-size:20px;box-shadow:0 8px 28px #54d6d033}.brand strong{font-size:19px;letter-spacing:2px}.brand small{display:block;color:var(--muted);letter-spacing:.3px}.top-actions{display:flex;gap:10px;align-items:center}.pill{border:1px solid var(--line);background:#101b2b;color:var(--muted);border-radius:99px;padding:7px 12px;font-size:12px}.btn{border:1px solid var(--line);border-radius:10px;background:#17253a;color:var(--text);padding:9px 13px}.btn.primary{background:linear-gradient(120deg,#5ddbd2,#7ca4ff);border:0;color:#06121c;font-weight:750}.btn:disabled{opacity:.5;cursor:not-allowed}.layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px}.side{border:1px solid var(--line);border-radius:16px;background:#0c1524;padding:14px;height:max-content;position:sticky;top:18px}.navlabel{font-size:10px;color:#6f83a1;letter-spacing:1.5px;padding:12px 10px 7px}.nav{display:flex;align-items:center;gap:10px;padding:10px;border-radius:9px;color:#aebdd2;margin:2px 0}.nav.active{background:#172c3e;color:var(--cyan)}.nav span:first-child{width:18px;text-align:center}.side-note{border-top:1px solid var(--line);margin-top:16px;padding:14px 8px 4px;color:var(--muted);font-size:11px}.main{min-width:0}.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-bottom:20px}.eyebrow{color:var(--cyan);font-size:11px;letter-spacing:1.7px;text-transform:uppercase}.heading h1{font-size:27px;margin:4px 0 2px;letter-spacing:-.7px}.sub{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}.card{border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#121e30,#0d1625);padding:17px;min-width:0}.metric-label{color:var(--muted);font-size:12px}.metric{font-size:25px;font-weight:750;letter-spacing:-.6px;margin:9px 0 4px;overflow-wrap:anywhere}.metric-foot{font-size:11px;color:#8395ad}.section{margin-top:20px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}.section-head h2{font-size:16px;margin:0}.filters{display:flex;flex-wrap:wrap;gap:8px}.field{background:#0a1422;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px 10px;min-width:0}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:680px}th,td{text-align:left;padding:12px 11px;border-bottom:1px solid #1d2b40;white-space:nowrap}th{font-size:11px;color:#8194ae;font-weight:600}td{font-size:12px}tr:last-child td{border:0}.status{display:inline-flex;border-radius:99px;padding:4px 8px;font-size:10px;text-transform:capitalize;background:#243047;color:#c7d3e6}.status.verified{background:#123b32;color:#65e0b1}.status.pending{background:#3c321c;color:#f5d17b}.status.failed,.status.refunded{background:#3e222d;color:#ff9ba7}.muted{color:var(--muted)}.empty{text-align:center;color:var(--muted);padding:28px}.chart{height:190px;display:flex;align-items:end;gap:5px;padding:16px 4px 4px;border-bottom:1px solid var(--line)}.barcol{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:end;height:100%;gap:6px}.bar{width:min(28px,75%);min-height:3px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,var(--cyan),#6487ee);opacity:.9}.barlabel{font-size:9px;color:#8194ae;white-space:nowrap}.analytics-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:13px}.currency-row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.currency-row:last-child{border:0}.notice{border:1px solid #66542b;background:#2c2618;color:#e9d49e;border-radius:11px;padding:11px 13px;font-size:12px;margin-top:15px}.error{color:#ff9ba7;background:#351d29;border:1px solid #663344;border-radius:10px;padding:10px 12px;margin:12px 0;display:none}.connection{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px}.dot{width:7px;height:7px;border-radius:50%;background:var(--amber)}.dot.ok{background:var(--green)}.login{max-width:500px;margin:9vh auto;border:1px solid var(--line);border-radius:18px;padding:25px;background:linear-gradient(145deg,#132039,#0d1625);box-shadow:0 25px 80px #0006}.login h2{margin:0 0 7px}.login p{color:var(--muted)}.login label{display:block;color:#aebdd2;margin:16px 0 7px}.login input{width:100%}.login .btn{width:100%;margin-top:13px}.hidden{display:none!important}.footer{text-align:center;color:#657894;font-size:11px;padding:28px 0 10px}
 @media(max-width:980px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.side{position:static;display:flex;overflow:auto;gap:4px}.navlabel,.side-note{display:none}.nav{white-space:nowrap}.analytics-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.shell{padding:15px}.top{align-items:flex-start}.top-actions{flex-direction:column;align-items:flex-end}.heading{align-items:flex-start;flex-direction:column}.heading h1{font-size:23px}.grid{gap:9px}.card{padding:13px}.metric{font-size:21px}.pill{display:none}.filters>*{flex:1}.filters input{width:100%}}
+
+/* PAYNEX legacy workspace visual alignment */
+:root{--accent:#b8f477;--accent2:#77c8ff;--bg:#08111e;--panel:#101c2c;--panel2:#14243a;--line:rgba(157,179,204,.15);--muted:#96a8bd;--text:#f3f7fc;color-scheme:dark}
+body{background:radial-gradient(ellipse at 78% -12%,#1d3953 0,transparent 38%),var(--bg);font-family:'DM Sans',Inter,ui-sans-serif,system-ui,sans-serif}
+.shell{max-width:none;padding:0 36px 65px 306px}
+.layout{display:block}
+.side{position:fixed;z-index:30;inset:0 auto 0 0;width:272px;height:100dvh;overflow:auto;border:0;border-right:1px solid #9db3cc20;border-radius:0;padding:25px 17px 18px;background:linear-gradient(180deg,#0b1726f5,#081321f8);display:flex;flex-direction:column;box-shadow:none}
+.navlabel{display:block;color:#8ca1b9;font-size:9px;letter-spacing:.2em;font-weight:850;padding:9px 10px 13px}
+.nav{display:flex;align-items:center;gap:11px;min-height:45px;padding:0 13px;border:1px solid transparent;border-radius:12px;color:#a1b1c5;font-size:12px;font-weight:650;text-decoration:none;transition:.2s}
+.nav:hover{background:#ffffff0a;border-color:#ffffff10;color:#f4f8ff}
+.nav.active{background:linear-gradient(100deg,#b8f47720,#b8f47707);border-color:#b8f47726;color:#b8f477;box-shadow:inset 3px 0 #b8f477,0 8px 25px #0002}
+.nav span:first-child{width:18px;text-align:center}
+.side-note{display:block;margin-top:20px;padding:14px 9px;border-top:1px solid #9db3cc20;color:#8da3bd;font-size:10px;line-height:1.7}
+.merchant-sidebar-foot{margin-top:auto;padding:14px 8px 0;border-top:1px solid #9db3cc20;color:#b8f477;font-size:9px}
+.merchant-sidebar-foot .btn{margin-top:10px;width:100%}
+.main{max-width:1600px;margin:0 auto}
+.heading{min-height:76px;padding:12px 0 18px;margin-bottom:17px;border-bottom:1px solid #9db3cc20;align-items:center}
+.heading-title{display:flex;align-items:center;gap:12px}
+.heading h1{font:800 clamp(27px,3vw,38px)/1.08 Manrope,Inter,sans-serif;letter-spacing:-.055em}
+.eyebrow{color:#b8f477;font-size:9px;letter-spacing:.2em;font-weight:800}
+.card{border-color:#9db3cc22;border-radius:16px;background:linear-gradient(145deg,#14243aee,#0e1b2bee);box-shadow:0 16px 45px #0002}
+.section{scroll-margin-top:20px;margin-top:26px}
+.section-head h2{font:750 15px Manrope,Inter,sans-serif}
+.btn{border-color:#9db3cc30;background:#172a41;color:#edf3ff;border-radius:11px;font-size:11px;font-weight:750;min-height:39px}
+.btn.primary{background:linear-gradient(120deg,#b8f477,#8fd65b);color:#142416;border:0}
+.field{border-color:#9db3cc30;background:#091625;color:#f3f7fc}
+.pill{border-color:#9db3cc30;background:#172a41;color:#b9c9dc}
+.metric{font:800 26px Manrope;color:#f3f7fc}
+.metric-label{font-size:10px;letter-spacing:.05em}
+.table-wrap{border-color:#9db3cc22;border-radius:15px;background:#0e1b2b}
+th{background:#ffffff04;color:#91a5bc}
+td{color:#c4d1df}
+.currency-row{border-color:#9db3cc20}
+.merchant-mobile-menu{display:none;width:38px;height:38px;border:1px solid #9db3cc30;border-radius:10px;background:#172a41;color:#f3f7fc;font-size:18px}
+.merchant-top-actions{display:flex;align-items:center;gap:8px}
+.merchant-drawer-scrim{display:none}
+body.merchant-drawer-open{overflow:hidden}
+#merchantOverview,#merchantTransactions,#merchantLinks,#merchantSubscriptions,#merchantSettings,#merchantWebhooks,#merchantAudit,#merchantReports{scroll-margin-top:18px}
+@media(max-width:980px){.shell{padding:0 16px 55px}.side{transform:translateX(-105%);transition:transform .25s ease;box-shadow:0 22px 70px #0008}.side.drawer-open{transform:translateX(0)}.merchant-mobile-menu{display:grid;place-items:center}.merchant-drawer-scrim.open{display:block;position:fixed;inset:0;z-index:25;border:0;background:#020711b8;backdrop-filter:blur(3px)}.heading{align-items:flex-start}.navlabel{display:block}.nav{white-space:normal}.merchant-sidebar-foot{display:block}}
+@media(max-width:560px){.shell{padding:0 12px 48px}.heading{gap:10px}.heading-title{align-items:flex-start}.heading h1{font-size:25px}.merchant-top-actions{flex-direction:row}.merchant-top-actions .btn{padding:8px 9px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:14px}}
+
+
+body[data-merchant-theme="light"]{background:#f3f6f8;color:#142338}
+body[data-merchant-theme="light"] .shell{background:#f3f6f8}
+body[data-merchant-theme="light"] .side{background:#fff;border-right-color:#dce4eb}
+body[data-merchant-theme="light"] .nav{color:#53677d}
+body[data-merchant-theme="light"] .nav.active{background:#a1dc6220;color:#36551e;border-color:#a1dc6260}
+body[data-merchant-theme="light"] .card,body[data-merchant-theme="light"] .table-wrap{background:#fff;color:#142338;border-color:#dce4eb}
+body[data-merchant-theme="light"] .field{background:#f7fafc;color:#142338;border-color:#dce4eb}
+body[data-merchant-theme="light"] .btn{background:#edf2f6;color:#142338;border-color:#dce4eb}
+body[data-merchant-theme="light"] .btn.primary{background:#a1dc62;color:#213d19;border:0}
+body[data-merchant-theme="light"] .metric{color:#142338}
+body[data-merchant-theme="light"] td{color:#53677d}
+body[data-merchant-theme="light"] th{background:#f7fafc;color:#53677d}
+body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .sub{color:#5e7186}
+
 </style>
 </head>
 <body>
@@ -20,27 +76,69 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  <div class="top-actions"><span class="pill">SECURE SESSION · KEY NOT SAVED</span><button class="btn" id="logout" disabled>Disconnect</button></div>
 </header>
 <section id="login" class="login">
- <div class="eyebrow">MERCHANT ACCESS</div><h2>Connect your PAYNEX account</h2>
- <p>Enter your merchant API key to load your private dashboard. Your key stays in this browser tab's memory and is never saved to local storage.</p>
- <label for="apiKey">Merchant API key</label><input class="field" id="apiKey" type="password" autocomplete="off" placeholder="Paste your PAYNEX API key">
- <button class="btn primary" id="connect">Connect securely</button><div class="error" id="loginError"></div>
- <p class="muted">API endpoint: same-origin PAYNEX Worker. Never share this key or paste it into an untrusted device.</p>
+ <div class="eyebrow">PAYNEX ACCOUNT ACCESS</div><h2>Welcome to PAYNEX</h2>
+ <p>Sign in with Google or your verified email address. Dashboard access is available only when your verified email matches an active PAYNEX merchant account.</p>
+ <button class="btn" id="googleSignIn" type="button">Continue with Google</button>
+ <div id="emailAuthPanel">
+ <div style="display:flex;align-items:center;gap:10px;margin:16px 0;color:var(--muted);font-size:12px"><span style="height:1px;background:var(--line);flex:1"></span>OR EMAIL<span style="height:1px;background:var(--line);flex:1"></span></div>
+ <div id="authMode" class="muted" style="font-size:12px">Create an account</div>
+ <label for="authName">Name</label><input class="field" id="authName" maxlength="100" autocomplete="name" placeholder="Your name">
+ <label for="authEmail">Email address</label><input class="field" id="authEmail" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com">
+ <label for="authPassword">Password</label><input class="field" id="authPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters">
+ <button class="btn primary" id="emailAuth" type="button">Create account</button>
+ <button class="btn" id="toggleAuth" type="button" style="width:100%;margin-top:8px">Already have an account? Sign in</button>
+ <button class="btn" id="forgotPassword" type="button" style="width:100%;margin-top:8px">Forgot password?</button>
+ </div>
+ <p id="emailAuthUnavailable" class="muted hidden">Email/password sign-in is temporarily unavailable until PAYNEX configures a verified email sender. Continue with Google for now.</p>
+ <div class="error" id="loginError"></div>
+ <div style="height:1px;background:var(--line);margin:18px 0"></div>
+ <details><summary class="muted" style="cursor:pointer">Existing merchant API key</summary>
+  <label for="apiKey">Merchant API key</label><input class="field" id="apiKey" type="password" autocomplete="off" placeholder="Paste your PAYNEX API key">
+  <button class="btn" id="connect" type="button" style="width:100%;margin-top:10px">Connect with API key</button>
+ </details>
+</section>
+<section id="onboarding" class="login hidden" style="max-width:760px;margin:30px auto">
+ <div class="eyebrow">MERCHANT ONBOARDING</div><h2>Your gateway application</h2>
+ <p>Submit your business profile and track PAYNEX review. Gateway approval and Worker merchant activation are separate steps; payment processing still requires an approved provider.</p>
+ <form id="gatewayApplicationForm" class="card" style="padding:20px">
+  <label for="applicationBusiness">Business / trading name</label><input class="field" id="applicationBusiness" maxlength="100" required placeholder="Your business name">
+  <label for="applicationType">Business type</label><select class="field" id="applicationType"><option>Individual / Freelancer</option><option>Proprietorship</option><option>Partnership</option><option>LLP</option><option>Private Limited</option><option>Other</option></select>
+  <label for="applicationWebsite">Website or app URL (optional)</label><input class="field" id="applicationWebsite" maxlength="500" type="url" placeholder="https://example.com">
+  <label for="applicationCountry">Country</label><input class="field" id="applicationCountry" maxlength="60" value="India" required>
+  <label for="applicationVolume">Expected monthly volume</label><select class="field" id="applicationVolume"><option>Below ₹1 lakh</option><option>₹1–5 lakh</option><option>₹5–25 lakh</option><option>₹25 lakh–₹1 crore</option><option>Above ₹1 crore</option></select>
+  <label for="applicationUseCase">Payment use case</label><textarea class="field" id="applicationUseCase" maxlength="2000" rows="4" required placeholder="Describe what you sell, how customers pay, and how you fulfil orders (at least 10 characters)."></textarea>
+  <button class="btn primary" id="submitGatewayApplication" type="submit">Submit gateway application</button>
+  <div class="error" id="applicationSubmitError"></div>
+ </form>
+ <div class="section" style="padding:20px 0"><div class="section-head"><h2>Your applications</h2><button class="btn" id="refreshApplications" type="button">↻ Refresh</button></div><div id="myApplications"><p class="muted">Loading applications…</p></div></div>
+ <button class="btn" id="merchantBackToDashboard" type="button">Return to merchant workspace</button><button class="btn" id="onboardingLogout" type="button">Sign out</button>
 </section>
 <div id="app" class="layout hidden">
  <aside class="side">
-  <div class="nav active"><span>▦</span>Overview</div><div class="nav"><span>↔</span>Transactions</div><div class="nav"><span>⌁</span>Analytics</div><div class="nav"><span>⌘</span>Payment links</div>
-  <div class="side-note">PAYNEX · Merchant workspace<br>Payments stay pending until verified by an authorised provider.</div>
+  <div class="navlabel">MERCHANT WORKSPACE</div>
+  <a class="nav active" href="#merchantOverview" data-merchant-nav="merchantOverview"><span>▦</span>Overview</a>
+  <a class="nav" href="#onboarding" data-merchant-nav="merchantApplications"><span>▤</span>Gateway application</a>
+  <a class="nav" href="#merchantTransactions" data-merchant-nav="merchantTransactions"><span>↔</span>Transactions</a>
+  <a class="nav" href="#merchantLinks" data-merchant-nav="merchantLinks"><span>⌘</span>Payment links</a>
+  <a class="nav" href="#merchantCustomers" data-merchant-nav="merchantCustomers"><span>♙</span>Orders & customers</a>
+  <a class="nav" href="#merchantSubscriptions" data-merchant-nav="merchantSubscriptions"><span>↻</span>Subscriptions</a>
+  <a class="nav" href="#merchantReports" data-merchant-nav="merchantReports"><span>⌁</span>Reports & analytics</a>
+  <a class="nav" href="#merchantSettings" data-merchant-nav="merchantSettings"><span>⚙</span>Settings & security</a>
+  <a class="nav" href="#merchantWebhooks" data-merchant-nav="merchantWebhooks"><span>↗</span>Webhooks</a>
+  <a class="nav" href="#merchantAudit" data-merchant-nav="merchantAudit"><span>≡</span>Activity log</a>
+  <a class="nav" href="#merchantBilling" data-merchant-nav="merchantBilling"><span>₹</span>Platform invoices</a>
+  <div class="side-note">PAYNEX · Merchant workspace<br>Payments stay pending until verified by an authorised provider.</div><div class="merchant-sidebar-foot"><span>♢ Secure merchant session</span><button class="btn" id="merchantSideSignOut" type="button">Sign out</button></div>
  </aside>
  <main class="main">
-  <div class="heading"><div><div class="eyebrow">OVERVIEW / LIVE DATA</div><h1>Good to see you.</h1><div class="sub">Your payment activity at a glance.</div></div><div><div class="connection"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div><button class="btn" id="refresh" style="margin-top:8px">↻ Refresh data</button></div></div>
+  <div class="heading" id="merchantOverview"><div class="heading-title"><button class="merchant-mobile-menu" id="merchantMobileMenu" aria-label="Open merchant navigation" aria-expanded="false">☰</button><div><div class="eyebrow">OVERVIEW / LIVE DATA</div><h1>Good to see you.</h1><div class="sub">Your payment activity at a glance.</div></div></div><div><div class="connection"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div><div class="merchant-top-actions"><button class="btn" id="merchantThemeToggle" type="button">☼ Theme</button><button class="btn" id="refresh" style="margin-top:8px">↻ Refresh data</button></div></div></div>
   <div class="error" id="appError"></div>
-  <section class="grid">
+  <section class="grid" id="merchantOverviewMetrics">
    <article class="card"><div class="metric-label">Total transactions</div><div class="metric" id="total">—</div><div class="metric-foot">All recorded attempts</div></article>
    <article class="card"><div class="metric-label">Verified transactions</div><div class="metric" id="verified">—</div><div class="metric-foot">Provider-confirmed only</div></article>
    <article class="card"><div class="metric-label">Pending transactions</div><div class="metric" id="pending">—</div><div class="metric-foot">Awaiting confirmation</div></article>
    <article class="card"><div class="metric-label">Verified volume</div><div class="metric" id="volume">—</div><div class="metric-foot">Separated by currency below</div></article>
   </section>
-  <section class="section">
+  <section class="section" id="merchantTransactions">
    <div class="section-head"><h2>Transactions</h2><div class="filters">
     <input class="field" id="from" type="date" aria-label="From date"><input class="field" id="to" type="date" aria-label="To date">
     <select class="field" id="status"><option value="">All statuses</option><option>pending</option><option>verified</option><option>failed</option><option>expired</option><option>refunded</option></select>
@@ -51,7 +149,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     <div class="section-head" style="margin:12px 0 0"><span class="muted" id="pageInfo">—</span><div><button class="btn" id="prev">Previous</button> <button class="btn" id="next">Next</button></div></div>
    </div>
   </section>
-  <section class="section">
+  <section class="section" id="merchantLinks">
    <div class="section-head"><h2>Payment links</h2><button class="btn" id="loadLinks">↻ Refresh links</button></div>
    <div class="analytics-grid">
     <article class="card">
@@ -64,7 +162,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     <article class="card"><div class="metric-label">Your recent payment links</div><div id="paymentLinks"><div class="empty">Loading links…</div></div></article>
    </div>
   </section>
-  <section class="section">
+  <section class="section" id="merchantSubscriptions">
    <div class="section-head"><h2>Universal offers & subscriptions</h2><button class="btn" id="refreshOffers">↻ Refresh offers</button></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Create offer / subscription pack</div>
@@ -75,10 +173,10 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     </article>
     <article class="card"><div class="metric-label">Offers</div><div id="offersList"><div class="empty">No offers yet.</div></div></article>
    </div>
-   <div class="analytics-grid" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Refund requests</div><div id="refundsList"><div class="empty">None yet.</div></div></article></div>
+   <div class="analytics-grid" id="merchantCustomers" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Refund requests</div><div id="refundsList"><div class="empty">None yet.</div></div></article></div>
   </section>
   
-  <section class="section">
+  <section class="section" id="merchantSettings">
    <div class="section-head"><h2>API key management</h2><button class="btn" id="refreshKeys">↻ Refresh keys</button></div>
    <div class="analytics-grid">
     <article class="card">
@@ -90,9 +188,25 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     </article>
     <article class="card"><div class="metric-label">Active API keys</div><div id="apiKeys"><div class="empty">Loading keys…</div></div></article>
    </div>
+   <div class="analytics-grid" style="margin-top:14px">
+    <article class="card">
+     <div class="metric-label">UPI collection profile</div>
+     <p class="muted" style="font-size:13px">Save the UPI ID used to build a UPI intent. This does not verify ownership or confirm a payment.</p>
+     <label class="metric-label" for="merchantUpiId">Merchant UPI ID / VPA</label>
+     <input class="field" id="merchantUpiId" maxlength="256" autocomplete="off" placeholder="yourname@bank" style="width:100%;margin:7px 0 12px">
+     <label class="metric-label" for="merchantUpiType">Account type</label>
+     <select class="field" id="merchantUpiType" style="width:100%;margin:7px 0 12px"><option value="personal">Personal — testing only</option><option value="business">Business</option></select>
+     <button class="btn primary" id="saveMerchantUpi" type="button">Save UPI details</button>
+     <div class="error" id="merchantUpiError"></div><div class="notice hidden" id="merchantUpiResult" role="status" aria-live="polite"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Payment safety</div>
+     <p class="muted" style="font-size:13px">Personal UPI is for permitted manual testing only. Do not use it for public commercial collections unless your bank and applicable rules allow it.</p>
+     <p class="muted" style="font-size:13px">UPI intent, app return, screenshot or customer claim never marks a payment verified. Only authorised provider-side confirmation can do that.</p>
+    </article>
+   </div>
   </section>
-  <section class="section">
-   <section class="section">
+  <section class="section" id="merchantWebhooks">
    <div class="section-head"><h2>Webhook management</h2><button class="btn" id="refreshWebhooks">↻ Refresh webhooks</button></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Register HTTPS endpoint</div>
@@ -104,10 +218,16 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
    <article class="card section"><div class="section-head"><h3>Recent deliveries</h3><button class="btn" id="refreshDeliveries">↻ Refresh deliveries</button></div><div id="webhookDeliveries"><div class="empty">Connect to load deliveries.</div></div></article>
   </section>
-  <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
+  <section class="section" id="merchantAudit">
+   <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
    <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
   </section>
-  <section class="section">
+  <section class="section" id="merchantBilling">
+   <div class="section-head"><h2>PAYNEX platform invoices</h2><button class="btn" id="refreshMerchantBilling">↻ Refresh invoices</button></div>
+   <div class="notice">These invoices are separate software/service fees. They do not reduce your customer payment settlement. If an invoice is open, use the payment instructions provided separately by PAYNEX support; status changes only after the admin verifies the external payment reference.</div>
+   <div class="card" id="merchantBillingInvoices"><div class="empty">Connect to load invoices.</div></div>
+  </section>
+  <section class="section" id="merchantReports">
    <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Daily verified volume · minor units</div><div id="chart" class="chart"><div class="empty">No analytics loaded.</div></div></article>
@@ -122,7 +242,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
 </div>
 <script>
 (()=> {
- let apiKey="",offset=0,totalRows=0,limit=25;
+ let apiKey="",offset=0,totalRows=0,limit=25,authMode="signup";
  const $=id=>document.getElementById(id);
  const fmt=n=>Number(n||0).toLocaleString("en-IN");
  const money=(minor,currency)=>{try{const digits=new Intl.NumberFormat("en",{style:"currency",currency}).resolvedOptions().maximumFractionDigits;return new Intl.NumberFormat("en-IN",{style:"currency",currency,minimumFractionDigits:digits,maximumFractionDigits:digits}).format(Number(minor||0)/Math.pow(10,digits));}catch{return currency+" "+fmt(minor)+" minor units";}};
@@ -139,7 +259,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings,refunds]=await Promise.all([
+   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings,refunds,billing]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
@@ -152,7 +272,8 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     api("/api/v1/subscriptions").catch(()=>({subscriptions:[]})),
     api("/api/v1/purchases").catch(()=>({purchases:[]})),
     api("/api/v1/bookings").catch(()=>({bookings:[]})),
-    api("/api/v1/refunds").catch(()=>({refunds:[]}))
+    api("/api/v1/refunds").catch(()=>({refunds:[]})),
+    api("/api/v1/billing/invoices").catch(error=>({invoices:[],error:error.message}))
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -174,8 +295,13 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    renderPurchases(purchases.purchases||[]);
    renderBookings(bookings.bookings||[]);
    renderRefunds(refunds.refunds||[]);
+   renderMerchantBillingInvoices(billing.invoices||[]);
+   if(billing.error) $("merchantBillingInvoices").textContent="Invoice service is not available yet: "+billing.error;
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
+ }
+ function renderMerchantBillingInvoices(rows){
+  $("merchantBillingInvoices").innerHTML=rows.length?rows.map(i=>'<div class="currency-row"><div><strong>'+money(i.subtotal_minor,i.currency)+' · '+esc(i.status)+'</strong><br><small class="muted">'+esc(i.period_start)+' → '+esc(i.period_end)+' · Due '+esc(i.due_at)+'</small><br><small class="muted">Invoice '+esc(i.id)+'</small>'+(i.paid_reference?'<br><small class="muted">Payment reference: '+esc(i.paid_reference)+'</small>':'')+'</div><span class="status '+esc(i.status)+'">'+esc(i.status)+'</span></div>').join(''):'<div class="empty">No platform invoices have been issued.</div>';
  }
  function renderTransactions(rows){
   $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+money(t.amount_minor,t.currency||"INR")+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td><td>'+(t.status==="verified"?'<button class="btn" data-refund="'+esc(t.id)+'">Request full refund</button>':'—')+'</td></tr>').join(""):'<tr><td colspan="7" class="empty">No transactions match these filters.</td></tr>';
@@ -280,20 +406,165 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ async function loadMerchantUpiProfile(){
+  try{
+   const profile=await api("/api/v1/merchant/upi");
+   $("merchantUpiId").value=profile.upi_id||"";
+   $("merchantUpiType").value=profile.account_type==="business"?"business":"personal";
+  }catch(e){error("merchantUpiError",e.message)}
+ }
+ async function enterDashboard(){
+  $("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;
+  await load();
+  await loadMerchantUpiProfile();
+ }
  async function connect(){
   apiKey=$("apiKey").value.trim();
   if(!apiKey){error("loginError","Enter your merchant API key.");return}
   $("connect").disabled=true;$("connect").textContent="Connecting…";error("loginError","");
-  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();}
+  try{await api("/api/v1/summary");$("apiKey").value="";await enterDashboard();}
   catch(e){apiKey="";error("loginError",e.message)}
-  finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
+  finally{$("connect").disabled=false;$("connect").textContent="Connect with API key"}
  }
+ async function authRequest(path,payload){
+  const response=await fetch("/api/auth/"+path,{method:"POST",headers:{"content-type":"application/json","accept":"application/json"},credentials:"same-origin",body:JSON.stringify(payload)});
+  const data=await response.json().catch(()=>({message:"Invalid authentication response"}));
+  if(!response.ok)throw new Error(data.message||data.error||"Authentication failed");
+  return data;
+ }
+ async function emailAuth(){
+  const email=$("authEmail").value.trim(),password=$("authPassword").value,name=$("authName").value.trim();
+  if(!email||!password){error("loginError","Enter your email address and password.");return}
+  if(password.length<8){error("loginError","Password must be at least 8 characters.");return}
+  $("emailAuth").disabled=true;error("loginError","");
+  try{
+   if(authMode==="signup"){
+    if(!name){error("loginError","Enter your name to create an account.");return}
+    await authRequest("sign-up/email",{name,email,password});
+    error("loginError","Account created. Check your email for the verification link, then sign in.");
+   }else{
+    await authRequest("sign-in/email",{email,password});
+    await api("/api/v1/summary");
+    await enterDashboard();
+   }
+  }catch(e){error("loginError",e.message)}
+  finally{$("emailAuth").disabled=false}
+ }
+ async function googleSignIn(){
+  error("loginError","");
+  $("googleSignIn").disabled=true;
+  try{
+   const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/"});
+   if(!result.url)throw new Error("Google authorization URL was not returned.");
+   location.assign(result.url);
+  }catch(e){error("loginError",e.message);$("googleSignIn").disabled=false}
+ }
+ async function forgotPassword(){
+  const email=$("authEmail").value.trim();
+  if(!email){error("loginError","Enter your account email first.");return}
+  $("forgotPassword").disabled=true;error("loginError","");
+  try{
+   await authRequest("request-password-reset",{email,redirectTo:location.origin+"/"});
+   error("loginError","If this email has an account, a password-reset link will be sent.");
+  }catch(e){error("loginError",e.message)}
+  finally{$("forgotPassword").disabled=false}
+ }
+ async function loadMyApplications(){
+  const box=$("myApplications");box.innerHTML='<p class="muted">Loading applications…</p>';
+  try{
+   const response=await fetch("/api/merchant/applications",{credentials:"same-origin",cache:"no-store"});
+   const data=await response.json().catch(()=>({error:"Invalid response"}));
+   if(!response.ok)throw new Error(data.error||"Could not load applications");
+   const rows=data.applications||[];
+   box.innerHTML=rows.length?rows.map(a=>'<article class="currency-row"><div><strong>'+esc(a.business_name)+'</strong><br><small class="muted">'+esc(a.business_type)+' · '+esc(a.country)+' · '+esc(a.created_at)+'</small><p class="muted">Review: '+esc(a.status.replaceAll("_"," "))+' · Gateway: '+esc(a.gateway_status.replaceAll("_"," "))+'</p>'+(a.review_note?'<p class="muted">Admin note: '+esc(a.review_note)+'</p>':'')+'</div></article>').join(""):'<div class="empty">No applications yet. Submit your business profile above.</div>';
+  }catch(e){box.innerHTML='<p class="error">'+esc(e.message)+'</p>'}
+ }
+ async function submitGatewayApplication(event){
+  event.preventDefault();error("applicationSubmitError","");
+  const button=$("submitGatewayApplication");button.disabled=true;
+  const payload={business_name:$("applicationBusiness").value.trim(),business_type:$("applicationType").value,website:$("applicationWebsite").value.trim(),country:$("applicationCountry").value.trim(),monthly_volume:$("applicationVolume").value,use_case:$("applicationUseCase").value.trim()};
+  try{
+   const response=await fetch("/api/applications",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});
+   const data=await response.json().catch(()=>({error:"Invalid response"}));
+   if(!response.ok)throw new Error(data.error||"Application could not be submitted");
+   $("gatewayApplicationForm").reset();$("applicationCountry").value="India";
+   await loadMyApplications();alert("Gateway application submitted. Track its review status below.");
+  }catch(e){error("applicationSubmitError",e.message)}
+  finally{button.disabled=false}
+ }
+ async function loadAuthCapabilities(){
+  try{
+   const response=await fetch("/api/config",{credentials:"same-origin",cache:"no-store"});
+   const config=await response.json();
+   const emailEnabled=Boolean(config?.auth?.emailPassword);
+   $("emailAuthPanel").classList.toggle("hidden",!emailEnabled);
+   $("emailAuthUnavailable").classList.toggle("hidden",emailEnabled);
+  }catch{
+   $("emailAuthPanel").classList.add("hidden");
+   $("emailAuthUnavailable").classList.remove("hidden");
+  }
+ }
+ async function checkExistingSession(){
+  try{
+   const response=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)return;
+   const session=await response.json();
+   if(session?.user?.email){
+    try{
+     await api("/api/v1/summary");
+     await enterDashboard();
+    }catch(authError){
+     const message=String(authError?.message||"");
+     if(/unauthori[sz]ed|401/i.test(message)){
+      $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");
+      await loadMyApplications();
+     }else{
+      error("loginError","Google sign-in succeeded, but the merchant dashboard could not load: "+(message||"Please try again."));
+     }
+    }
+   }
+  }catch{
+   error("loginError","Could not verify your PAYNEX session. Please refresh and try again.");
+  }
+ }
+ void loadAuthCapabilities();
+ $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("connect").addEventListener("click",connect);
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
- $("logout").addEventListener("click",()=>{apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";});
- $("refresh").addEventListener("click",load);
+ $("emailAuth").addEventListener("click",emailAuth);
+ $("googleSignIn").addEventListener("click",googleSignIn);
+ $("forgotPassword").addEventListener("click",forgotPassword);
+ $("toggleAuth").addEventListener("click",()=>{
+  authMode=authMode==="signup"?"signin":"signup";
+  $("authName").classList.toggle("hidden",authMode==="signin");
+  $("authName").previousElementSibling.classList.toggle("hidden",authMode==="signin");
+  $("authPassword").autocomplete=authMode==="signup"?"new-password":"current-password";
+  $("authMode").textContent=authMode==="signup"?"Create an account":"Sign in to your account";
+  $("emailAuth").textContent=authMode==="signup"?"Create account":"Sign in";
+  $("toggleAuth").textContent=authMode==="signup"?"Already have an account? Sign in":"New to PAYNEX? Create account";
+  error("loginError","");
+ });
+ $("logout").addEventListener("click",async()=>{
+  try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"});}catch{}
+  apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";
+ });
+ checkExistingSession();
+ $("refresh").addEventListener("click",load);$("refreshMerchantBilling").addEventListener("click",load);
  $("loadLinks").addEventListener("click",load);
  $("refreshKeys").addEventListener("click",load);
+ $("saveMerchantUpi").addEventListener("click",async()=>{
+  error("merchantUpiError","");
+  $("merchantUpiResult").classList.add("hidden");
+  const upi_id=$("merchantUpiId").value.trim();
+  if(!upi_id){error("merchantUpiError","Enter a valid UPI ID / VPA.");return}
+  const button=$("saveMerchantUpi");button.disabled=true;
+  try{
+   const result=await api("/api/v1/merchant/upi",{method:"POST",body:JSON.stringify({upi_id,account_type:$("merchantUpiType").value})});
+   $("merchantUpiResult").textContent=result.message||"UPI details saved. Payment confirmation still requires authorised provider verification.";
+   $("merchantUpiResult").classList.remove("hidden");
+  }catch(e){error("merchantUpiError",e.message)}
+  finally{button.disabled=false}
+ });
  $("refreshAudit").addEventListener("click",load);
  $("refreshWebhooks").addEventListener("click",refreshWebhooks);
  $("refreshDeliveries").addEventListener("click",refreshDeliveries);
@@ -307,6 +578,25 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("filter").addEventListener("click",()=>{offset=0;load()});
  $("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
  $("next").addEventListener("click",()=>{offset+=limit;load()});
+})();
+</script>
+
+<script>
+(()=> {
+ const app=document.getElementById("app"),side=app?.querySelector(".side"),menu=document.getElementById("merchantMobileMenu");
+ if(!app||!side)return;
+ const scrim=document.createElement("button");scrim.className="merchant-drawer-scrim";scrim.type="button";scrim.setAttribute("aria-label","Close merchant navigation");app.appendChild(scrim);
+ const close=()=>{side.classList.remove("drawer-open");scrim.classList.remove("open");menu?.setAttribute("aria-expanded","false");document.body.classList.remove("merchant-drawer-open")};
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")close()});
+ menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);document.body.classList.toggle("merchant-drawer-open",open);menu.setAttribute("aria-expanded",String(open))});
+ scrim.addEventListener("click",close);
+ document.querySelectorAll("[data-merchant-nav]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===a));close();if(a.dataset.merchantNav==="merchantApplications"){app.classList.add("hidden");document.getElementById("onboarding")?.classList.remove("hidden");void loadMyApplications();return}const target=document.getElementById(a.dataset.merchantNav);target?.scrollIntoView({behavior:"smooth",block:"start"})}));
+ document.getElementById("merchantSideSignOut")?.addEventListener("click",()=>document.getElementById("logout")?.click());
+ document.getElementById("merchantBackToDashboard")?.addEventListener("click",()=>{document.getElementById("onboarding")?.classList.add("hidden");app.classList.remove("hidden")});
+ document.getElementById("merchantThemeToggle")?.addEventListener("click",()=>{const light=document.body.dataset.merchantTheme!=="light";document.body.dataset.merchantTheme=light?"light":"dark";document.getElementById("merchantThemeToggle").textContent=light?"☾ Dark":"☼ Light"});
+ const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantCustomers","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports"];
+ const targets=ids.map(id=>document.getElementById(id)).filter(Boolean);
+ if("IntersectionObserver" in window){const io=new IntersectionObserver(entries=>{const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];if(visible){const anchor=document.querySelector('[data-merchant-nav="'+visible.target.id+'"]');if(anchor){document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===anchor))}}},{rootMargin:"-15% 0px -70% 0px",threshold:[0,.1,.35]});targets.forEach(el=>io.observe(el))}
 })();
 </script>
 </body></html>

@@ -2,13 +2,14 @@ import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackField
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
+import { createPaynexAuth } from "./auth.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -21,8 +22,8 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "payment-initiate" ? 20 : 120;
+  const routeClass = url.pathname === "/api/admin/key-login" ? "admin-key-login" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "payment-initiate" ? 20 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
@@ -32,31 +33,126 @@ async function enforceRateLimit(env, request, url) {
     const count = Number(row?.request_count || 0);
     return count > limit ? { limited: true, retryAfter: windowSeconds } : { limited: false };
   } catch {
-    return { limited: false, unavailable: true };
+    return { limited: routeClass === "admin-key-login", unavailable: true };
   }
 }
+const ADMIN_KEY_COOKIE = "__Host-paynex_admin_key";
+const ADMIN_KEY_SESSION_SECONDS = 8 * 60 * 60;
+function cookieValue(request, name) {
+  const cookies = String(request.headers.get("cookie") || "").split(";");
+  for (const item of cookies) {
+    const index = item.indexOf("=");
+    if (index < 0) continue;
+    if (item.slice(0, index).trim() === name) return item.slice(index + 1).trim();
+  }
+  return "";
+}
+async function secretMatches(candidate, configured) {
+  const encoder = new TextEncoder();
+  const [left, right] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(candidate)),
+    crypto.subtle.digest("SHA-256", encoder.encode(configured))
+  ]);
+  const a = new Uint8Array(left), b = new Uint8Array(right);
+  let difference = 0;
+  for (let index = 0; index < a.length; index++) difference |= a[index] ^ b[index];
+  return difference === 0;
+}
+async function signAdminKeySession(payload, secret) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  return btoa(String.fromCharCode(...signature)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+async function verifyAdminKeySession(request, env) {
+  const secret = String(env.ADMIN_ACCESS_KEY || "");
+  if (!/^[0-9a-f]{64}$/i.test(secret)) return false;
+  const token = cookieValue(request, ADMIN_KEY_COOKIE);
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const [expiresText, nonce, signature] = parts;
+  const expires = Number(expiresText);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + ADMIN_KEY_SESSION_SECONDS + 60 || !/^[0-9a-f-]{36}$/i.test(nonce) || !/^[A-Za-z0-9_-]{40,50}$/.test(signature)) return false;
+  try {
+    const payload = expiresText + "." + nonce;
+    const expected = await signAdminKeySession(payload, secret);
+    return await secretMatches(signature, expected);
+  } catch {
+    return false;
+  }
+}
+function adminKeyCookie(value, maxAge) {
+  return ADMIN_KEY_COOKIE + "=" + value + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
+}
+function sameOriginAdminRequest(request, url) {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  try { return new URL(origin).origin === url.origin; } catch { return false; }
+}
 async function authenticateAdmin(request, env) {
-  const supplied = request.headers.get("x-admin-token") || "";
-  const expected = env.ADMIN_API_TOKEN || "";
-  if (!expected || !supplied || supplied.length > 512) return false;
-  const [a, b] = await Promise.all([sha256(supplied), sha256(expected)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  if (await verifyAdminKeySession(request, env)) return { ok: true, email: "admin-secret-key", authMethod: "secret_key" };
+  const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+  if (!allowedEmail) return { ok: false, status: 503, error: "Admin email allowlist is not configured" };
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    const email = String(session?.user?.email || "").trim().toLowerCase();
+    if (!email || session?.user?.emailVerified !== true) {
+      return { ok: false, status: 401, error: "A verified Google/email session is required" };
+    }
+    if (email !== allowedEmail) {
+      return { ok: false, status: 403, error: "This account is not authorised for the PAYNEX Admin Portal" };
+    }
+    const googleAccount = await env.DB.prepare(
+      "SELECT id FROM account WHERE userId=? AND providerId='google' LIMIT 1"
+    ).bind(session.user.id).first();
+    if (!googleAccount) {
+      return { ok: false, status: 403, error: "Link and sign in with the authorised Google account to access the Admin Portal" };
+    }
+    return { ok: true, email, authMethod: "google" };
+  } catch {
+    return { ok: false, status: 401, error: "Admin session could not be verified" };
+  }
+}
+async function getVerifiedSession(request, env) {
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    const email = String(session?.user?.email || "").trim().toLowerCase();
+    if (!email || session?.user?.emailVerified !== true) return null;
+    return { email, name: String(session.user.name || "").slice(0, 100) };
+  } catch {
+    return null;
+  }
 }
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
   if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
-  if (!key) return null;
-  const keyHash = await sha256(key);
-  const row = await env.DB.prepare(
-    "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
-  ).bind(keyHash).first();
-  if (row) {
-    await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
-      .bind(keyHash).run();
+  if (key) {
+    const keyHash = await sha256(key);
+    const row = await env.DB.prepare(
+      "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
+    ).bind(keyHash).first();
+    if (row) {
+      await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
+        .bind(keyHash).run();
+      return row.merchant_id;
+    }
   }
-  return row?.merchant_id || null;
+
+  // Browser dashboard authentication: require a valid Better Auth session
+  // and a verified email that exactly matches an active merchant record.
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user?.email || session.user.emailVerified !== true) return null;
+    const merchant = await env.DB.prepare(
+      "SELECT id FROM merchants WHERE lower(email)=lower(?) AND status='active' LIMIT 1"
+    ).bind(session.user.email).first();
+    return merchant?.id || null;
+  } catch {
+    return null;
+  }
 }
 async function encryptSecret(value, masterKey) {
   if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");
@@ -213,6 +309,107 @@ async function resolvePaytmReconciliation(env, transactionId, note) {
   }
 }
 
+async function appendBillingJournal(env, eventKey, merchantId, currency, lines, metadata = {}, extraStatements = []) {
+  const prior = await env.DB.prepare("SELECT entry_hash FROM billing_journal_entries WHERE event_key=?").bind(eventKey).first();
+  if (prior) { if(extraStatements.length) await env.DB.batch(extraStatements); return { appended:false, duplicate:true, entry_hash:prior.entry_hash }; }
+  const debit = lines.reduce((n,x)=>n+Number(x.debit_minor||0),0);
+  const credit = lines.reduce((n,x)=>n+Number(x.credit_minor||0),0);
+  if (!Number.isSafeInteger(debit) || debit<1 || debit!==credit || !lines.length) throw new Error("Billing journal must balance exactly");
+  const state = await env.DB.prepare("SELECT last_hash FROM billing_journal_state WHERE id=1").first();
+  if (!state?.last_hash) throw new Error("Billing journal chain state is unavailable");
+  const payload = {event_key:eventKey,merchant_id:merchantId,currency,metadata,lines};
+  const payloadJson = JSON.stringify(payload);
+  const entryHash = await sha256(state.last_hash + "." + payloadJson);
+  const entryId = makeId();
+  const statements = [
+    env.DB.prepare("INSERT INTO billing_journal_entries (id,event_key,previous_hash,entry_hash,payload_json) VALUES (?,?,?,?,?)").bind(entryId,eventKey,state.last_hash,entryHash,payloadJson),
+    ...lines.map(line=>env.DB.prepare("INSERT INTO billing_journal_lines (id,entry_id,merchant_id,account_code,debit_minor,credit_minor,currency) VALUES (?,?,?,?,?,?,?)").bind(makeId(),entryId,merchantId,line.account_code,Number(line.debit_minor||0),Number(line.credit_minor||0),currency)),
+    env.DB.prepare("UPDATE billing_journal_state SET last_hash=? WHERE id=1 AND last_hash=?").bind(entryHash,state.last_hash)
+  ];
+  await env.DB.batch(statements);
+  return {appended:true,entry_hash:entryHash};
+}
+
+async function recordCommissionAccrual(env, transactionId) {
+  // Separate-invoice accrual only. Provider split remains unavailable until Phase 3.
+  const settings = await env.DB.prepare("SELECT commission_basis_points,commission_collection_mode FROM platform_commercial_settings WHERE id=1").first();
+  const rate = Number(settings?.commission_basis_points || 0);
+  if (settings?.commission_collection_mode !== "separate_invoice" || ![100,200].includes(rate)) return { accrued:false, reason:"collection_not_configured_for_invoicing" };
+  const tx = await env.DB.prepare("SELECT id,merchant_id,amount_minor,currency,status FROM transactions WHERE id=?").bind(transactionId).first();
+  if (!tx || tx.status !== "verified") throw new Error("Only verified transactions can accrue a commission");
+  const feeMinor = Math.floor((Number(tx.amount_minor) * rate + 5000) / 10000);
+  if (!Number.isSafeInteger(feeMinor) || feeMinor < 1) return { accrued:false, reason:"fee_below_one_minor_unit" };
+  const existing = await env.DB.prepare("SELECT id FROM commission_ledger WHERE transaction_id=?").bind(tx.id).first();
+  const extra = existing ? [] : [env.DB.prepare("INSERT OR IGNORE INTO commission_ledger (id,merchant_id,transaction_id,gross_amount_minor,commission_basis_points,commission_amount_minor,currency,collection_mode,status) VALUES (?,?,?,?,?,?,?,'separate_invoice','pending')")
+    .bind(makeId(),tx.merchant_id,tx.id,tx.amount_minor,rate,feeMinor,tx.currency)];
+  await appendBillingJournal(env,"commission-accrual:"+tx.id,tx.merchant_id,tx.currency,[
+    {account_code:"commission_receivable",debit_minor:feeMinor,credit_minor:0},
+    {account_code:"fee_revenue",debit_minor:0,credit_minor:feeMinor}
+  ],{transaction_id:tx.id,gross_amount_minor:tx.amount_minor,commission_basis_points:rate},extra);
+  return { accrued:!existing, duplicate:Boolean(existing), fee_amount_minor:feeMinor, currency:tx.currency };
+}
+
+async function reverseCommissionAccrual(env, transactionId) {
+  const ledger=await env.DB.prepare("SELECT id,merchant_id,commission_amount_minor,currency,status FROM commission_ledger WHERE transaction_id=?").bind(transactionId).first();
+  if(!ledger || ledger.status==="failed") return {reversed:false,reason:"no_reversible_accrual"};
+  if(ledger.status==="waived"){
+    await appendBillingJournal(env,"commission-reversal:"+transactionId,ledger.merchant_id,ledger.currency,[{account_code:"fee_revenue",debit_minor:ledger.commission_amount_minor,credit_minor:0},{account_code:"commission_receivable",debit_minor:0,credit_minor:ledger.commission_amount_minor}],{transaction_id:transactionId,reason:"provider_confirmed_full_refund"});
+    return {reversed:true,duplicate:true,amount_minor:ledger.commission_amount_minor,currency:ledger.currency};
+  }
+  if(ledger.status==="collected"){
+    await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'provider','billing.refund_after_invoice_paid_review','commission',?,?)").bind(makeId(),ledger.merchant_id,ledger.id,JSON.stringify({transaction_id:transactionId,commission_amount_minor:ledger.commission_amount_minor,requires_manual_credit_note:true})).run();
+    return {reversed:false,requires_manual_credit_note:true};
+  }
+  if(ledger.status==="invoiced"){
+    const item=await env.DB.prepare("SELECT x.id,x.invoice_id,CASE WHEN c.invoice_item_id IS NULL THEN 'active' ELSE 'credited' END AS item_status,i.status AS invoice_status,i.subtotal_minor FROM billing_invoice_items x JOIN billing_invoices i ON i.id=x.invoice_id LEFT JOIN billing_invoice_item_credits c ON c.invoice_item_id=x.id WHERE x.commission_ledger_id=?").bind(ledger.id).first();
+    if(item?.invoice_status==="paid"){
+      await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'provider','billing.refund_after_invoice_paid_review','commission',?,?)").bind(makeId(),ledger.merchant_id,ledger.id,JSON.stringify({transaction_id:transactionId,commission_amount_minor:ledger.commission_amount_minor,invoice_id:item.invoice_id,requires_manual_credit_note:true})).run();
+      return {reversed:false,requires_manual_credit_note:true};
+    }
+    if(item?.invoice_status==="open" && item.item_status==="active"){
+      const adjusted=await env.DB.batch([
+        env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=CASE WHEN subtotal_minor-?<=0 THEN subtotal_minor ELSE subtotal_minor-? END,status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open' AND EXISTS (SELECT 1 FROM billing_invoice_items x WHERE x.id=? AND NOT EXISTS (SELECT 1 FROM billing_invoice_item_credits c WHERE c.invoice_item_id=x.id))").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id,item.id),
+        env.DB.prepare("INSERT OR IGNORE INTO billing_invoice_item_credits (invoice_item_id,reason) VALUES (?,'provider_confirmed_full_refund')").bind(item.id)
+      ]);
+      if(adjusted[0]?.meta?.changes!==1) return {reversed:false,requires_manual_credit_note:true};
+    }
+  }
+  await env.DB.prepare("UPDATE commission_ledger SET status='waived',updated_at=datetime('now') WHERE id=? AND status IN ('pending','invoiced')").bind(ledger.id).run();
+  await appendBillingJournal(env,"commission-reversal:"+transactionId,ledger.merchant_id,ledger.currency,[
+    {account_code:"fee_revenue",debit_minor:ledger.commission_amount_minor,credit_minor:0},
+    {account_code:"commission_receivable",debit_minor:0,credit_minor:ledger.commission_amount_minor}
+  ],{transaction_id:transactionId,reason:"provider_confirmed_full_refund"});
+  return {reversed:true,amount_minor:ledger.commission_amount_minor,currency:ledger.currency};
+}
+
+async function generateCommissionInvoices(env, periodStart, periodEnd, dueDays = 7) {
+  const groups = await env.DB.prepare("SELECT c.merchant_id,c.currency FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) GROUP BY c.merchant_id,c.currency").bind(periodStart,periodEnd).all();
+  const generated=[];
+  for (const group of groups.results||[]) {
+    const rows=await env.DB.prepare("SELECT c.id,c.commission_amount_minor FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.merchant_id=? AND c.currency=? AND c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) ORDER BY c.created_at,c.id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();
+    const items=rows.results||[];
+    const total=items.reduce((sum,item)=>sum+Number(item.commission_amount_minor||0),0);
+    if(!items.length || !Number.isSafeInteger(total) || total<1) continue;
+    const invoiceId=makeId();
+    const dueAt=new Date(Date.now()+dueDays*86400000).toISOString().slice(0,10);
+    const statements=[
+      env.DB.prepare("INSERT OR IGNORE INTO billing_invoices (id,merchant_id,period_start,period_end,subtotal_minor,currency,status,due_at) VALUES (?,?,?,?,?,?,'open',?)").bind(invoiceId,group.merchant_id,periodStart,periodEnd,total,group.currency,dueAt),
+      ...items.flatMap(item=>[
+        env.DB.prepare("INSERT INTO billing_invoice_items (id,invoice_id,commission_ledger_id,amount_minor) VALUES (?,?,?,?)").bind(makeId(),invoiceId,item.id,item.commission_amount_minor),
+        env.DB.prepare("UPDATE commission_ledger SET status='invoiced',updated_at=datetime('now') WHERE id=? AND status='pending'").bind(item.id)
+      ]),
+      env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,'system','billing.invoice_generated','billing_invoice',?,?)").bind(makeId(),invoiceId,JSON.stringify({merchant_id:group.merchant_id,period_start:periodStart,period_end:periodEnd,subtotal_minor:total,currency:group.currency}))
+    ];
+    try {
+      await env.DB.batch(statements);
+      generated.push({invoice_id:invoiceId,merchant_id:group.merchant_id,amount_minor:total,currency:group.currency});
+    } catch {
+      // A unique period invoice already exists or the batch failed; keep ledger entries pending for reconciliation.
+    }
+  }
+  return generated;
+}
+
 async function applyPaytmStatus(env, tx) {
   const config = getPaytmConfig(env);
   const result = await fetchPaytmPaymentStatus({ ...config, orderId: tx.provider_order_id, expectedAmountMinor: Number(tx.amount_minor) });
@@ -224,6 +421,7 @@ async function applyPaytmStatus(env, tx) {
       await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','verified',?,?,?)").bind(makeId(), tx.id, result.providerTransactionId, evidenceHash, 'paytm_txn_success_amount_order_mid_checksum_verified').run();
       await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('status:' + tx.provider_order_id + ':' + result.providerTransactionId, tx.id).run();
       await resolvePaytmReconciliation(env, tx.id, "Automatically resolved after Paytm confirmed successful payment.");
+      await recordCommissionAccrual(env, tx.id);
       const fulfillment = await fulfillVerifiedTransaction(env, tx.id);
       await enqueueVerifiedTransactionEvent(env, tx.id, "payment.succeeded");
       await env.DB.prepare("UPDATE provider_health SET last_success_at=datetime('now'),consecutive_errors=0,updated_at=datetime('now') WHERE provider='paytm'").run();
@@ -289,32 +487,51 @@ function corsOrigin(request, env) {
 }
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/auth/")) {
+      try {
+        const auth = createPaynexAuth(env);
+        return await auth.handler(request);
+      } catch (error) {
+        // Do not expose secrets or provider configuration values in responses.
+        return json({ error: "Authentication service is not configured", detail: String(error?.message || "auth_unavailable").slice(0, 180) }, 503);
+      }
+    }
     const origin = corsOrigin(request, env);
+    if (request.method === "GET" && url.pathname === "/api/config") {
+      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL) }, environment: String(env.APP_ENV || "unknown") }, 200, "*");
+    }
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
           "access-control-max-age": "600",
           "vary": "Origin"
         }
       });
     }
-    const url = new URL(request.url);
+    if (request.method === "GET" && ["/admin", "/admin/", "/admin.html"].includes(url.pathname) && env.ASSETS) {
+      const assetUrl = new URL("/admin.html", request.url);
+      return env.ASSETS.fetch(new Request(assetUrl, request));
+    }
     if (request.method === "GET" && ["/", "/dashboard", "/dashboard/"].includes(url.pathname) && env.ASSETS) {
       const assetUrl = new URL("/index.html", request.url);
       return env.ASSETS.fetch(new Request(assetUrl, request));
     }
     if (url.pathname.startsWith("/api/")) {
       const rate = await enforceRateLimit(env, request, url);
+      if (rate.unavailable && url.pathname === "/api/admin/key-login") {
+        return json({ error: "Admin login rate limiter is temporarily unavailable. Try again shortly." }, 503, origin);
+      }
       if (rate.limited) {
         return new Response(JSON.stringify({ error: "Rate limit exceeded", retry_after_seconds: rate.retryAfter }), {
           status: 429,
           headers: {
             "content-type": "application/json; charset=utf-8",
-            "retry-after": String(rate.retryAfter),
+            "retry-after": String(rate.retryAfter || 60),
             "cache-control": "no-store",
             "access-control-allow-origin": origin,
             "vary": "Origin"
@@ -322,10 +539,114 @@ export default {
         });
       }
     }
+    if (request.method === "POST" && url.pathname === "/api/admin/key-login") {
+      if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+      const configured = String(env.ADMIN_ACCESS_KEY || "");
+      if (!/^[0-9a-f]{64}$/i.test(configured)) return json({ error: "Admin secret-key login is not configured. Set ADMIN_ACCESS_KEY as a Worker secret containing exactly 64 hexadecimal characters (32 bytes)." }, 503, origin);
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) return json({ error: "Invalid request." }, 413, origin);
+      let body;
+      try { body = JSON.parse(rawBody); } catch { body = null; }
+      const candidate = typeof body?.key === "string" ? body.key.trim() : "";
+      if (!/^[0-9a-f]{64}$/i.test(candidate) || !(await secretMatches(candidate, configured))) {
+        return json({ error: "Invalid admin secret key." }, 401, origin);
+      }
+      const expires = Math.floor(Date.now() / 1000) + ADMIN_KEY_SESSION_SECONDS;
+      const nonce = crypto.randomUUID();
+      const payload = expires + "." + nonce;
+      const signature = await signAdminKeySession(payload, configured);
+      const response = json({ authenticated: true, auth_method: "secret_key", expires_in: ADMIN_KEY_SESSION_SECONDS }, 200, origin);
+      response.headers.append("set-cookie", adminKeyCookie(payload + "." + signature, ADMIN_KEY_SESSION_SECONDS));
+      return response;
+    }
+    if (request.method === "POST" && url.pathname === "/api/admin/key-logout") {
+      if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+      const response = json({ ok: true }, 200, origin);
+      response.headers.append("set-cookie", adminKeyCookie("", 0));
+      return response;
+    }
     try {
+      if (request.method === "POST" && url.pathname === "/api/applications") {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        const body = await request.json().catch(() => ({}));
+        const businessName = String(body.business_name || "").trim().slice(0, 100);
+        const businessType = String(body.business_type || "").trim().slice(0, 80);
+        const website = String(body.website || "").trim().slice(0, 500) || null;
+        const country = String(body.country || "India").trim().slice(0, 60);
+        const monthlyVolume = String(body.monthly_volume || "Below ₹1 lakh").trim().slice(0, 80);
+        const useCase = String(body.use_case || "").trim().slice(0, 2000);
+        if (businessName.length < 2 || businessType.length < 2 || useCase.length < 10) {
+          return json({ error: "Business name, business type and a payment use case of at least 10 characters are required" }, 400, origin);
+        }
+        if (website && (!/^https:\/\//i.test(website) || website.length > 500)) {
+          return json({ error: "Website must be a valid HTTPS URL" }, 400, origin);
+        }
+        const existing = await env.DB.prepare(
+          "SELECT id,status FROM gateway_applications WHERE lower(applicant_email)=? AND status IN ('submitted','under_review','more_info_required') ORDER BY created_at DESC LIMIT 1"
+        ).bind(applicant.email).first();
+        if (existing) return json({ error: "You already have an application awaiting review", application_id: existing.id, status: existing.status }, 409, origin);
+        const id = makeId();
+        await env.DB.prepare(
+          "INSERT INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status) VALUES (?,?,?,?,?,?,?,?,?,'submitted')"
+        ).bind(id, applicant.email, applicant.name, businessName, businessType, website, country, monthlyVolume, useCase).run();
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,NULL,?,'gateway_application.submitted','gateway_application',?,?)"
+        ).bind(makeId(), applicant.email, id, JSON.stringify({ business_name: businessName })).run();
+        return json({ application: { id, status: "submitted", business_name: businessName, created_at: new Date().toISOString() } }, 201, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/merchant/applications") {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        const rows = await env.DB.prepare(
+          "SELECT id,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,created_at,updated_at FROM gateway_applications WHERE lower(applicant_email)=? ORDER BY created_at DESC LIMIT 50"
+        ).bind(applicant.email).all();
+        return json({ applications: rows.results || [] }, 200, origin);
+      }
       if (url.pathname.startsWith("/api/admin/")) {
-        if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
-        if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);
+        const adminAuth = await authenticateAdmin(request, env);
+        if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/session") {
+          return json({ authenticated: true, auth_method: adminAuth.authMethod || "google", email: adminAuth.authMethod === "google" ? adminAuth.email : undefined }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/applications") {
+          const status = url.searchParams.get("status") || "submitted";
+          const allowed = ["submitted","under_review","more_info_required","approved","rejected","all"];
+          if (!allowed.includes(status)) return json({ error: "Invalid application status" }, 400, origin);
+          const query = "SELECT id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id,created_at,updated_at FROM gateway_applications " + (status === "all" ? "" : "WHERE status=? ") + "ORDER BY created_at DESC LIMIT 100";
+          const rows = status === "all" ? await env.DB.prepare(query).all() : await env.DB.prepare(query).bind(status).all();
+          return json({ applications: rows.results || [] }, 200, origin);
+        }
+        const applicationDecision = url.pathname.match(/^\/api\/admin\/applications\/([0-9a-f-]{36})\/decision$/i);
+        if (request.method === "POST" && applicationDecision) {
+          const [, applicationId] = applicationDecision;
+          const body = await request.json().catch(() => ({}));
+          const decision = String(body.decision || "");
+          const note = String(body.note || "").trim().slice(0, 500);
+          if (!["approved","rejected","more_info_required","under_review"].includes(decision)) {
+            return json({ error: "Invalid application decision" }, 400, origin);
+          }
+          const application = await env.DB.prepare("SELECT * FROM gateway_applications WHERE id=?").bind(applicationId).first();
+          if (!application) return json({ error: "Gateway application not found" }, 404, origin);
+          if (["approved","rejected"].includes(application.status)) return json({ error: "Application has already received a final decision" }, 409, origin);
+          let merchantId = application.merchant_id || null;
+          if (decision === "approved") {
+            const existingMerchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(application.applicant_email).first();
+            merchantId = existingMerchant?.id || makeId();
+            if (!existingMerchant) {
+              await env.DB.prepare("INSERT INTO merchants (id,business_name,email,currency,status) VALUES (?,?,?,'INR','pending')")
+                .bind(merchantId, application.business_name, application.applicant_email).run();
+            }
+          }
+          const nextGatewayStatus = decision === "approved" ? "provider_pending" : application.gateway_status;
+          await env.DB.prepare(
+            "UPDATE gateway_applications SET status=?,gateway_status=?,review_note=?,reviewed_by=?,merchant_id=?,updated_at=datetime('now') WHERE id=?"
+          ).bind(decision, nextGatewayStatus, note || null, adminAuth.email, merchantId, applicationId).run();
+          await env.DB.prepare(
+            "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,? ,?,'gateway_application',?,?)"
+          ).bind(makeId(), merchantId, adminAuth.email, "gateway_application."+decision, applicationId, JSON.stringify({ note: note || null })).run();
+          return json({ application_id: applicationId, status: decision, gateway_status: nextGatewayStatus, merchant_id: merchantId, merchant_access: decision === "approved" ? "pending_admin_approval" : null, api_key_issued: false }, 200, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/reconciliation") {
           const status = url.searchParams.get("status") || "open";
           if (!["open","investigating","resolved","ignored"].includes(status)) return json({error:"Invalid case status"},400,origin);
@@ -409,6 +730,75 @@ export default {
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
+        if (request.method === "POST" && url.pathname === "/api/admin/legacy-applications/import") {
+          const rawBody = await request.text();
+          if (rawBody.length > 1_000_000) return json({ error: "Legacy import file exceeds the 1 MB limit" }, 413, origin);
+          const body = (() => { try { return JSON.parse(rawBody); } catch { return {}; } })();
+          const items = Array.isArray(body) ? body : (body && typeof body === "object" ? body.applications : null);
+          if (!Array.isArray(items) || items.length === 0) return json({ error: "A non-empty applications array is required" }, 400, origin);
+          if (items.length > 500) return json({ error: "Import is limited to 500 applications per file" }, 413, origin);
+          let imported = 0, skipped = 0, rejected = 0, merchantsCreated = 0;
+          for (const item of items) {
+            if (!item || typeof item !== "object") { rejected++; continue; }
+            const legacyId = String(item.id || item.legacy_source_id || "").trim().slice(0, 120);
+            const email = String(item.email || item.applicant_email || "").trim().toLowerCase().slice(0, 254);
+            const businessName = String(item.businessName || item.business_name || "").trim().slice(0, 100);
+            const businessType = String(item.businessType || item.business_type || "Legacy AppDeploy import").trim().slice(0, 80);
+            const website = String(item.website || "").trim().slice(0, 500) || null;
+            const country = String(item.country || "India").trim().slice(0, 60);
+            const monthlyVolume = String(item.monthlyVolume || item.monthly_volume || "Not provided").trim().slice(0, 80);
+            const useCase = String(item.useCase || item.use_case || "Imported from the legacy AppDeploy report; detailed payment use case was not included in the export.").trim().slice(0, 2000);
+            if (!legacyId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || businessName.length < 2) { rejected++; continue; }
+            const existing = await env.DB.prepare("SELECT application_id FROM legacy_application_imports WHERE legacy_source_id=?").bind(legacyId).first();
+            if (existing) { skipped++; continue; }
+            const allowedStatuses = ["submitted","under_review","more_info_required","approved","rejected"];
+            const candidateStatus = String(item.status || "submitted").toLowerCase();
+            const status = allowedStatuses.includes(candidateStatus) ? candidateStatus : "submitted";
+            const gatewayStatus = status === "approved" ? "provider_pending" : "not_configured";
+            let merchantId = null;
+            const existingMerchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(email).first();
+            if (existingMerchant) merchantId = existingMerchant.id;
+            else if (status === "approved") {
+              merchantId = makeId();
+              await env.DB.prepare("INSERT INTO merchants (id,business_name,email,currency,status) VALUES (?,?,?,'INR','pending')").bind(merchantId,businessName,email).run();
+              merchantsCreated++;
+            }
+            const applicantName = String(item.applicantName || item.applicant_name || "").trim().slice(0,100) || null;
+            const reviewNote = String(item.reviewNote || item.review_note || "").trim().slice(0,500) || (status === "approved" ? "Imported as approved in legacy AppDeploy. Worker merchant access still requires separate manual approval." : null);
+            const sourceDate = String(item.createdAt || item.created_at || "");
+            const createdAt = sourceDate && !Number.isNaN(Date.parse(sourceDate)) ? new Date(sourceDate).toISOString() : new Date().toISOString();
+            const id = makeId();
+            await env.DB.prepare("INSERT INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+              .bind(id,email,applicantName,businessName,businessType,website,country,monthlyVolume,useCase,status,gatewayStatus,reviewNote,merchantId,createdAt,createdAt).run();
+            await env.DB.prepare("INSERT INTO legacy_application_imports (legacy_source_id,application_id) VALUES (?,?)").bind(legacyId,id).run();
+            await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'legacy_application.imported','gateway_application',?,?)")
+              .bind(makeId(),merchantId,adminAuth.email,id,JSON.stringify({legacy_source_id:legacyId,legacy_status:status,api_key_issued:false})).run();
+            imported++;
+          }
+          return json({ imported, skipped, rejected, merchants_created: merchantsCreated, api_keys_issued: 0, note: "Legacy application decisions were preserved; provider connection state was reset to pending/not configured for fresh verification, and no merchant API keys were issued. Approved legacy applications remain subject to separate Worker merchant approval." }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/overview") {
+          const row = await env.DB.prepare(`SELECT
+            (SELECT COUNT(*) FROM gateway_applications) AS applications_total,
+            (SELECT COUNT(*) FROM gateway_applications WHERE status IN ('submitted','under_review','more_info_required')) AS applications_pending,
+            (SELECT COUNT(*) FROM merchants WHERE status='pending') AS merchants_pending,
+            (SELECT COUNT(*) FROM merchants WHERE status='active') AS merchants_active,
+            (SELECT COUNT(*) FROM merchants WHERE status='suspended') AS merchants_suspended,
+            (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS active_api_keys,
+            (SELECT COUNT(*) FROM refund_requests WHERE status='requested') AS refunds_pending,
+            (SELECT COUNT(*) FROM reconciliation_cases WHERE status IN ('open','investigating')) AS reconciliation_open,
+            (SELECT COUNT(*) FROM transaction_risk_flags WHERE status='open') AS risk_flags_open,
+            (SELECT COUNT(*) FROM transactions) AS transactions_total`).first();
+          return json({ environment: String(env.APP_ENV || "unknown"), provider_enabled: String(env.PAYTM_ENABLED || "false") === "true", counts: row || {} }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/health") {
+          const result = await env.DB.prepare("SELECT COUNT(*) AS merchants FROM merchants").first();
+          return json({ status: "ok", environment: String(env.APP_ENV || "unknown"), database: "connected", merchant_records: Number(result?.merchants || 0), payment_provider: String(env.PAYTM_ENABLED || "false") === "true" ? "configured_flag_enabled" : "not_enabled", google_auth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), email_auth: Boolean(env.RESEND_FROM_EMAIL), checked_at: new Date().toISOString() }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/audit") {
+          const rows = await env.DB.prepare("SELECT a.id,a.merchant_id,a.actor,a.action,a.resource_type,a.resource_id,a.metadata_json,a.created_at,COALESCE(m.business_name,'PAYNEX Platform') AS business_name FROM audit_logs a LEFT JOIN merchants m ON m.id=a.merchant_id ORDER BY a.created_at DESC LIMIT 100").all();
+          return json({ events: rows.results || [] }, 200, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/refunds") {
           const status=url.searchParams.get("status") || "requested";
           if(!["requested","approved_waiting_provider","rejected","settled"].includes(status)) return json({error:"Invalid refund status"},400,origin);
@@ -426,6 +816,98 @@ export default {
           const refund=await env.DB.prepare("SELECT merchant_id,transaction_id FROM refund_requests WHERE id=?").bind(refundId).first();
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'refund',?,?)").bind(makeId(),refund.merchant_id,"refund."+action,refundId,JSON.stringify({reason:reason || null})).run();
           return json({id:refundId,status:next,provider_execution_required:action==="approve"},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/billing/journal/verify") {
+          const entries=await env.DB.prepare("SELECT id,event_key,previous_hash,entry_hash,payload_json FROM billing_journal_entries ORDER BY created_at,id LIMIT 10001").all();
+          const rows=entries.results||[];
+          if(rows.length>10000) return json({verified:false,complete:false,entry_count:rows.length,error:"Journal exceeds the online verification limit; run an offline full-chain audit."},413,origin);
+          const lineRows=await env.DB.prepare("SELECT entry_id,SUM(debit_minor) AS debits,SUM(credit_minor) AS credits FROM billing_journal_lines GROUP BY entry_id").all();
+          const totals=new Map((lineRows.results||[]).map(x=>[x.entry_id,x]));
+          const byPrevious=new Map(rows.map(x=>[x.previous_hash,x]));
+          let cursor="0000000000000000000000000000000000000000000000000000000000000000";
+          let verifiedCount=0,valid=true,reason=null;
+          while(byPrevious.has(cursor)){
+            const entry=byPrevious.get(cursor);
+            const expected=await sha256(cursor+"."+entry.payload_json);
+            const amounts=totals.get(entry.id);
+            if(expected!==entry.entry_hash){valid=false;reason="hash_mismatch";break}
+            if(!amounts || Number(amounts.debits)!==Number(amounts.credits) || Number(amounts.debits)<1){valid=false;reason="unbalanced_or_missing_lines";break}
+            cursor=entry.entry_hash;verifiedCount++;
+          }
+          if(valid && verifiedCount!==rows.length){valid=false;reason="disconnected_or_forked_chain"}
+          const state=await env.DB.prepare("SELECT last_hash FROM billing_journal_state WHERE id=1").first();
+          if(valid && state?.last_hash!==cursor){valid=false;reason="chain_head_mismatch"}
+          return json({verified:valid,complete:true,entry_count:rows.length,verified_entries:verifiedCount,chain_head:cursor,reason},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/billing/invoices") {
+          const status = url.searchParams.get("status");
+          if (status && !["open","paid","void"].includes(status)) return json({error:"Invalid invoice status"},400,origin);
+          const rows = await env.DB.prepare("SELECT i.id,i.merchant_id,m.business_name,m.email,i.period_start,i.period_end,i.subtotal_minor,i.currency,i.status,i.due_at,i.paid_at,i.paid_reference,i.created_at,(SELECT COUNT(*) FROM billing_invoice_items x WHERE x.invoice_id=i.id) AS item_count FROM billing_invoices i JOIN merchants m ON m.id=i.merchant_id WHERE (? IS NULL OR i.status=?) ORDER BY i.created_at DESC LIMIT 200").bind(status||null,status||null).all();
+          return json({invoices:rows.results||[]},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/billing/invoices/generate") {
+          const body = await request.json().catch(()=>({}));
+          const start = String(body.period_start||"");
+          const end = String(body.period_end||"");
+          const dueDays = Number(body.due_days ?? 7);
+          const validBillingDate=value=>{if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;const parsed=new Date(value+"T00:00:00.000Z");return !Number.isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===value;};
+          if (!validBillingDate(start) || !validBillingDate(end) || start>end || !Number.isInteger(dueDays) || dueDays<1 || dueDays>60) return json({error:"Provide valid YYYY-MM-DD period dates and due_days from 1 to 60"},400,origin);
+          const generated=await generateCommissionInvoices(env,start,end,dueDays);
+          return json({generated:generated.length,invoices:generated,note:"Invoices record PAYNEX software fees separately; no customer payment or merchant settlement was altered."},200,origin);
+        }
+        const invoicePaidMatch=url.pathname.match(/^\/api\/admin\/billing\/invoices\/([0-9a-f-]{36})\/mark-paid$/i);
+        if (request.method === "POST" && invoicePaidMatch) {
+          const invoiceId=invoicePaidMatch[1];
+          const body=await request.json().catch(()=>({}));
+          const reference=String(body.payment_reference||"").trim().slice(0,160);
+          const note=String(body.note||"").trim().slice(0,300);
+          if(reference.length<4) return json({error:"A verifiable external payment reference (at least 4 characters) is required"},400,origin);
+          const invoice=await env.DB.prepare("SELECT id,merchant_id,subtotal_minor,currency,status,paid_reference FROM billing_invoices WHERE id=?").bind(invoiceId).first();
+          const duplicateReference=await env.DB.prepare("SELECT id FROM billing_invoices WHERE paid_reference=? AND id<>? LIMIT 1").bind(reference,invoiceId).first();
+          if(duplicateReference) return json({error:"This external payment reference is already assigned to another invoice"},409,origin);
+          if(!invoice || !["open","paid"].includes(invoice.status)) return json({error:"Invoice not found or void"},409,origin);
+          if(invoice.status==="paid" && invoice.paid_reference!==reference) return json({error:"Invoice is already recorded as paid with a different reference"},409,origin);
+          const extraStatements=invoice.status==="open"?[
+            env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId),
+            env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId),
+            env.DB.prepare("INSERT OR IGNORE INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_marked_paid','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({payment_reference:reference,note:note||null,amount_minor:invoice.subtotal_minor,currency:invoice.currency,manual_admin_attestation:true}))
+          ]:[];
+          const journal=await appendBillingJournal(env,"invoice-payment:"+invoiceId,invoice.merchant_id,invoice.currency,[
+            {account_code:"cash_clearing",debit_minor:invoice.subtotal_minor,credit_minor:0},
+            {account_code:"commission_receivable",debit_minor:0,credit_minor:invoice.subtotal_minor}
+          ],{invoice_id:invoiceId,payment_reference:reference,manual_admin_attestation:true},extraStatements);
+          if(!journal.appended && !journal.duplicate) return json({error:"Could not atomically record invoice payment"},500,origin);
+          return json({invoice_id:invoiceId,status:"paid",payment_reference:reference,verification_mode:"manual_admin_attestation",note:"This records an administrator-confirmed external payment; it is not bank/UPI auto-verification."},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings") {
+          const settings = await env.DB.prepare("SELECT settlement_model,commission_basis_points,commission_collection_mode,provider_split_approved,provider_name,provider_approval_reference,updated_by,updated_at FROM platform_commercial_settings WHERE id=1").first();
+          return json({ settings: settings || { settlement_model:"direct_merchant",commission_basis_points:0,commission_collection_mode:"disabled",provider_split_approved:0,provider_name:null,provider_approval_reference:null }, safety: { live_collection_enabled:false, note:"A configured rate is not permission to collect. Provider split remains unavailable until an approved provider integration is implemented and independently verified." } },200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings/preview") {
+          const amountMinor = Number(url.searchParams.get("amount_minor"));
+          const rate = Number(url.searchParams.get("commission_basis_points") || 0);
+          if (!Number.isSafeInteger(amountMinor) || amountMinor < 1 || amountMinor > 10000000000 || ![0,100,200].includes(rate)) return json({error:"Provide a valid amount_minor and commission_basis_points of 0, 100 or 200"},400,origin);
+          const feeMinor = Math.floor((amountMinor * rate + 5000) / 10000);
+          return json({gross_amount_minor:amountMinor,commission_basis_points:rate,estimated_fee_minor:feeMinor,merchant_gross_settlement_minor:amountMinor,collection_status:"preview_only",money_moved:false,note:"Preview only. The merchant still receives the full gross amount in the current direct-settlement mode; no customer surcharge or deduction is applied."},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/commercial-settings") {
+          const body = await request.json().catch(()=>({}));
+          const settlement = String(body.settlement_model || "direct_merchant");
+          const rate = Number(body.commission_basis_points ?? 0);
+          const mode = String(body.commission_collection_mode || "disabled");
+          const providerName = String(body.provider_name || "").trim().slice(0,100) || null;
+          const approvalRef = String(body.provider_approval_reference || "").trim().slice(0,200) || null;
+          const approved = body.provider_split_approved === true;
+          if (!["direct_merchant","platform_managed"].includes(settlement) || ![0,100,200].includes(rate) || !["disabled","provider_split","separate_invoice"].includes(mode)) return json({error:"Invalid commercial settings"},400,origin);
+          if (mode==="provider_split" && (!approved || !providerName || !approvalRef)) return json({error:"Provider split is locked. Record explicit provider approval, provider name and approval reference first."},409,origin);
+          if (mode!=="disabled" && rate===0) return json({error:"A non-zero commission rate is required for a collection mode"},400,origin);
+          if (settlement==="platform_managed") return json({error:"Platform-managed settlement is not enabled. Obtain the required authorised PA/provider arrangement and compliance review first; direct merchant settlement remains the supported default."},409,origin);
+          await env.DB.prepare("UPDATE platform_commercial_settings SET settlement_model=?,commission_basis_points=?,commission_collection_mode=?,provider_split_approved=?,provider_name=?,provider_approval_reference=?,updated_by=?,updated_at=datetime('now') WHERE id=1")
+            .bind(settlement,rate,mode,approved?1:0,providerName,approvalRef,adminAuth.email).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'platform_settings','commercial',?)")
+            .bind(makeId(),adminAuth.email,"commercial_settings.updated",JSON.stringify({settlement_model:settlement,commission_basis_points:rate,commission_collection_mode:mode,provider_split_approved:approved,provider_name:providerName,provider_approval_reference:approvalRef})).run();
+          const settings = await env.DB.prepare("SELECT settlement_model,commission_basis_points,commission_collection_mode,provider_split_approved,provider_name,provider_approval_reference,updated_by,updated_at FROM platform_commercial_settings WHERE id=1").first();
+          return json({settings,live_collection_enabled:false,note:"Settings saved. Live commission collection is still disabled until a matching provider adapter, signed settlement evidence and end-to-end tests are implemented."},200,origin);
         }
         return json({ error: "Admin route not found" }, 404, origin);
       }
@@ -459,7 +941,10 @@ export default {
         const transactionId=String(payment.transaction_id || "");
         if(!eventId || eventId.length>200 || !transactionId || !Number.isSafeInteger(payment.amount_minor) || typeof payment.currency!=="string") return json({error:"Invalid signed payment event envelope"},400,origin);
         const prior=await env.DB.prepare("SELECT provider_event_id FROM provider_events WHERE provider='upi_partner' AND provider_event_id=?").bind(eventId).first();
-        if(prior) return json({received:true,duplicate:true},200,origin);
+        if(prior){
+          if(payload.event==="refund.success" && payment.status==="settled") await reverseCommissionAccrual(env,transactionId);
+          return json({received:true,duplicate:true},200,origin);
+        }
         if(payload.event==="refund.success" && payment.status==="settled"){
           const refundId=String(payment.refund_id || "");
           if(!refundId) return json({error:"Settled refund event requires refund_id"},400,origin);
@@ -477,6 +962,7 @@ export default {
             env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId)
           ]);
           if(changed[0]?.meta?.changes!==1 || changed[1]?.meta?.changes!==1) return json({error:"Refund state changed during settlement processing"},409,origin);
+          await reverseCommissionAccrual(env,transactionId);
           await enqueueVerifiedTransactionEvent(env,transactionId,"payment.refunded");
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) SELECT ?,merchant_id,'provider','refund.settled','refund',? FROM transactions WHERE id=?").bind(makeId(),refund.id,transactionId).run();
           return json({received:true,transaction_id:transactionId,status:"refunded"},200,origin);
@@ -487,7 +973,8 @@ export default {
         if(!tx) return json({error:"PAYNEX transaction not found"},404,origin);
         if(tx.amount_minor!==payment.amount_minor || tx.currency!==payment.currency) return json({error:"Bank/PSP amount or currency mismatch"},409,origin);
         if(tx.status==="verified" && tx.provider_reference===providerReference){
-          const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
+          await recordCommissionAccrual(env,transactionId);
+        const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
           await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
           await enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded");
           return json({received:true,duplicate:true,fulfillment},200,origin);
@@ -637,6 +1124,20 @@ export default {
         }
         return json(responseBody, 201, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/merchant/upi") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const profile = await env.DB.prepare(
+          "SELECT upi_id,upi_account_type FROM merchants WHERE id=? AND status='active'"
+        ).bind(merchantId).first();
+        if (!profile) return json({ error: "Active merchant profile not found" }, 404, origin);
+        return json({
+          upi_id: profile.upi_id || "",
+          account_type: profile.upi_account_type || "personal",
+          ownership_verified: false,
+          collection_mode: "upi_intent_unverified"
+        }, 200, origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/merchant/upi") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
@@ -646,8 +1147,8 @@ export default {
         catch (error) { return json({ error: error.message }, 400, origin); }
         const accountType = body.account_type === "business" ? "business" : "personal";
         const changed = await env.DB.prepare(
-          "UPDATE merchants SET upi_id=? WHERE id=? AND status='active'"
-        ).bind(upiId, merchantId).run();
+          "UPDATE merchants SET upi_id=?,upi_account_type=? WHERE id=? AND status='active'"
+        ).bind(upiId, accountType, merchantId).run();
         if (!changed.meta?.changes) return json({ error: "Active merchant profile not found" }, 404, origin);
         await env.DB.prepare(
           "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant',?,?)"
@@ -844,6 +1345,12 @@ export default {
         if (!merchantId) return json({error:"Unauthorised"},401,origin);
         const rows = await env.DB.prepare("SELECT id,offer_id,transaction_id,customer_ref,customer_email,kind,status,fulfilled_at,created_at FROM purchase_records WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
         return json({purchases:rows.results || []},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/v1/billing/invoices") {
+        const merchantId=await authenticate(request,env);
+        if(!merchantId) return json({error:"Unauthorised"},401,origin);
+        const rows=await env.DB.prepare("SELECT id,period_start,period_end,subtotal_minor,currency,status,due_at,paid_at,paid_reference,created_at FROM billing_invoices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+        return json({invoices:rows.results||[],note:"These are separate PAYNEX platform-service invoices; they do not reduce your customer payment settlements."},200,origin);
       }
       if (request.method === "POST" && url.pathname === "/api/v1/payment-links") {
         const merchantId = await authenticate(request, env);
@@ -1075,6 +1582,14 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env)]));
+    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env)];
+    if(controller.cron==="0 2 1 * *"){
+      const now=new Date();
+      const firstThisMonth=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+      const lastPreviousMonth=new Date(firstThisMonth.getTime()-86400000);
+      const firstPreviousMonth=new Date(Date.UTC(lastPreviousMonth.getUTCFullYear(),lastPreviousMonth.getUTCMonth(),1));
+      jobs.push(generateCommissionInvoices(env,firstPreviousMonth.toISOString().slice(0,10),lastPreviousMonth.toISOString().slice(0,10),7));
+    }
+    ctx.waitUntil(Promise.allSettled(jobs));
   }
 };

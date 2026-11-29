@@ -1,20 +1,406 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>PAYNEX · Admin Control</title>
 <style>
-:root{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#edf3ff;background:#07111f;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0,#142b49 0,transparent 45%),#07111f;min-height:100vh}.wrap{max-width:1100px;margin:auto;padding:28px 20px}.top,.head,.actions,.row{display:flex;align-items:center;justify-content:space-between;gap:14px}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.12em}.mark{width:42px;height:42px;display:grid;place-items:center;background:linear-gradient(135deg,#36d7c3,#3987ff);border-radius:13px;color:#061321;font-size:23px}.muted{color:#8da3bd}.panel,.card{background:#0e1c2e;border:1px solid #203650;border-radius:18px;padding:20px}.panel{margin-top:26px}.login{max-width:480px;margin:12vh auto}.field{width:100%;padding:13px 14px;border:1px solid #29425f;border-radius:11px;background:#091625;color:#fff;margin:8px 0 14px}.btn{border:1px solid #315274;background:#132943;color:#eaf4ff;border-radius:10px;padding:10px 14px;cursor:pointer;font-weight:650}.primary{background:#24cbb5;color:#05201f;border:0}.danger{border-color:#793c4b;color:#ff9ca9}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}.tab.active{background:#1b4860;border-color:#37bcae}.merchant{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 0;border-bottom:1px solid #203650}.merchant:last-child{border:0}.pill{font-size:12px;padding:5px 9px;border-radius:99px;background:#1c334c;color:#b8d3ef}.status{color:#f7d58c}.notice{background:#102f32;border:1px solid #277d70;padding:14px;border-radius:12px;overflow-wrap:anywhere;margin-top:14px}.error{color:#ff9ba8;min-height:22px}.hidden{display:none!important}@media(max-width:650px){.merchant{grid-template-columns:1fr}.actions{justify-content:flex-start;flex-wrap:wrap}.wrap{padding:18px 14px}}
-</style></head><body><div class="wrap">
-<header class="top"><div class="brand"><div class="mark">P</div><div>PAYNEX <div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.16em">ADMIN CONTROL CENTER</div></div></div><button class="btn hidden" id="disconnect">Disconnect</button></header>
-<section class="panel login" id="login"><div class="muted">RESTRICTED ADMIN ACCESS</div><h1>Admin sign in</h1><p class="muted">Use your server-configured admin token. It stays in this tab's memory and is never saved.</p><label for="token">Admin API token</label><input class="field" id="token" type="password" autocomplete="off" placeholder="Paste admin token"><button class="btn primary" id="connect">Connect securely</button><div class="error" id="loginError"></div></section>
-<main id="app" class="hidden"><div class="head" style="margin:30px 0 20px"><div><div class="muted">OPERATIONS / MERCHANTS</div><h1 style="margin:6px 0">Merchant management</h1><div class="muted">Review applications and control merchant access.</div></div><button class="btn" id="refresh">↻ Refresh</button></div>
-<div class="card"><div class="actions"><div><strong>Merchant queue</strong><div class="muted" style="font-size:13px">Status-filtered, maximum 100 records</div></div><span class="pill" id="count">0 records</span></div><div class="tabs"><button class="btn tab active" data-status="pending">Pending</button><button class="btn tab" data-status="active">Active</button><button class="btn tab" data-status="suspended">Suspended</button></div><div id="merchants"><p class="muted">Connect to load merchants.</p></div><div class="error" id="appError"></div></div>
+:root{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#edf3ff;background:#07111f;font-synthesis:none}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0,#142b49 0,transparent 45%),#07111f;min-height:100vh}.wrap{max-width:1440px;margin:auto;padding:30px 22px}.panel,.card{background:linear-gradient(145deg,#14243aee,#0d1a2aee);border:1px solid #9db3cc26;border-radius:20px;padding:22px;box-shadow:0 18px 55px #0003}.head h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.05em}.top{padding-bottom:18px;border-bottom:1px solid #9db3cc22}.top .muted{letter-spacing:.18em;font-size:10px}.btn{border-radius:11px;transition:.18s}.btn:hover{transform:translateY(-1px);border-color:#b8f47766}.primary{background:linear-gradient(120deg,#b8f477,#8fd65b);color:#122116}.tabs{gap:8px}.tab{font-size:12px}.tab.active{background:#b8f47720;border-color:#b8f47765;color:#d8ffad}.merchant{padding:18px 4px}.card{margin-top:18px}.field{border-color:#9db3cc33}.field:focus{outline:2px solid #b8f47766;outline-offset:1px}.status-card{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0}.status-tile{padding:17px;border:1px solid #9db3cc22;border-radius:15px;background:#ffffff06}.status-tile small,.status-tile b{display:block}.status-tile small{color:#91a5bc;font-size:10px;letter-spacing:.12em;text-transform:uppercase}.status-tile b{font-size:24px;margin-top:9px}.section-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.application-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.pill.good{background:#153b32;color:#a9f1ce}.pill.warm{background:#3a3020;color:#f7d58c}.pill.bad{background:#45242d;color:#ffb0b8}@media(max-width:700px){.status-card{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{padding:18px 13px}.panel,.card{padding:17px}}.top,.head,.actions,.row{display:flex;align-items:center;justify-content:space-between;gap:14px}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.12em}.mark{width:42px;height:42px;display:grid;place-items:center;background:linear-gradient(135deg,#36d7c3,#3987ff);border-radius:13px;color:#061321;font-size:23px}.muted{color:#8da3bd}.panel,.card{background:#0e1c2e;border:1px solid #203650;border-radius:18px;padding:20px}.panel{margin-top:26px}.login{max-width:480px;margin:12vh auto}.field{width:100%;padding:13px 14px;border:1px solid #29425f;border-radius:11px;background:#091625;color:#fff;margin:8px 0 14px}.btn{border:1px solid #315274;background:#132943;color:#eaf4ff;border-radius:10px;padding:10px 14px;cursor:pointer;font-weight:650}.primary{background:#24cbb5;color:#05201f;border:0}.danger{border-color:#793c4b;color:#ff9ca9}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}.tab.active{background:#1b4860;border-color:#37bcae}.merchant{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 0;border-bottom:1px solid #203650}.merchant:last-child{border:0}.pill{font-size:12px;padding:5px 9px;border-radius:99px;background:#1c334c;color:#b8d3ef}.status{color:#f7d58c}.notice{background:#102f32;border:1px solid #277d70;padding:14px;border-radius:12px;overflow-wrap:anywhere;margin-top:14px}.error{color:#ff9ba8;min-height:22px}.hidden{display:none!important}@media(max-width:650px){.merchant{grid-template-columns:1fr}.actions{justify-content:flex-start;flex-wrap:wrap}.wrap{padding:18px 14px}}
+
+/* Premium Admin Control Centre — responsive navigation and hierarchy */
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+:root{font-family:'DM Sans',Inter,ui-sans-serif,system-ui,sans-serif;color:#f3f7fc;background:#08111e;--accent:#b8f477}
+body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#08111e}
+.wrap{max-width:1580px;padding:26px clamp(14px,3vw,42px) 70px}
+.top{position:sticky;top:0;z-index:30;margin:0 calc(clamp(14px,3vw,42px)*-1);padding:14px clamp(14px,3vw,42px);background:#081522ef;backdrop-filter:blur(18px);border-bottom:1px solid #9db3cc20}
+.brand .mark{background:linear-gradient(135deg,#b8f477,#77c8ff);box-shadow:0 8px 28px #b8f47724}
+.admin-quicknav{position:sticky;top:73px;z-index:20;display:flex;gap:7px;flex-wrap:wrap;padding:12px 0 15px;background:linear-gradient(180deg,#08111ef5,#08111ecc);backdrop-filter:blur(14px)}
+.admin-quicknav a{display:inline-flex;align-items:center;min-height:40px;padding:0 15px;border:1px solid #9db3cc25;border-radius:11px;background:#122238;color:#aebfd2;text-decoration:none;font-size:11px;font-weight:700;transition:.2s}
+.admin-quicknav a:hover,.admin-quicknav a:focus-visible{border-color:#b8f47770;background:#b8f47712;color:#dfffba}
+.admin-overview{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding:30px 0 20px}
+.admin-overview h1{font:800 clamp(29px,4vw,42px)/1.05 Manrope,sans-serif;letter-spacing:-.06em;margin:8px 0}
+.admin-overview p{max-width:590px;color:#96a8bd;line-height:1.7;font-size:13px;margin:0}
+.eyebrow{font-size:9px;letter-spacing:.2em;color:#b8f477;font-weight:800}
+.overview-chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.live-tag,.security-tag{display:inline-flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid #b8f47730;border-radius:99px;background:#b8f4770b;color:#c9edaa;font-size:9px;font-weight:800;letter-spacing:.08em}
+.live-tag i{width:7px;height:7px;border-radius:50%;background:#b8f477;box-shadow:0 0 0 4px #b8f47718}
+.security-tag{border-color:#7bb4ff30;background:#7bb4ff0b;color:#b6d5ff}
+.admin-overview-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:8px 0 28px}
+.overview-stat{padding:17px 18px;border:1px solid #9db3cc22;border-radius:15px;background:linear-gradient(145deg,#172a41,#101d2e);box-shadow:0 12px 35px #0002}
+.overview-stat small,.overview-stat b,.overview-stat span{display:block}
+.overview-stat small{font-size:9px;letter-spacing:.13em;color:#91a5bc;font-weight:800}
+.overview-stat b{font:750 clamp(15px,1.6vw,21px) Manrope;margin:10px 0 5px;color:#f3f7fc}
+.overview-stat span{font-size:10px;color:#8398b1}
+.head{align-items:flex-end}.head h1{font-family:Manrope,sans-serif}
+.panel,.card{border-color:#9db3cc20;border-radius:17px;background:linear-gradient(145deg,#14243aee,#0e1b2bee);box-shadow:0 18px 50px #0002}
+.card{margin-top:16px;padding:clamp(16px,2vw,24px)}
+.section-heading>div>strong,.actions>div>strong{font:750 15px Manrope}
+.merchant{padding:18px 8px;border-color:#9db3cc18}.merchant:hover{background:#ffffff04}
+.field{border-color:#9db3cc30;background:#091625}
+.btn{min-height:40px;border-color:#9db3cc30;background:#172a41;font-size:11px;font-weight:750}
+.btn.primary{background:linear-gradient(120deg,#b8f477,#8fd65b);color:#142416;border:0}
+.btn.danger{background:#49242e;border-color:#793c4b;color:#ffb3bc}
+.tabs{gap:7px}.tab{min-height:37px}.tab.active{background:#b8f47717;border-color:#b8f47765;color:#d8ffad}
+.status-card{grid-template-columns:repeat(4,minmax(0,1fr))}.status-tile{border-radius:14px;background:#ffffff05}.status-tile b{font:800 20px Manrope}
+.notice{border-color:#b8f47730;background:#b8f4770b;color:#d5e9c4;line-height:1.65}
+.error{font-size:12px}
+#keyNotice{position:sticky;bottom:12px;z-index:35;box-shadow:0 18px 60px #0009;border-color:#b8f47777;background:#142b20}
+#issuedKey{display:block;overflow-wrap:anywhere;padding:12px;border-radius:9px;background:#06140e;color:#d8ffad;margin-top:10px;user-select:all}
+#applicationPanel,#legacyImportPanel,#merchantPanel,#refundPanel,#verificationPanel{scroll-margin-top:135px}
+@media(max-width:900px){.admin-overview{align-items:flex-start;flex-direction:column}.overview-chips{justify-content:flex-start}.admin-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.wrap{padding:16px 12px 50px}.top{margin:0 -12px;padding:12px}.admin-quicknav{top:67px;overflow-x:auto;flex-wrap:nowrap;padding:9px 0 12px}.admin-quicknav a{white-space:nowrap;min-height:37px;padding:0 12px}.admin-overview{padding:22px 0 15px}.admin-overview-grid{gap:8px}.overview-stat{padding:13px}.overview-stat b{font-size:14px}.head{align-items:flex-start;flex-direction:column}.head .btn{width:100%}.status-card{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:15px}.merchant{grid-template-columns:1fr}.actions{justify-content:flex-start;flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important}}
+.admin-auth-divider{display:flex;align-items:center;gap:12px;margin:20px 0 16px;color:#8da3bd;font-size:9px;font-weight:800;letter-spacing:.14em}
+.admin-auth-divider:before,.admin-auth-divider:after{content:"";height:1px;flex:1;background:#9db3cc30}
+#adminSecretKey{margin:8px 0 12px}
+#adminSecretSubmit{min-height:44px}
+
+.admin-health-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin:17px 0}
+.health-tile{padding:16px;border:1px solid #9db3cc22;border-radius:13px;background:#ffffff05}
+.health-tile small,.health-tile b{display:block}.health-tile small{font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:#8ea4bd}
+.health-tile b{font:750 15px Manrope;margin-top:10px}
+#auditPanel,#healthPanel{scroll-margin-top:135px}
+.audit-event{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:14px 5px;border-bottom:1px solid #9db3cc18}
+.audit-event:last-child{border:0}.audit-event strong{font-size:12px}.audit-event small{display:block;color:#8298b1;font-size:10px;margin-top:5px}.audit-event code{font-size:10px;color:#b8f477;overflow-wrap:anywhere}
+@media(max-width:760px){.admin-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.audit-event{grid-template-columns:1fr}}
+
+/* Old PAYNEX workspace shell: sidebar, topbar, spacing and responsive drawer */
+.admin-shell{max-width:none!important;min-height:100vh;padding:0 34px 70px!important;margin:0;background:radial-gradient(ellipse at 85% -10%,#203d5b55 0,transparent 36%),#08111e}
+.admin-shell.admin-authenticated{padding:0 34px 70px 306px!important}
+.admin-sidebar{position:fixed;z-index:50;inset:0 auto 0 0;width:272px;padding:25px 16px 18px;background:linear-gradient(180deg,#0b1726f5,#081321f8);border-right:1px solid #9db3cc20;backdrop-filter:blur(18px);display:flex;flex-direction:column;overflow:auto}
+.admin-side-brand{display:flex;align-items:center;gap:11px;padding:0 9px 29px;color:#f3f7fc;letter-spacing:.12em;font-weight:850}
+.admin-side-brand .mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#b8f477,#77c8ff);color:#132315;display:grid;place-items:center;font-size:21px;box-shadow:0 7px 24px #b8f47726}
+.admin-side-brand small{display:block;color:#8ca1b9;font-size:9px;letter-spacing:.18em;margin-top:4px}
+.admin-label{margin:3px 10px 13px;font-size:9px;letter-spacing:.2em;font-weight:850;color:#8ca1b9}
+.admin-extra-label{margin-top:25px}
+.admin-nav{display:grid;gap:5px}
+.admin-nav a{min-height:45px;padding:0 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:#a1b1c5;font-size:12px;font-weight:650;display:flex;align-items:center;gap:12px;text-decoration:none;transition:background .2s,border-color .2s,color .2s}
+.admin-nav a:hover{background:#ffffff0a;border-color:#ffffff10;color:#f4f8ff}
+.admin-nav a.active{background:linear-gradient(100deg,#b8f47720,#b8f47707);border-color:#b8f47726;color:#b8f477;box-shadow:inset 3px 0 #b8f477,0 8px 25px #0002}
+.admin-nav a>span{white-space:nowrap}
+.admin-sidebar-foot{margin-top:auto;padding:18px 9px 0}
+.admin-secure{display:block;padding:10px;border:1px solid #b8f47720;border-radius:10px;background:#b8f47709;color:#b8f477;font-size:9px}
+.admin-shell>.top{top:0;margin:0 -34px;padding:14px 34px;min-height:76px}
+.admin-shell.admin-authenticated>.top{margin:0 -34px 0 -306px;padding:14px 34px 14px 306px}
+.admin-top-actions{display:flex;align-items:center;gap:9px}
+.admin-session-chip{font-size:9px;color:#b8f477;border:1px solid #b8f47722;border-radius:30px;padding:9px 12px;background:#b8f47709}
+.admin-top-actions .btn{min-height:38px}
+.admin-quicknav{display:none!important}
+.admin-overview{padding-top:30px}
+.admin-drawer-scrim,.admin-mobile-menu{display:none}
+#adminOverview,#applicationPanel,#legacyImportPanel,#merchantPanel,#refundPanel,#verificationPanel,#auditPanel,#healthPanel,#gatewayPanel,#accessPanel{scroll-margin-top:100px}
+@media(max-width:900px){
+ .admin-shell{padding:0 16px 55px!important}.admin-shell.admin-authenticated{padding:0 16px 55px!important}
+ .admin-sidebar{transform:translateX(-105%);transition:transform .25s ease;box-shadow:0 22px 70px #0008}
+ .admin-sidebar.drawer-open{transform:translateX(0)}
+ .admin-drawer-scrim{position:fixed;inset:0;z-index:45;border:0;background:#020711b8;backdrop-filter:blur(3px)}
+ .admin-drawer-scrim.open{display:block}
+ .admin-shell>.top{margin:0 -16px;padding:12px 16px;min-height:66px}
+ .admin-mobile-menu{display:grid;place-items:center;width:38px;height:38px;border:1px solid #9db3cc30;border-radius:10px;background:#172a41;color:#edf3ff;font-size:18px}
+ .admin-session-chip{display:none}
+ .admin-top-actions{margin-left:auto}
+ .admin-overview{padding-top:22px}
+}
+@media(max-width:560px){.admin-shell{padding:0 12px 50px!important}.admin-shell>.top{margin:0 -12px;padding:11px 12px}.admin-top-actions .btn{padding:8px 10px}.admin-side-brand{padding-bottom:20px}}
+[data-admin-theme="light"]{background:#f3f6f8;color:#142338}
+[data-admin-theme="light"] body{background:#f3f6f8;color:#142338}
+[data-admin-theme="light"] .admin-shell{background:#f3f6f8;color:#142338}
+[data-admin-theme="light"] .top,[data-admin-theme="light"] .card,[data-admin-theme="light"] .panel{background:#fff;color:#142338;border-color:#dce4eb}
+[data-admin-theme="light"] .admin-sidebar{background:#fff;border-color:#dce4eb}
+[data-admin-theme="light"] .admin-side-brand{color:#142338}
+[data-admin-theme="light"] .admin-nav a{color:#53677d}
+[data-admin-theme="light"] .admin-nav a.active{color:#36551e;background:#a1dc6220;border-color:#a1dc6260}
+[data-admin-theme="light"] .admin-overview p,[data-admin-theme="light"] .muted{color:#5e7186}
+[data-admin-theme="light"] .overview-stat,[data-admin-theme="light"] .status-tile,[data-admin-theme="light"] .health-tile{background:#f7fafc;border-color:#dce4eb;color:#142338}
+
+
+/* Mobile QA fixes: keep authenticated content at the top and prevent blurred drawer UI */
+html{scroll-padding-top:88px}
+.admin-shell.admin-authenticated>#app{display:block;width:100%;min-width:0;margin:0;padding:0;position:relative}
+.admin-shell.admin-authenticated .admin-overview{margin:0;padding:22px 0 18px;min-height:0}
+.admin-shell.admin-authenticated .admin-overview-grid{margin-top:8px}
+.admin-drawer-scrim{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(2,7,17,.78)!important;opacity:0;pointer-events:none;transition:opacity .18s ease}
+.admin-drawer-scrim.open{opacity:1;pointer-events:auto}
+.admin-sidebar{z-index:60}
+.admin-drawer-scrim{z-index:55}
+@media(max-width:900px){
+ .admin-shell.admin-authenticated>.top{margin:0 -16px;padding:10px 14px;min-height:68px;gap:8px}
+ .admin-shell.admin-authenticated>#app{padding-top:0}
+ .admin-shell.admin-authenticated .admin-overview{padding-top:20px}
+ .admin-mobile-menu{flex:0 0 38px}
+ .brand{min-width:0;flex:1;gap:8px;font-size:clamp(12px,3.6vw,16px);letter-spacing:.08em}
+ .brand .mark{width:38px;height:38px;flex:0 0 38px}
+ .brand .muted{font-size:9px!important;letter-spacing:.12em!important}
+ .admin-top-actions{gap:6px}
+ .admin-top-actions .btn{min-height:36px;padding:7px 9px;font-size:10px}
+}
+@media(max-width:420px){
+ .admin-shell.admin-authenticated>.top{padding:9px 10px;gap:6px}
+ .brand .muted{font-size:8px!important;letter-spacing:.08em!important}
+ .admin-top-actions .btn{padding:6px 7px;font-size:9px}
+ .admin-overview h1{font-size:29px}
+}
+
+</style></head><body><div class="wrap admin-shell">
+<header class="top"><button class="admin-mobile-menu" id="adminMobileMenu" aria-label="Open admin navigation" aria-expanded="false">☰</button><div class="brand"><div class="mark">P</div><div>PAYNEX <div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.16em">ADMIN CONTROL CENTRE</div></div></div><div class="admin-top-actions"><span class="admin-session-chip">● Protected admin session</span><button class="btn" id="adminThemeToggle" type="button">☼ Theme</button><button class="btn hidden" id="disconnect">Sign out</button></div></header>
+<section class="panel login" id="login">
+ <div class="muted">RESTRICTED ADMIN ACCESS</div><h1>Admin sign in</h1>
+ <p class="muted">Choose either the authorised Google account or the server-verified admin secret key.</p>
+ <button class="btn primary" id="googleAdminSignIn" type="button">Continue with Google</button>
+ <div class="admin-auth-divider"><span>OR USE ADMIN SECRET KEY</span></div>
+ <form id="adminSecretForm" autocomplete="on">
+  <label for="adminSecretKey" class="muted">256-bit admin secret key (64 hex characters)</label>
+  <input class="field" id="adminSecretKey" name="admin_secret" type="password" minlength="64" maxlength="64" pattern="[0-9a-fA-F]{64}" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your 64-character hexadecimal secret" required>
+  <button class="btn primary" id="adminSecretSubmit" type="submit" style="width:100%">Unlock Admin Dashboard</button>
+ </form>
+ <p class="muted" style="font-size:11px;margin-top:12px">First-time setup: add a Worker Secret named ADMIN_ACCESS_KEY in Cloudflare → Workers & Pages → paynex-api-v2-staging → Settings → Variables and Secrets. Use the same 64 hexadecimal characters (32 bytes) here. The key is sent only to the staging Worker over HTTPS and is never saved in browser storage.</p>
+ <div class="error" id="loginError" role="alert" aria-live="polite"></div>
+</section>
+<main id="app" class="hidden">
+<aside class="admin-sidebar" id="adminSidebar" aria-label="Admin navigation">
+ <div class="admin-side-brand"><div class="mark">P</div><div><b>PAYNEX</b><small>ADMIN WORKSPACE</small></div></div>
+ <div class="admin-label">CONTROL CENTRE</div>
+ <nav class="admin-nav">
+  <a href="#adminOverview" data-admin-nav="adminOverview">▦ <span>Overview</span></a>
+  <a href="#applicationPanel" data-admin-nav="applicationPanel">▤ <span>Applications</span></a>
+  <a href="#merchantPanel" data-admin-nav="merchantPanel">♙ <span>Merchants</span></a>
+  <a href="#gatewayPanel" data-admin-nav="gatewayPanel">◈ <span>Gateway setup</span></a>
+  <a href="#accessPanel" data-admin-nav="accessPanel">♧ <span>Team & roles / Settings</span></a>
+  <a href="#commercialPanel" data-admin-nav="commercialPanel">％ <span>Settlement & commission</span></a>
+  <a href="#billingPanel" data-admin-nav="billingPanel">▤ <span>Billing & invoices</span></a>
+  <a href="#auditPanel" data-admin-nav="auditPanel">≋ <span>Audit log & reports</span></a>
+  <a href="#healthPanel" data-admin-nav="healthPanel">⌁ <span>System health</span></a>
+  <div class="admin-label admin-extra-label">WORKER OPERATIONS</div>
+  <a href="#legacyImportPanel" data-admin-nav="legacyImportPanel">⇧ <span>Legacy import</span></a>
+  <a href="#refundPanel" data-admin-nav="refundPanel">↶ <span>Refunds</span></a>
+  <a href="#verificationPanel" data-admin-nav="verificationPanel">✓ <span>Verification & risk</span></a>
+ </nav>
+ <div class="admin-sidebar-foot"><span class="admin-secure">♢ Secure admin session</span></div>
+</aside>
+<button class="admin-drawer-scrim" id="adminDrawerScrim" aria-label="Close admin navigation"></button>
+<section class="admin-overview" id="adminOverview" aria-label="Workspace overview"><div><div class="eyebrow">PAYNEX OPERATIONS</div><h1>Admin Control Centre</h1><p>One secure workspace for merchant onboarding, API access and payment operations.</p></div><div class="overview-chips"><span class="live-tag"><i></i> STAGING ENVIRONMENT</span><span class="security-tag">Google session protected</span></div></section>
+<div class="admin-overview-grid"><article class="overview-stat"><small>APPLICATION QUEUE</small><b id="overviewApplications">Loading…</b><span>Gateway review</span></article><article class="overview-stat"><small>MERCHANT QUEUE</small><b id="overviewMerchants">Loading…</b><span>Worker D1 status filter</span></article><article class="overview-stat"><small>API KEY CONTROL</small><b id="overviewKeys">Loading…</b><span>Active keys in Worker D1</span></article><article class="overview-stat"><small>PAYMENT GATEWAY</small><b id="overviewProvider">Loading…</b><span>No simulated live activation</span></article></div>
+<div class="head" style="margin:30px 0 20px"><div><div class="muted">OPERATIONS / MERCHANTS</div><h1 style="margin:6px 0">Merchant management</h1><div class="muted">Review applications and control merchant access.</div></div><button class="btn" id="refresh">↻ Refresh</button></div>
+<section class="card" id="applicationPanel"><div class="section-heading"><div><strong>Gateway application review</strong><div class="muted" style="font-size:13px">Separate from Worker merchant activation. Approval creates a pending merchant; it does not issue an API key or activate a PSP.</div></div><span class="pill" id="applicationCount">0 applications</span></div><div class="tabs"><button class="btn tab active" data-app-status="submitted">Submitted</button><button class="btn tab" data-app-status="under_review">Under review</button><button class="btn tab" data-app-status="more_info_required">More info</button><button class="btn tab" data-app-status="all">All</button></div><div class="notice" style="margin:14px 0;background:#172b20;border-color:#b8f47744;color:#d9edc9"><strong>Application data source</strong><p>New submissions are stored in the PAYNEX Worker review queue. Older applications created in the separate AppDeploy portal have not been imported; do not assume this queue contains those legacy records.</p></div><div id="applications"><p class="muted">Connect to load applications.</p></div><div class="error" id="applicationError"></div></section>
+<section class="card" id="legacyImportPanel" style="margin-top:18px">
+ <div class="section-heading"><div><strong>Import legacy AppDeploy applications</strong><div class="muted" style="font-size:13px">Move the old admin report into the Worker review queue. Existing records are matched by their legacy ID; repeated imports are skipped.</div></div><span class="pill">Admin only</span></div>
+ <p class="muted" style="font-size:12px;line-height:1.65">From the old AppDeploy Admin Portal, open Reports & exports and choose Export JSON report. Select that JSON file here. Import preserves each application decision, creates only pending Worker merchant records for previously approved applications, and never issues API keys.</p>
+ <div class="actions" style="align-items:center;margin-top:12px"><input class="field" id="legacyImportFile" type="file" accept=".json,application/json" style="flex:1;min-width:220px"><button class="btn primary" id="importLegacyApplications" type="button">Import applications</button></div>
+ <div class="error" id="legacyImportError"></div><div class="notice hidden" id="legacyImportResult" aria-live="polite"></div>
+</section>
+<div class="status-card"><div class="status-tile"><small>Security</small><b>Google</b></div><div class="status-tile"><small>Merchant approval</small><b>Manual</b></div><div class="status-tile"><small>Key issuance</small><b>One-time</b></div><div class="status-tile"><small>Payments</small><b>Provider-gated</b></div></div>
+<div class="card" id="merchantPanel"><div class="actions"><div><strong>Worker merchant queue</strong><div class="muted" style="font-size:13px">Status-filtered, maximum 100 records</div></div><span class="pill" id="count">0 records</span></div><div class="tabs"><button class="btn tab active" data-status="pending">Pending</button><button class="btn tab" data-status="active">Active</button><button class="btn tab" data-status="suspended">Suspended</button></div><div id="merchants"><p class="muted">Connect to load merchants.</p></div><div class="error" id="appError"></div></div>
 <section class="card" style="margin-top:18px"><strong>Create merchant account</strong><p class="muted" style="font-size:13px">Create a pending merchant record. Approve it below to issue a one-time API key.</p><div class="actions" style="margin-top:10px"><input class="field" id="newMerchantName" maxlength="100" placeholder="Legal / display business name" style="flex:1;min-width:180px"><input class="field" id="newMerchantEmail" type="email" maxlength="254" placeholder="Contact email" style="flex:1;min-width:180px"></div><div class="actions" style="margin-top:8px"><input class="field" id="newMerchantUpi" maxlength="256" placeholder="UPI ID (optional)" style="flex:1;min-width:180px"><button class="btn primary" id="createMerchant">Create pending merchant</button></div><div class="error" id="merchantCreateError"></div><div class="muted" id="merchantCreateResult" style="margin-top:8px"></div></section>
-<section class="card" style="margin-top:18px"><div class="actions"><div><strong>Full refund queue</strong><div class="muted" style="font-size:13px">Approval waits for authorised provider settlement; it never moves funds by itself.</div></div><button class="btn" id="refreshRefunds">↻ Refresh refunds</button></div><div class="tabs"><button class="btn tab active" data-refund-status="requested">Requested</button><button class="btn tab" data-refund-status="approved_waiting_provider">Awaiting provider</button><button class="btn tab" data-refund-status="settled">Settled</button><button class="btn tab" data-refund-status="rejected">Rejected</button></div><div id="refunds"><p class="muted">Connect to load refunds.</p></div></section>
-<section class="card" style="margin-top:18px"><div class="actions"><div><strong>Automatic verification & reconciliation</strong><div class="muted" style="font-size:13px">Delayed payments stay pending until provider evidence is confirmed.</div></div><button class="btn" id="refreshVerification">↻ Refresh verification</button></div><div class="tabs"><button class="btn tab active" data-case-status="open">Open cases</button><button class="btn tab" data-case-status="investigating">Investigating</button></div><div id="reconciliation"><p class="muted">Connect to load reconciliation cases.</p></div><div class="error" id="verificationError"></div><div class="divider" style="height:1px;background:#203650;margin:16px 0"></div><div class="actions"><strong>Risk flags</strong><span class="pill" id="riskCount">—</span></div><div id="riskFlags"><p class="muted">Connect to load risk flags.</p></div><div class="divider" style="height:1px;background:#203650;margin:16px 0"></div><strong>Verification history</strong><div class="actions" style="margin-top:8px"><input class="field" id="verificationTransactionId" placeholder="Transaction UUID" style="flex:1;min-width:180px"><button class="btn" id="loadAttempts">Load attempts</button></div><div id="verificationAttempts"><p class="muted">Enter a transaction ID to inspect its verification history.</p></div></section>
+<section class="card" id="refundPanel" style="margin-top:18px"><div class="actions"><div><strong>Full refund queue</strong><div class="muted" style="font-size:13px">Approval waits for authorised provider settlement; it never moves funds by itself.</div></div><button class="btn" id="refreshRefunds">↻ Refresh refunds</button></div><div class="tabs"><button class="btn tab active" data-refund-status="requested">Requested</button><button class="btn tab" data-refund-status="approved_waiting_provider">Awaiting provider</button><button class="btn tab" data-refund-status="settled">Settled</button><button class="btn tab" data-refund-status="rejected">Rejected</button></div><div id="refunds"><p class="muted">Connect to load refunds.</p></div></section>
+<section class="card" id="verificationPanel" style="margin-top:18px"><div class="actions"><div><strong>Automatic verification & reconciliation</strong><div class="muted" style="font-size:13px">Delayed payments stay pending until provider evidence is confirmed.</div></div><button class="btn" id="refreshVerification">↻ Refresh verification</button></div><div class="tabs"><button class="btn tab active" data-case-status="open">Open cases</button><button class="btn tab" data-case-status="investigating">Investigating</button></div><div id="reconciliation"><p class="muted">Connect to load reconciliation cases.</p></div><div class="error" id="verificationError"></div><div class="divider" style="height:1px;background:#203650;margin:16px 0"></div><div class="actions"><strong>Risk flags</strong><span class="pill" id="riskCount">—</span></div><div id="riskFlags"><p class="muted">Connect to load risk flags.</p></div><div class="divider" style="height:1px;background:#203650;margin:16px 0"></div><strong>Verification history</strong><div class="actions" style="margin-top:8px"><input class="field" id="verificationTransactionId" placeholder="Transaction UUID" style="flex:1;min-width:180px"><button class="btn" id="loadAttempts">Load attempts</button></div><div id="verificationAttempts"><p class="muted">Enter a transaction ID to inspect its verification history.</p></div></section>
+<section class="card" id="auditPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Administrative audit log</strong><div class="muted" style="font-size:13px">Recent application, merchant, key and payment-operation events.</div></div><div class="actions"><button class="btn" id="exportReport">Export JSON</button><button class="btn" id="refreshAudit">↻ Refresh audit</button></div></div>
+ <div id="auditEvents"><p class="muted">Connect to load audit history.</p></div>
+</section>
+<section class="card" id="healthPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>System health</strong><div class="muted" style="font-size:13px">Live Worker and D1 health signals. Provider readiness is reported separately.</div></div><button class="btn" id="refreshHealth">↻ Refresh health</button></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Worker environment</small><b id="healthEnvironment">Checking…</b></article>
+  <article class="health-tile"><small>D1 database</small><b id="healthDatabase">Checking…</b></article>
+  <article class="health-tile"><small>Merchant records</small><b id="healthMerchants">—</b></article>
+  <article class="health-tile"><small>Payment provider</small><b id="healthProvider">Checking…</b></article>
+ </div>
+ <div class="muted" id="healthCheckedAt"></div>
+</section>
+<section class="card" id="gatewayPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Gateway setup & readiness</strong><div class="muted" style="font-size:13px">Provider state is reported from the Worker configuration; no gateway is marked live without official approval and verified credentials.</div></div><span class="pill warm" id="gatewayProviderStatus">Checking…</span></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Payment provider</small><b id="gatewayProviderName">Checking…</b></article>
+  <article class="health-tile"><small>Production payments</small><b>Not enabled</b></article>
+  <article class="health-tile"><small>Provider credentials</small><b>Not exposed</b></article>
+  <article class="health-tile"><small>Activation gate</small><b>Manual verification</b></article>
+ </div>
+ <p class="muted">Complete provider onboarding, KYC and bank verification, configure credentials server-side, and test signed webhook settlement before enabling production collection.</p>
+</section>
+<section class="card" id="accessPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Access governance & platform settings</strong><div class="muted" style="font-size:13px">Read-only security controls for this staging workspace.</div></div><span class="pill good">Session protected</span></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Admin access</small><b>Google allowlist or secret key</b></article>
+  <article class="health-tile"><small>Merchant sign-in</small><b id="accessGoogle">Checking…</b></article>
+  <article class="health-tile"><small>Email/password sign-in</small><b id="accessEmail">Checking…</b></article>
+  <article class="health-tile"><small>API key policy</small><b>One-time reveal</b></article>
+ </div>
+ <p class="muted">No team-invite or editable platform-setting endpoint is enabled in this Worker build. The portal does not show fake switches; admin access stays restricted to the server-side allowlist.</p>
+</section>
+<section class="card" id="commercialPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Settlement & commission controls</strong><div class="muted" style="font-size:13px">Direct merchant settlement is the default. Commission settings are preparation only until provider approval and a verified integration exist.</div></div><span class="pill good">0% default · fail-closed</span></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Settlement model</small><b id="commercialSettlement">Loading…</b></article>
+  <article class="health-tile"><small>Platform commission</small><b id="commercialRate">Loading…</b></article>
+  <article class="health-tile"><small>Collection mode</small><b id="commercialMode">Loading…</b></article>
+  <article class="health-tile"><small>Live fee collection</small><b id="commercialLive">Disabled</b></article>
+ </div>
+ <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:16px">
+  <label class="muted">Commission rate<select class="field" id="commercialRateInput"><option value="0">0% — no fee</option><option value="100">1%</option><option value="200">2%</option></select></label>
+  <label class="muted">Collection mode<select class="field" id="commercialModeInput"><option value="disabled">Disabled (recommended now)</option><option value="provider_split">Provider-approved split</option><option value="separate_invoice">Separate merchant invoice</option></select></label>
+  <label class="muted">Provider name (only after approval)<input class="field" id="commercialProvider" maxlength="100" placeholder="Approved provider"></label>
+  <label class="muted">Provider approval reference<input class="field" id="commercialApproval" maxlength="200" placeholder="Agreement / approval reference"></label>
+ </div>
+ <label style="display:flex;gap:10px;align-items:center;margin:12px 0;color:#aebfd2"><input type="checkbox" id="commercialApproved"> I confirm written provider approval for platform split / application fee is documented</label>
+ <div class="actions" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn primary" id="saveCommercial">Save settings</button><button class="btn" id="previewCommercial">Preview fee on ₹1,000</button><button class="btn" id="refreshCommercial">↻ Refresh</button></div>
+ <div class="notice" id="commercialPreview" aria-live="polite">No fee is collected by this preview. Current default: merchant receives the full payment amount.</div>
+ <div class="error" id="commercialError" role="alert"></div>
+ <p class="muted">Important: provider split cannot be enabled just by selecting it. PAYNEX requires documented approval and a provider adapter that actually implements and verifies split settlement. Until then, keep collection disabled or use a separately agreed merchant invoice for PAYNEX software fees.</p>
+</section>
+<section class="card" id="billingPanel" style="margin-top:18px">
+ <div class="section-heading"><div><strong>Merchant billing & invoices</strong><div class="muted" style="font-size:13px">Separate PAYNEX software-fee invoices. No deduction from merchant settlement and no customer payment is changed.</div></div><span class="pill">Phase 2 · manual payment confirmation</span></div>
+ <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:15px">
+  <label class="muted">Period start<input class="field" id="billingPeriodStart" type="date"></label>
+  <label class="muted">Period end<input class="field" id="billingPeriodEnd" type="date"></label>
+  <label class="muted">Payment due in days<input class="field" id="billingDueDays" type="number" min="1" max="60" value="7"></label>
+ </div>
+ <div class="actions" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn primary" id="generateBillingInvoices">Generate invoices from pending commission entries</button><button class="btn" id="refreshBillingInvoices">↻ Refresh invoices</button><button class="btn" id="verifyBillingJournal">Verify journal integrity</button></div>
+ <div class="error" id="billingError" role="alert"></div>
+ <div class="notice" id="billingNotice" aria-live="polite">Only successful provider-verified transactions accrue fees when collection mode is set to Separate merchant invoice and rate is 1% or 2%. Payment marked paid here is a manual admin attestation, not automatic UPI verification.</div>
+ <div id="billingInvoices"><p class="muted">No invoice data loaded.</p></div>
+</section>
 <div id="keyNotice" class="notice hidden"><strong>One-time merchant API key</strong><p>Copy and deliver securely. It cannot be retrieved again.</p><code id="issuedKey"></code><div style="margin-top:10px"><button class="btn" id="copyKey">Copy key</button></div></div>
 </main></div>
 <script>
-(()=>{let adminToken="",status="pending",refundStatus="requested";const $=id=>document.getElementById(id);const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-async function api(path,options={}){const r=await fetch(path,{...options,headers:{"content-type":"application/json","x-admin-token":adminToken,...options.headers},cache:"no-store"});const data=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw Error(data.error||"Request failed");return data}
+(()=>{let status="pending",refundStatus="requested",applicationStatus="submitted";const $=id=>document.getElementById(id);const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function importLegacyApplications(){
+ const file=$("legacyImportFile").files?.[0];$("legacyImportError").textContent="";$("legacyImportResult").classList.add("hidden");
+ if(!file){$("legacyImportError").textContent="Choose the JSON report exported from the old AppDeploy Admin Portal.";return}
+ if(file.size>1000000){$("legacyImportError").textContent="File is larger than 1 MB. Export fewer records or split the report.";return}
+ const button=$("importLegacyApplications");button.disabled=true;button.textContent="Importing…";
+ try{
+  const parsed=JSON.parse(await file.text());
+  const applications=Array.isArray(parsed)?parsed:parsed.applications;
+  if(!Array.isArray(applications)||!applications.length)throw new Error("This file does not contain a non-empty applications array.");
+  const result=await api("/api/admin/legacy-applications/import",{method:"POST",body:JSON.stringify({applications})});
+  $("legacyImportResult").innerHTML="<strong>Legacy import complete</strong><p>Imported: "+esc(result.imported)+" · Skipped (already imported): "+esc(result.skipped)+" · Rejected: "+esc(result.rejected)+" · Pending Worker merchants created: "+esc(result.merchants_created)+" · API keys issued: 0</p><p>"+esc(result.note)+"</p>";
+  $("legacyImportResult").classList.remove("hidden");$("legacyImportFile").value="";
+  await Promise.all([loadApplications(),load(),loadOverview(),loadAudit()]);
+ }catch(e){$("legacyImportError").textContent=e.message||"Legacy import failed."}
+ finally{button.disabled=false;button.textContent="Import applications"}
+}
+async function loadBillingInvoices(){
+ $("billingError").textContent="";
+ try{
+  const d=await api("/api/admin/billing/invoices");const rows=d.invoices||[];
+  $("billingInvoices").innerHTML=rows.length?rows.map(i=>'<article class="merchant"><div><strong>'+esc(i.business_name)+' · ₹'+(Number(i.subtotal_minor)/100).toFixed(2)+' '+esc(i.currency)+'</strong><div class="muted">'+esc(i.period_start)+' → '+esc(i.period_end)+' · Due '+esc(i.due_at)+' · '+esc(i.status)+'</div><small class="muted">Invoice '+esc(i.id)+' · '+esc(i.item_count)+' transactions · '+esc(i.email||"No billing email")+'</small>'+(i.paid_reference?'<small class="muted">Payment ref: '+esc(i.paid_reference)+'</small>':'')+'</div><div class="actions">'+(i.status==="open"?'<button class="btn primary" data-invoice-paid="'+esc(i.id)+'">Record payment received</button>':'<span class="pill">'+esc(i.status)+'</span>')+'</div></article>').join(""):'<p class="muted">No invoices yet. Choose Separate merchant invoice and a non-zero rate, then generate invoices for the period.</p>';
+  $("billingInvoices").querySelectorAll("[data-invoice-paid]").forEach(b=>b.addEventListener("click",()=>markBillingInvoicePaid(b)));
+ }catch(e){$("billingError").textContent=e.message}
+}
+async function verifyBillingJournal(){
+ $("billingError").textContent="";const button=$("verifyBillingJournal");button.disabled=true;
+ try{const d=await api("/api/admin/billing/journal/verify");$("billingNotice").textContent=d.verified?"Journal integrity verified: "+d.verified_entries+" balanced, hash-linked entries.":"Journal verification failed: "+(d.reason||d.error||"unknown issue")+" · verified "+d.verified_entries+"/"+d.entry_count+" entries."}
+ catch(e){$("billingError").textContent=e.message}
+ finally{button.disabled=false}
+}
+async function generateBillingInvoices(){
+ const button=$("generateBillingInvoices");button.disabled=true;$("billingError").textContent="";
+ try{
+  const result=await api("/api/admin/billing/invoices/generate",{method:"POST",body:JSON.stringify({period_start:$("billingPeriodStart").value,period_end:$("billingPeriodEnd").value,due_days:Number($("billingDueDays").value)})});
+  $("billingNotice").textContent="Generated "+result.generated+" invoice(s). "+result.note;
+  await loadBillingInvoices();
+ }catch(e){$("billingError").textContent=e.message}
+ finally{button.disabled=false}
+}
+async function markBillingInvoicePaid(button){
+ const reference=prompt("Enter the external UPI/bank transaction reference after checking your bank statement:");
+ if(reference===null)return;
+ const note=prompt("Optional reconciliation note (e.g. payer name / date):")||"";
+ if(!reference.trim())return;
+ button.disabled=true;
+ try{
+  const result=await api("/api/admin/billing/invoices/"+encodeURIComponent(button.dataset.invoicePaid)+"/mark-paid",{method:"POST",body:JSON.stringify({payment_reference:reference.trim(),note})});
+  $("billingNotice").textContent="Invoice recorded as paid with manual admin attestation. "+result.note;
+  await loadBillingInvoices();await loadAudit();
+ }catch(e){$("billingError").textContent=e.message;button.disabled=false}
+}
+async function loadCommercialSettings(){
+ const d=await api("/api/admin/commercial-settings");const x=d.settings||{};
+ $("commercialSettlement").textContent=x.settlement_model==="direct_merchant"?"Direct to merchant":"Platform managed";
+ $("commercialRate").textContent=(Number(x.commission_basis_points||0)/100)+"%";
+ $("commercialMode").textContent=String(x.commission_collection_mode||"disabled").replaceAll("_"," ");
+ $("commercialLive").textContent=d.safety?.live_collection_enabled?"Provider live":"Disabled";
+ $("commercialRateInput").value=String(x.commission_basis_points||0);
+ $("commercialModeInput").value=x.commission_collection_mode||"disabled";
+ $("commercialProvider").value=x.provider_name||"";
+ $("commercialApproval").value=x.provider_approval_reference||"";
+ $("commercialApproved").checked=Number(x.provider_split_approved)===1;
+}
+async function saveCommercialSettings(){
+ const button=$("saveCommercial");button.disabled=true;$("commercialError").textContent="";
+ try{
+  const result=await api("/api/admin/commercial-settings",{method:"POST",body:JSON.stringify({settlement_model:"direct_merchant",commission_basis_points:Number($("commercialRateInput").value),commission_collection_mode:$("commercialModeInput").value,provider_name:$("commercialProvider").value,provider_approval_reference:$("commercialApproval").value,provider_split_approved:$("commercialApproved").checked})});
+  $("commercialPreview").textContent=result.note||"Settings saved. Live collection remains disabled.";await loadCommercialSettings();
+ }catch(e){$("commercialError").textContent=e.message}
+ finally{button.disabled=false}
+}
+async function previewCommercial(){
+ $("commercialError").textContent="";
+ try{const rate=Number($("commercialRateInput").value);const d=await api("/api/admin/commercial-settings/preview?amount_minor=100000&commission_basis_points="+rate);$("commercialPreview").textContent="₹1,000 gross payment · Estimated fee: ₹"+(d.estimated_fee_minor/100).toFixed(2)+" · Merchant gross settlement remains ₹1,000. Preview only; no fee is charged and no payment amount is changed."}
+ catch(e){$("commercialError").textContent=e.message}
+}
+async function loadOverview(){
+ const data=await api("/api/admin/overview");const c=data.counts||{};
+ $("overviewApplications").textContent=Number(c.applications_pending||0)+" pending / "+Number(c.applications_total||0)+" total";
+ $("overviewMerchants").textContent=Number(c.merchants_pending||0)+" pending / "+Number(c.merchants_active||0)+" active";
+ $("overviewKeys").textContent=String(c.active_api_keys??0)+" active";
+ $("overviewProvider").textContent=data.provider_enabled?"Enabled flag":"Disabled";
+}
+async function loadHealth(){
+ try{const d=await api("/api/admin/health");
+ $("healthEnvironment").textContent=String(d.environment||"unknown").toUpperCase();
+ $("healthDatabase").textContent=d.database==="connected"?"Connected":"Not confirmed";
+ $("healthMerchants").textContent=String(d.merchant_records??"—");
+ $("healthProvider").textContent=d.payment_provider==="not_enabled"?"Not enabled":"Flag enabled";
+ $("healthCheckedAt").textContent="Last checked: "+new Date(d.checked_at).toLocaleString();
+ $("gatewayProviderStatus").textContent=d.payment_provider==="not_enabled"?"Provider disabled":"Provider flag enabled";
+ $("gatewayProviderName").textContent=d.payment_provider==="not_enabled"?"No live provider":"Provider flag enabled";
+ $("accessGoogle").textContent=d.google_auth?"Google configured":"Google not configured";
+ $("accessEmail").textContent=d.email_auth?"Email sender configured":"Google-only until sender is verified";
+ }catch(e){$("healthDatabase").textContent="Unavailable";$("healthCheckedAt").textContent=e.message}
+}
+async function loadAudit(){
+ const box=$("auditEvents");box.innerHTML='<p class="muted">Loading audit history…</p>';
+ try{const d=await api("/api/admin/audit");const rows=d.events||[];
+ box.innerHTML=rows.length?rows.map(e=>'<article class="audit-event"><div><strong>'+esc(e.action)+'</strong><small>'+esc(e.actor)+' · '+esc(e.business_name)+' · '+esc(e.created_at)+'</small><small>'+esc(e.resource_type||"event")+' · <code>'+esc(e.resource_id||e.id)+'</code></small></div><span class="pill">'+esc(e.resource_type||"platform")+'</span></article>').join(""):'<p class="muted">No audit events recorded yet.</p>';
+ }catch(e){box.innerHTML='<p class="error">'+esc(e.message)+'</p>'}
+}
+async function downloadAdminReport(){
+ try{
+  const [overview,applications,pending,active,suspended,audit]=await Promise.all([
+   api("/api/admin/overview"),api("/api/admin/applications?status=all"),
+   api("/api/admin/merchants?status=pending"),api("/api/admin/merchants?status=active"),
+   api("/api/admin/merchants?status=suspended"),api("/api/admin/audit")
+  ]);
+  const report={generated_at:new Date().toISOString(),environment:overview.environment,overview:overview.counts,health:await api("/api/admin/health"),applications:applications.applications||[],merchants:{pending:pending.merchants||[],active:active.merchants||[],suspended:suspended.merchants||[]},audit:audit.events||[]};
+  const blob=new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
+  const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="paynex-admin-report-"+new Date().toISOString().slice(0,10)+".json";link.click();URL.revokeObjectURL(url);
+ }catch(e){alert("Report export failed: "+e.message)}
+}
+async function loadApplications(){
+  $("applicationError").textContent="";
+  try{
+    const data=await api("/api/admin/applications?status="+encodeURIComponent(applicationStatus));
+    const rows=data.applications||[];
+    $("applicationCount").textContent=rows.length+" applications";
+    $("applications").innerHTML=rows.length?rows.map(a=>'<article class="merchant"><div><strong>'+esc(a.business_name)+'</strong> <span class="pill '+(a.status==="approved"?"good":a.status==="rejected"?"bad":"warm")+'">'+esc(a.status.replaceAll("_"," "))+'</span><div class="muted">'+esc(a.applicant_email)+' · '+esc(a.business_type)+' · '+esc(a.country)+'</div><div class="application-meta"><span class="pill">'+esc(a.monthly_volume)+'</span><span class="pill">Gateway: '+esc(a.gateway_status)+'</span></div><small class="muted">'+esc(a.website||"No website")+' · '+esc(a.created_at)+'</small><p class="muted">'+esc(a.use_case)+'</p>'+(a.review_note?'<p class="muted">Review note: '+esc(a.review_note)+'</p>':'')+'</div><div class="actions">'+(a.status==="submitted"?'<button class="btn" data-app-decision="under_review" data-id="'+esc(a.id)+'">Start review</button>':'')+(["submitted","under_review","more_info_required"].includes(a.status)?'<button class="btn" data-app-decision="more_info_required" data-id="'+esc(a.id)+'">Request info</button><button class="btn danger" data-app-decision="rejected" data-id="'+esc(a.id)+'">Reject</button><button class="btn primary" data-app-decision="approved" data-id="'+esc(a.id)+'">Approve application</button>':'<span class="muted">Final decision recorded</span>')+'</div></article>').join(""):'<p class="muted">No applications in this queue.</p>';
+    $("applications").querySelectorAll("[data-app-decision]").forEach(b=>b.addEventListener("click",()=>decideApplication(b)));
+  }catch(e){$("applicationError").textContent=e.message}
+}
+async function decideApplication(button){
+  const decision=button.dataset.appDecision;
+  const note=prompt(decision==="approved"?"Optional approval note:":"Add a review note for the applicant:");
+  if(note===null)return;
+  if(["rejected","more_info_required"].includes(decision)&&!note.trim()){alert("A review note is required for this decision.");return}
+  button.disabled=true;
+  try{
+    const result=await api("/api/admin/applications/"+encodeURIComponent(button.dataset.id)+"/decision",{method:"POST",body:JSON.stringify({decision,note})});
+    alert(decision==="approved"?"Application approved. A pending Worker merchant record is ready for separate review. No API key was issued.":"Application decision saved.");
+    await loadApplications();await load();
+  }catch(e){$("applicationError").textContent=e.message;button.disabled=false}
+}
+async function api(path,options={}){const r=await fetch(path,{...options,credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},cache:"no-store"});const data=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw Error(data.error||"Request failed");return data}
+async function authRequest(path,payload){const r=await fetch("/api/auth/"+path,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});const data=await r.json().catch(()=>({message:"Invalid authentication response"}));if(!r.ok)throw Error(data.message||data.error||"Authentication failed");return data}
+async function beginAdminGoogleSignIn(){const b=$("googleAdminSignIn");b.disabled=true;$("loginError").textContent="";try{const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/admin"});if(!result.url)throw new Error("Google authorization URL was not returned");location.assign(result.url)}catch(e){$("loginError").textContent=e.message;b.disabled=false}}
+async function verifyAdminSession(){try{const r=await fetch("/api/admin/session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const session=await r.json();if(!session?.authenticated)return;await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings(),loadBillingInvoices()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden");window.scrollTo({top:0,left:0,behavior:"instant"});}catch(e){$("loginError").textContent=e.message}}
+async function submitAdminSecret(event){event.preventDefault();const input=$("adminSecretKey"),button=$("adminSecretSubmit");const key=input.value.trim();$("loginError").textContent="";if(!/^[0-9a-f]{64}$/i.test(key)){$("loginError").textContent="Enter exactly 64 hexadecimal characters (32 bytes) for the admin secret key.";return}button.disabled=true;try{const response=await fetch("/api/admin/key-login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify({key})});const data=await response.json().catch(()=>({error:"Invalid authentication response"}));if(!response.ok)throw new Error(data.error||"Admin key login failed");input.value="";await verifyAdminSession();if(!$("app").classList.contains("hidden"))return;throw new Error("The admin session could not be verified.");}catch(error){$("loginError").textContent=error.message;input.value="";input.focus()}finally{button.disabled=false}}
+
 
 let caseStatus="open";
 async function loadVerification(){
@@ -69,9 +455,25 @@ async function createMerchant(){
 async function load(){ $("appError").textContent="";try{const [data,refundData]=await Promise.all([api("/api/admin/merchants?status="+status),api("/api/admin/refunds?status="+refundStatus)]);const rows=data.merchants||[];$("count").textContent=rows.length+" records";$("merchants").innerHTML=rows.length?rows.map(m=>'<article class="merchant"><div><strong>'+esc(m.business_name)+'</strong> <span class="pill">'+esc(m.status)+'</span><div class="muted">'+esc(m.email||"No email")+' · '+esc(m.upi_id||"No UPI ID")+'</div><small class="muted">ID: '+esc(m.id)+' · Created: '+esc(m.created_at)+' · Active keys: '+esc(m.active_key_count)+'</small></div><div class="actions">'+(status==="pending"?'<button class="btn primary" data-action="approve" data-id="'+esc(m.id)+'">Approve + issue key</button>':status==="active"?'<button class="btn danger" data-action="suspend" data-id="'+esc(m.id)+'">Suspend</button>':'<button class="btn primary" data-action="reactivate" data-id="'+esc(m.id)+'">Reactivate</button>')+'</div></article>').join(""):'<p class="muted">No '+status+' merchants.</p>';$("merchants").querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>change(b)));const refunds=refundData.refunds||[];$("refunds").innerHTML=refunds.length?refunds.map(r=>'<article class="merchant"><div><strong>'+esc(r.business_name)+' · '+(r.amount_minor/100).toFixed(2)+' '+esc(r.currency)+'</strong><div class="muted">'+esc(r.reason)+'</div><small class="muted">Transaction '+esc(r.transaction_id)+' · '+esc(r.created_at)+'</small><div class="pill">'+esc(r.status)+'</div></div><div class="actions">'+(r.status==="requested"?'<button class="btn primary" data-refund-action="approve" data-id="'+esc(r.id)+'">Approve (await provider)</button><button class="btn danger" data-refund-action="reject" data-id="'+esc(r.id)+'">Reject</button>':'—')+'</div></article>').join(""):'<p class="muted">No '+refundStatus.replaceAll("_"," ")+' refunds.</p>';$("refunds").querySelectorAll("[data-refund-action]").forEach(b=>b.addEventListener("click",()=>decideRefund(b)));}catch(e){$("appError").textContent=e.message}}
 async function decideRefund(b){const action=b.dataset.refundAction;const reason=prompt(action==="approve"?"Approval note (optional):":"Reason for rejecting this refund:");if(action==="reject"&&!reason?.trim())return;b.disabled=true;try{const result=await api("/api/admin/refunds/"+b.dataset.id+"/"+action,{method:"POST",body:JSON.stringify({reason:reason||""})});alert(result.status==="approved_waiting_provider"?"Approved. No money has moved; wait for authorised partner settlement.":"Refund request rejected.");await load()}catch(e){$("appError").textContent=e.message;b.disabled=false}}
 async function change(b){const action=b.dataset.action;if(!confirm(action==="approve"?"Approve this merchant and issue a new API key? Verify KYC and business ownership first.":action+" this merchant?"))return;b.disabled=true;try{const result=await api("/api/admin/merchants/"+b.dataset.id+"/"+action,{method:"POST"});if(result.api_key){$("issuedKey").textContent=result.api_key;$("keyNotice").classList.remove("hidden")}await load()}catch(e){$("appError").textContent=e.message;b.disabled=false}}
-$("connect").addEventListener("click",async()=>{adminToken=$("token").value.trim();try{await load();$("login").classList.add("hidden");$("app").classList.remove("hidden");$("disconnect").classList.remove("hidden");loadVerification()}catch(e){adminToken="";$("loginError").textContent=e.message}});
-$("refresh").addEventListener("click",load);$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));$("disconnect").addEventListener("click",()=>{adminToken="";$("app").classList.add("hidden");$("login").classList.remove("hidden");$("disconnect").classList.add("hidden");$("token").value="";$("keyNotice").classList.add("hidden")});
+$("googleAdminSignIn").addEventListener("click",beginAdminGoogleSignIn);
+$("adminSecretForm").addEventListener("submit",submitAdminSecret);
+$("disconnect").addEventListener("click",async()=>{try{await Promise.all([fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"}),fetch("/api/admin/key-logout",{method:"POST",credentials:"same-origin"})])}finally{$("app").classList.add("hidden");document.querySelector(".admin-shell")?.classList.remove("admin-authenticated");$("login").classList.remove("hidden");$("disconnect").classList.add("hidden");$("keyNotice").classList.add("hidden");$("issuedKey").textContent=""}});
+verifyAdminSession();
+$("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings()]));$("importLegacyApplications").addEventListener("click",importLegacyApplications);document.querySelectorAll("[data-app-status]").forEach(b=>b.addEventListener("click",()=>{applicationStatus=b.dataset.appStatus;document.querySelectorAll("[data-app-status]").forEach(x=>x.classList.toggle("active",x===b));loadApplications()}));$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("refreshAudit").addEventListener("click",loadAudit);$("exportReport").addEventListener("click",downloadAdminReport);$("refreshHealth").addEventListener("click",loadHealth);$("refreshCommercial").addEventListener("click",loadCommercialSettings);$("refreshBillingInvoices").addEventListener("click",loadBillingInvoices);$("verifyBillingJournal").addEventListener("click",verifyBillingJournal);$("generateBillingInvoices").addEventListener("click",generateBillingInvoices);$("saveCommercial").addEventListener("click",saveCommercialSettings);$("previewCommercial").addEventListener("click",previewCommercial);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 document.querySelectorAll("[data-status]").forEach(b=>b.addEventListener("click",()=>{status=b.dataset.status;document.querySelectorAll("[data-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("issuedKey").textContent);$("copyKey").textContent="Copied"}catch{$("copyKey").textContent="Copy unavailable"}});
 })();
-</script></body></html>
+</script><script>
+(()=> {
+ const root=document.querySelector(".admin-shell"),side=document.getElementById("adminSidebar"),scrim=document.getElementById("adminDrawerScrim"),menu=document.getElementById("adminMobileMenu");
+ const close=()=>{side?.classList.remove("drawer-open");scrim?.classList.remove("open");menu?.setAttribute("aria-expanded","false")};
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")close()});
+ menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);menu.setAttribute("aria-expanded",String(open))});
+ scrim?.addEventListener("click",close);
+ document.querySelectorAll("[data-admin-nav]").forEach(a=>a.addEventListener("click",()=>{close();document.querySelectorAll("[data-admin-nav]").forEach(x=>x.classList.toggle("active",x===a))}));
+ document.getElementById("adminThemeToggle")?.addEventListener("click",()=>{const light=root.dataset.adminTheme!=="light";root.dataset.adminTheme=light?"light":"dark";document.body.dataset.adminTheme=light?"light":"dark";document.getElementById("adminThemeToggle").textContent=light?"☾ Dark":"☼ Light"});
+ const targets=[...document.querySelectorAll("[data-admin-nav]")].map(a=>({a,el:document.getElementById(a.dataset.adminNav)})).filter(x=>x.el);
+ if("IntersectionObserver" in window){const observer=new IntersectionObserver(entries=>{const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];if(visible){document.querySelectorAll("[data-admin-nav]").forEach(a=>a.classList.toggle("active",a.dataset.adminNav===visible.target.id))}},{rootMargin:"-18% 0px -68% 0px",threshold:[0,.15,.4]});targets.forEach(x=>observer.observe(x.el))}
+})();
+</script>
+</body></html>

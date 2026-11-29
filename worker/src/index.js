@@ -367,7 +367,7 @@ async function reverseCommissionAccrual(env, transactionId) {
       return {reversed:false,requires_manual_credit_note:true};
     }
     if(item?.invoice_status==="open"){
-      const adjusted=await env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=MAX(0,subtotal_minor-?),status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open'").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id).run();
+      const adjusted=await env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=CASE WHEN subtotal_minor-?<=0 THEN subtotal_minor ELSE subtotal_minor-? END,status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open'").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id).run();
       if(adjusted.meta?.changes!==1) return {reversed:false,requires_manual_credit_note:true};
       await env.DB.prepare("UPDATE billing_invoice_items SET status='credited' WHERE id=? AND status='active'").bind(item.id).run();
     }

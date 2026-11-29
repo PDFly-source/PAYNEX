@@ -55,3 +55,11 @@ test("Direct UPI evidence hash remains in scope for ledger posting after verific
   assert.match(route,/const evidenceHash=await sha256\([\s\S]*?\);\s*try\s*\{/);
   assert.match(route,/postMerchantCollectionLedger\(env,transactionId,"merchant_manual_bank_review",evidenceHash\)/);
 });
+
+test("merchant dashboard exposes ledger journals and entry detail view", async () => {
+  const dashboard=await readFile(new URL("../../dashboard/index.html",import.meta.url),"utf8");
+  assert.match(dashboard,/id="powerRefreshLedger"/);
+  assert.match(dashboard,/id="powerLedger"/);
+  assert.match(dashboard,/api\("\/api\/v1\/ledger\/journals"\)/);
+  assert.match(dashboard,/api\("\/api\/v1\/ledger\/journals\/"+encodeURIComponent/);
+});

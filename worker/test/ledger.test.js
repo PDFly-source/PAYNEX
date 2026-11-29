@@ -32,3 +32,18 @@ test("V2 ledger migration is append-only and keyed to merchant transactions", as
   assert.match(sql,/ledger_entries_no_delete/);
   assert.match(sql,/ledger_accounts_no_delete/);
 });
+
+test("verified payment paths post an evidence-linked ledger journal", async () => {
+  const source=await readFile(new URL("../src/index.js",import.meta.url),"utf8");
+  assert.match(source,/postMerchantCollectionLedger\(env,transactionId,"merchant_manual_bank_review",evidenceHash\)/);
+  assert.match(source,/postMerchantCollectionLedger\(env,transactionId,"authorised_upi_partner_webhook",evidenceHash\)/);
+  assert.match(source,/postMerchantCollectionLedger\(env, tx\.id, "paytm_v3_order_status", evidenceHash\)/);
+  assert.match(source,/runLedgerRepair\(env\)/);
+});
+test("ledger read APIs are authenticated and merchant-scoped", async () => {
+  const source=await readFile(new URL("../src/index.js",import.meta.url),"utf8");
+  assert.match(source,/url\.pathname === "\/api\/v1\/ledger\/journals"/);
+  assert.match(source,/WHERE merchant_id=\? ORDER BY posted_at DESC LIMIT 100/);
+  assert.match(source,/WHERE id=\? AND merchant_id=\?/);
+  assert.match(source,/Merchant accounting mirror only/);
+});

@@ -45,7 +45,7 @@ for (const expected of ["ADMIN CONTROL", "Approve + issue key", "paynex-api-v2-s
   if (!admin.includes(expected)) failures.push(`Admin portal missing expected feature: ${expected}`);
 }
 const merchantPortal = fs.readFileSync(path.join(root, "docs/merchant/index.html"), "utf8");
-for (const expected of ["PAYNEX Merchant", "API_ORIGIN", "paynex-api-v2-staging.sbn50088.workers.dev"]) {
+for (const expected of ["Merchant Portal", "API_ORIGIN", "paynex-api-v2-staging.sbn50088.workers.dev"]) {
   if (!merchantPortal.includes(expected)) failures.push(`Merchant portal missing expected feature: ${expected}`);
 }
 const docs = fs.readFileSync(path.join(root, "docs/docs/index.html"), "utf8");

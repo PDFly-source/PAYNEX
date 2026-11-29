@@ -530,7 +530,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
 
 <script>
 (()=> {
- const app=document.getElementById("merchantWorkspace"),side=app?.querySelector(".side"),menu=document.getElementById("merchantMobileMenu");
+ const app=document.getElementById("app"),side=app?.querySelector(".side"),menu=document.getElementById("merchantMobileMenu");
  if(!app||!side)return;
  const scrim=document.createElement("button");scrim.className="merchant-drawer-scrim";scrim.type="button";scrim.setAttribute("aria-label","Close merchant navigation");app.appendChild(scrim);
  const close=()=>{side.classList.remove("drawer-open");scrim.classList.remove("open");menu?.setAttribute("aria-expanded","false")};

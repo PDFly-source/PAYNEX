@@ -160,7 +160,7 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 
 ## PAYNEX V2 merchant ledger
 
-- Apply the additive migration with `npm run db:migrate:v2-ledger:local` in local development, or `npm run db:migrate:v2-ledger:remote` only after confirming the configured D1 target, backup and release approval.
+- Apply the additive migration with `npm run db:migrate:v2-ledger:local` in local development. No remote migration shortcut is provided: the default Worker config points to the production database, and staging deployment must first be integrated with the separately reviewed auth/staging branch and an explicit staging-only config.
 - Merchant APIs: `GET /api/v1/ledger/journals` and `GET /api/v1/ledger/journals/:id`. Both require the owning merchant API key.
 - Verified Direct UPI bank-review attestations, authenticated settled partner webhook events and Paytm status-API confirmations post an immutable two-line balanced journal with evidence-source metadata and evidence hash.
 - A scheduled repair retries journal posting for verified transactions that have a persisted verified evidence hash but no journal yet.

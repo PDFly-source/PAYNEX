@@ -27,6 +27,7 @@ jobs:
           git checkout --detach FETCH_HEAD
           echo "Deploying reviewed PAYNEX staging source:"
           git log -1 --oneline
+          echo "Staging target: paynex-api-v2-staging / paynex-v2-staging"
       - name: Check Worker and onboarding script syntax
         run: |
           node --check worker/src/index.js

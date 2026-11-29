@@ -309,6 +309,20 @@ async function resolvePaytmReconciliation(env, transactionId, note) {
   }
 }
 
+async function recordCommissionAccrual(env, transactionId) {
+  // Separate-invoice accrual only. Provider split remains unavailable until Phase 3.
+  const settings = await env.DB.prepare("SELECT commission_basis_points,commission_collection_mode FROM platform_commercial_settings WHERE id=1").first();
+  const rate = Number(settings?.commission_basis_points || 0);
+  if (settings?.commission_collection_mode !== "separate_invoice" || ![100,200].includes(rate)) return { accrued:false, reason:"collection_not_configured_for_invoicing" };
+  const tx = await env.DB.prepare("SELECT id,merchant_id,amount_minor,currency,status FROM transactions WHERE id=?").bind(transactionId).first();
+  if (!tx || tx.status !== "verified") throw new Error("Only verified transactions can accrue a commission");
+  const feeMinor = Math.floor((Number(tx.amount_minor) * rate + 5000) / 10000);
+  if (!Number.isSafeInteger(feeMinor) || feeMinor < 1) return { accrued:false, reason:"fee_below_one_minor_unit" };
+  const result = await env.DB.prepare("INSERT OR IGNORE INTO commission_ledger (id,merchant_id,transaction_id,gross_amount_minor,commission_basis_points,commission_amount_minor,currency,collection_mode,status) VALUES (?,?,?,?,?,?,?,'separate_invoice','pending')")
+    .bind(makeId(),tx.merchant_id,tx.id,tx.amount_minor,rate,feeMinor,tx.currency).run();
+  return { accrued:result.meta?.changes===1, duplicate:result.meta?.changes!==1, fee_amount_minor:feeMinor, currency:tx.currency };
+}
+
 async function applyPaytmStatus(env, tx) {
   const config = getPaytmConfig(env);
   const result = await fetchPaytmPaymentStatus({ ...config, orderId: tx.provider_order_id, expectedAmountMinor: Number(tx.amount_minor) });
@@ -320,6 +334,7 @@ async function applyPaytmStatus(env, tx) {
       await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','verified',?,?,?)").bind(makeId(), tx.id, result.providerTransactionId, evidenceHash, 'paytm_txn_success_amount_order_mid_checksum_verified').run();
       await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('status:' + tx.provider_order_id + ':' + result.providerTransactionId, tx.id).run();
       await resolvePaytmReconciliation(env, tx.id, "Automatically resolved after Paytm confirmed successful payment.");
+      await recordCommissionAccrual(env, tx.id);
       const fulfillment = await fulfillVerifiedTransaction(env, tx.id);
       await enqueueVerifiedTransactionEvent(env, tx.id, "payment.succeeded");
       await env.DB.prepare("UPDATE provider_health SET last_success_at=datetime('now'),consecutive_errors=0,updated_at=datetime('now') WHERE provider='paytm'").run();
@@ -715,6 +730,54 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'refund',?,?)").bind(makeId(),refund.merchant_id,"refund."+action,refundId,JSON.stringify({reason:reason || null})).run();
           return json({id:refundId,status:next,provider_execution_required:action==="approve"},200,origin);
         }
+        if (request.method === "GET" && url.pathname === "/api/admin/billing/invoices") {
+          const status = url.searchParams.get("status");
+          if (status && !["open","paid","void"].includes(status)) return json({error:"Invalid invoice status"},400,origin);
+          const rows = await env.DB.prepare("SELECT i.id,i.merchant_id,m.business_name,m.email,i.period_start,i.period_end,i.subtotal_minor,i.currency,i.status,i.due_at,i.paid_at,i.paid_reference,i.created_at,(SELECT COUNT(*) FROM billing_invoice_items x WHERE x.invoice_id=i.id) AS item_count FROM billing_invoices i JOIN merchants m ON m.id=i.merchant_id WHERE (? IS NULL OR i.status=?) ORDER BY i.created_at DESC LIMIT 200").bind(status||null,status||null).all();
+          return json({invoices:rows.results||[]},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/billing/invoices/generate") {
+          const body = await request.json().catch(()=>({}));
+          const start = String(body.period_start||"");
+          const end = String(body.period_end||"");
+          const dueDays = Number(body.due_days ?? 7);
+          if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(start) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(end) || start>end || !Number.isInteger(dueDays) || dueDays<1 || dueDays>60) return json({error:"Provide valid YYYY-MM-DD period dates and due_days from 1 to 60"},400,origin);
+          const groups = await env.DB.prepare("SELECT merchant_id,currency,SUM(commission_amount_minor) AS total FROM commission_ledger WHERE status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) GROUP BY merchant_id,currency HAVING total>0").bind(start,end).all();
+          const generated=[];
+          for (const group of groups.results||[]) {
+            const invoiceId=makeId();
+            const dueAt = new Date(Date.now()+dueDays*86400000).toISOString().slice(0,10);
+            const inserted=await env.DB.prepare("INSERT OR IGNORE INTO billing_invoices (id,merchant_id,period_start,period_end,subtotal_minor,currency,status,due_at) VALUES (?,?,?,?,?,?,'open',?)").bind(invoiceId,group.merchant_id,start,end,group.total,group.currency,dueAt).run();
+            if (inserted.meta?.changes!==1) continue;
+            const rows=await env.DB.prepare("SELECT id,commission_amount_minor FROM commission_ledger WHERE merchant_id=? AND currency=? AND status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) ORDER BY created_at,id").bind(group.merchant_id,group.currency,start,end).all();
+            const statements=[];
+            for(const item of rows.results||[]){
+              statements.push(env.DB.prepare("INSERT OR IGNORE INTO billing_invoice_items (id,invoice_id,commission_ledger_id,amount_minor) VALUES (?,?,?,?)").bind(makeId(),invoiceId,item.id,item.commission_amount_minor));
+              statements.push(env.DB.prepare("UPDATE commission_ledger SET status='invoiced',updated_at=datetime('now') WHERE id=? AND status='pending'").bind(item.id));
+            }
+            if(statements.length) await env.DB.batch(statements);
+            await env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_generated','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({merchant_id:group.merchant_id,period_start:start,period_end:end,subtotal_minor:group.total,currency:group.currency})).run();
+            generated.push({invoice_id:invoiceId,merchant_id:group.merchant_id,amount_minor:group.total,currency:group.currency});
+          }
+          return json({generated:generated.length,invoices:generated,note:"Invoices record PAYNEX software fees separately; no customer payment or merchant settlement was altered."},200,origin);
+        }
+        const invoicePaidMatch=url.pathname.match(/^\\/api\\/admin\\/billing\\/invoices\\/([0-9a-f-]{36})\\/mark-paid$/i);
+        if (request.method === "POST" && invoicePaidMatch) {
+          const invoiceId=invoicePaidMatch[1];
+          const body=await request.json().catch(()=>({}));
+          const reference=String(body.payment_reference||"").trim().slice(0,160);
+          const note=String(body.note||"").trim().slice(0,300);
+          if(reference.length<4) return json({error:"A verifiable external payment reference (at least 4 characters) is required"},400,origin);
+          const invoice=await env.DB.prepare("SELECT id,merchant_id,subtotal_minor,currency,status FROM billing_invoices WHERE id=?").bind(invoiceId).first();
+          if(!invoice || invoice.status!=="open") return json({error:"Open invoice not found or already closed"},409,origin);
+          const changed=await env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId).run();
+          if(!changed.meta?.changes) return json({error:"Invoice status changed; refresh and retry"},409,origin);
+          await env.DB.batch([
+            env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId),
+            env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_marked_paid','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({payment_reference:reference,note:note||null,amount_minor:invoice.subtotal_minor,currency:invoice.currency,manual_admin_attestation:true}))
+          ]);
+          return json({invoice_id:invoiceId,status:"paid",payment_reference:reference,verification_mode:"manual_admin_attestation",note:"This records an administrator-confirmed external payment; it is not bank/UPI auto-verification."},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings") {
           const settings = await env.DB.prepare("SELECT settlement_model,commission_basis_points,commission_collection_mode,provider_split_approved,provider_name,provider_approval_reference,updated_by,updated_at FROM platform_commercial_settings WHERE id=1").first();
           return json({ settings: settings || { settlement_model:"direct_merchant",commission_basis_points:0,commission_collection_mode:"disabled",provider_split_approved:0,provider_name:null,provider_approval_reference:null }, safety: { live_collection_enabled:false, note:"A configured rate is not permission to collect. Provider split remains unavailable until an approved provider integration is implemented and independently verified." } },200,origin);
@@ -805,7 +868,8 @@ export default {
         if(!tx) return json({error:"PAYNEX transaction not found"},404,origin);
         if(tx.amount_minor!==payment.amount_minor || tx.currency!==payment.currency) return json({error:"Bank/PSP amount or currency mismatch"},409,origin);
         if(tx.status==="verified" && tx.provider_reference===providerReference){
-          const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
+          await recordCommissionAccrual(env,transactionId);
+        const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
           await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
           await enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded");
           return json({received:true,duplicate:true,fulfillment},200,origin);

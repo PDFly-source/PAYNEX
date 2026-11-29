@@ -1153,7 +1153,7 @@ export default {
       // PAYNEX 10-system API foundation (merchant-scoped; no customer-fund custody).
       if (url.pathname.startsWith("/api/v1/") && [
         "/api/v1/orders","/api/v1/payment-attempts","/api/v1/provider-connections",
-        "/api/v1/routing-rules","/api/v1/reconciliation/rows","/api/v1/saas/billing"
+        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/rows","/api/v1/saas/billing"
       ].includes(url.pathname)) {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
@@ -1294,6 +1294,17 @@ export default {
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
           const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
           return json({attempts:rows.results || []},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/reconciliation") {
+          const rows=await env.DB.prepare("SELECT id,source_type,file_name,status,total_rows,matched_rows,unmatched_rows,created_at,completed_at FROM reconciliation_batches WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+          return json({batches:rows.results || []},200,origin);
+        }
+        const reconciliationDetail=url.pathname.match(/^\\/api\\/v1\\/reconciliation\\/([0-9a-f-]{36})$/i);
+        if (request.method === "GET" && reconciliationDetail) {
+          const batch=await env.DB.prepare("SELECT id,source_type,file_name,status,total_rows,matched_rows,unmatched_rows,created_at,completed_at FROM reconciliation_batches WHERE id=? AND merchant_id=?").bind(reconciliationDetail[1],merchantId).first();
+          if(!batch) return json({error:"Reconciliation batch not found"},404,origin);
+          const items=await env.DB.prepare("SELECT id,transaction_id,external_reference,amount_minor,currency,item_status,created_at FROM reconciliation_items WHERE batch_id=? AND merchant_id=? ORDER BY created_at ASC LIMIT 500").bind(batch.id,merchantId).all();
+          return json({batch,items:items.results || []},200,origin);
         }
         if (request.method === "POST" && url.pathname === "/api/v1/reconciliation/rows") {
           if (!Array.isArray(body.rows) || body.rows.length<1 || body.rows.length>500) return json({error:"rows must contain 1-500 statement rows"},400,origin);

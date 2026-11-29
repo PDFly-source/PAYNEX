@@ -162,6 +162,7 @@ html{scroll-padding-top:88px}
   <a href="#merchantPanel" data-admin-nav="merchantPanel">♙ <span>Merchants</span></a>
   <a href="#gatewayPanel" data-admin-nav="gatewayPanel">◈ <span>Gateway setup</span></a>
   <a href="#accessPanel" data-admin-nav="accessPanel">♧ <span>Team & roles / Settings</span></a>
+  <a href="#commercialPanel" data-admin-nav="commercialPanel">％ <span>Settlement & commission</span></a>
   <a href="#auditPanel" data-admin-nav="auditPanel">≋ <span>Audit log & reports</span></a>
   <a href="#healthPanel" data-admin-nav="healthPanel">⌁ <span>System health</span></a>
   <div class="admin-label admin-extra-label">WORKER OPERATIONS</div>
@@ -221,6 +222,26 @@ html{scroll-padding-top:88px}
  </div>
  <p class="muted">No team-invite or editable platform-setting endpoint is enabled in this Worker build. The portal does not show fake switches; admin access stays restricted to the server-side allowlist.</p>
 </section>
+<section class="card" id="commercialPanel" style="margin-top:18px">
+ <div class="actions"><div><strong>Settlement & commission controls</strong><div class="muted" style="font-size:13px">Direct merchant settlement is the default. Commission settings are preparation only until provider approval and a verified integration exist.</div></div><span class="pill good">0% default · fail-closed</span></div>
+ <div class="admin-health-grid">
+  <article class="health-tile"><small>Settlement model</small><b id="commercialSettlement">Loading…</b></article>
+  <article class="health-tile"><small>Platform commission</small><b id="commercialRate">Loading…</b></article>
+  <article class="health-tile"><small>Collection mode</small><b id="commercialMode">Loading…</b></article>
+  <article class="health-tile"><small>Live fee collection</small><b id="commercialLive">Disabled</b></article>
+ </div>
+ <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:16px">
+  <label class="muted">Commission rate<select class="field" id="commercialRateInput"><option value="0">0% — no fee</option><option value="100">1%</option><option value="200">2%</option></select></label>
+  <label class="muted">Collection mode<select class="field" id="commercialModeInput"><option value="disabled">Disabled (recommended now)</option><option value="provider_split">Provider-approved split</option><option value="separate_invoice">Separate merchant invoice</option></select></label>
+  <label class="muted">Provider name (only after approval)<input class="field" id="commercialProvider" maxlength="100" placeholder="Approved provider"></label>
+  <label class="muted">Provider approval reference<input class="field" id="commercialApproval" maxlength="200" placeholder="Agreement / approval reference"></label>
+ </div>
+ <label style="display:flex;gap:10px;align-items:center;margin:12px 0;color:#aebfd2"><input type="checkbox" id="commercialApproved"> I confirm written provider approval for platform split / application fee is documented</label>
+ <div class="actions" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn primary" id="saveCommercial">Save settings</button><button class="btn" id="previewCommercial">Preview fee on ₹1,000</button><button class="btn" id="refreshCommercial">↻ Refresh</button></div>
+ <div class="notice" id="commercialPreview" aria-live="polite">No fee is collected by this preview. Current default: merchant receives the full payment amount.</div>
+ <div class="error" id="commercialError" role="alert"></div>
+ <p class="muted">Important: provider split cannot be enabled just by selecting it. PAYNEX requires documented approval and a provider adapter that actually implements and verifies split settlement. Until then, keep collection disabled or use a separately agreed merchant invoice for PAYNEX software fees.</p>
+</section>
 <div id="keyNotice" class="notice hidden"><strong>One-time merchant API key</strong><p>Copy and deliver securely. It cannot be retrieved again.</p><code id="issuedKey"></code><div style="margin-top:10px"><button class="btn" id="copyKey">Copy key</button></div></div>
 </main></div>
 <script>
@@ -240,6 +261,31 @@ async function importLegacyApplications(){
   await Promise.all([loadApplications(),load(),loadOverview(),loadAudit()]);
  }catch(e){$("legacyImportError").textContent=e.message||"Legacy import failed."}
  finally{button.disabled=false;button.textContent="Import applications"}
+}
+async function loadCommercialSettings(){
+ const d=await api("/api/admin/commercial-settings");const x=d.settings||{};
+ $("commercialSettlement").textContent=x.settlement_model==="direct_merchant"?"Direct to merchant":"Platform managed";
+ $("commercialRate").textContent=(Number(x.commission_basis_points||0)/100)+"%";
+ $("commercialMode").textContent=String(x.commission_collection_mode||"disabled").replaceAll("_"," ");
+ $("commercialLive").textContent=d.safety?.live_collection_enabled?"Provider live":"Disabled";
+ $("commercialRateInput").value=String(x.commission_basis_points||0);
+ $("commercialModeInput").value=x.commission_collection_mode||"disabled";
+ $("commercialProvider").value=x.provider_name||"";
+ $("commercialApproval").value=x.provider_approval_reference||"";
+ $("commercialApproved").checked=Number(x.provider_split_approved)===1;
+}
+async function saveCommercialSettings(){
+ const button=$("saveCommercial");button.disabled=true;$("commercialError").textContent="";
+ try{
+  const result=await api("/api/admin/commercial-settings",{method:"POST",body:JSON.stringify({settlement_model:"direct_merchant",commission_basis_points:Number($("commercialRateInput").value),commission_collection_mode:$("commercialModeInput").value,provider_name:$("commercialProvider").value,provider_approval_reference:$("commercialApproval").value,provider_split_approved:$("commercialApproved").checked})});
+  $("commercialPreview").textContent=result.note||"Settings saved. Live collection remains disabled.";await loadCommercialSettings();
+ }catch(e){$("commercialError").textContent=e.message}
+ finally{button.disabled=false}
+}
+async function previewCommercial(){
+ $("commercialError").textContent="";
+ try{const rate=Number($("commercialRateInput").value);const d=await api("/api/admin/commercial-settings/preview?amount_minor=100000&commission_basis_points="+rate);$("commercialPreview").textContent="₹1,000 gross payment · Estimated fee: ₹"+(d.estimated_fee_minor/100).toFixed(2)+" · Merchant gross settlement remains ₹1,000. Preview only; no fee is charged and no payment amount is changed."}
+ catch(e){$("commercialError").textContent=e.message}
 }
 async function loadOverview(){
  const data=await api("/api/admin/overview");const c=data.counts||{};
@@ -304,7 +350,7 @@ async function decideApplication(button){
 async function api(path,options={}){const r=await fetch(path,{...options,credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},cache:"no-store"});const data=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw Error(data.error||"Request failed");return data}
 async function authRequest(path,payload){const r=await fetch("/api/auth/"+path,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});const data=await r.json().catch(()=>({message:"Invalid authentication response"}));if(!r.ok)throw Error(data.message||data.error||"Authentication failed");return data}
 async function beginAdminGoogleSignIn(){const b=$("googleAdminSignIn");b.disabled=true;$("loginError").textContent="";try{const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/admin"});if(!result.url)throw new Error("Google authorization URL was not returned");location.assign(result.url)}catch(e){$("loginError").textContent=e.message;b.disabled=false}}
-async function verifyAdminSession(){try{const r=await fetch("/api/admin/session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const session=await r.json();if(!session?.authenticated)return;await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden");window.scrollTo({top:0,left:0,behavior:"instant"});}catch(e){$("loginError").textContent=e.message}}
+async function verifyAdminSession(){try{const r=await fetch("/api/admin/session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)return;const session=await r.json();if(!session?.authenticated)return;await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden");window.scrollTo({top:0,left:0,behavior:"instant"});}catch(e){$("loginError").textContent=e.message}}
 async function submitAdminSecret(event){event.preventDefault();const input=$("adminSecretKey"),button=$("adminSecretSubmit");const key=input.value.trim();$("loginError").textContent="";if(!/^[0-9a-f]{64}$/i.test(key)){$("loginError").textContent="Enter exactly 64 hexadecimal characters (32 bytes) for the admin secret key.";return}button.disabled=true;try{const response=await fetch("/api/admin/key-login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify({key})});const data=await response.json().catch(()=>({error:"Invalid authentication response"}));if(!response.ok)throw new Error(data.error||"Admin key login failed");input.value="";await verifyAdminSession();if(!$("app").classList.contains("hidden"))return;throw new Error("The admin session could not be verified.");}catch(error){$("loginError").textContent=error.message;input.value="";input.focus()}finally{button.disabled=false}}
 
 
@@ -365,7 +411,7 @@ $("googleAdminSignIn").addEventListener("click",beginAdminGoogleSignIn);
 $("adminSecretForm").addEventListener("submit",submitAdminSecret);
 $("disconnect").addEventListener("click",async()=>{try{await Promise.all([fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"}),fetch("/api/admin/key-logout",{method:"POST",credentials:"same-origin"})])}finally{$("app").classList.add("hidden");document.querySelector(".admin-shell")?.classList.remove("admin-authenticated");$("login").classList.remove("hidden");$("disconnect").classList.add("hidden");$("keyNotice").classList.add("hidden");$("issuedKey").textContent=""}});
 verifyAdminSession();
-$("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]));$("importLegacyApplications").addEventListener("click",importLegacyApplications);document.querySelectorAll("[data-app-status]").forEach(b=>b.addEventListener("click",()=>{applicationStatus=b.dataset.appStatus;document.querySelectorAll("[data-app-status]").forEach(x=>x.classList.toggle("active",x===b));loadApplications()}));$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("refreshAudit").addEventListener("click",loadAudit);$("exportReport").addEventListener("click",downloadAdminReport);$("refreshHealth").addEventListener("click",loadHealth);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
+$("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth(),loadCommercialSettings()]));$("importLegacyApplications").addEventListener("click",importLegacyApplications);document.querySelectorAll("[data-app-status]").forEach(b=>b.addEventListener("click",()=>{applicationStatus=b.dataset.appStatus;document.querySelectorAll("[data-app-status]").forEach(x=>x.classList.toggle("active",x===b));loadApplications()}));$("refreshRefunds").addEventListener("click",load);$("createMerchant").addEventListener("click",createMerchant);$("refreshVerification").addEventListener("click",loadVerification);$("refreshAudit").addEventListener("click",loadAudit);$("exportReport").addEventListener("click",downloadAdminReport);$("refreshHealth").addEventListener("click",loadHealth);$("refreshCommercial").addEventListener("click",loadCommercialSettings);$("saveCommercial").addEventListener("click",saveCommercialSettings);$("previewCommercial").addEventListener("click",previewCommercial);$("loadAttempts").addEventListener("click",loadAttempts);document.querySelectorAll("[data-case-status]").forEach(b=>b.addEventListener("click",()=>{caseStatus=b.dataset.caseStatus;document.querySelectorAll("[data-case-status]").forEach(x=>x.classList.toggle("active",x===b));loadVerification()}));document.querySelectorAll("[data-refund-status]").forEach(b=>b.addEventListener("click",()=>{refundStatus=b.dataset.refundStatus;document.querySelectorAll("[data-refund-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 document.querySelectorAll("[data-status]").forEach(b=>b.addEventListener("click",()=>{status=b.dataset.status;document.querySelectorAll("[data-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("issuedKey").textContent);$("copyKey").textContent="Copied"}catch{$("copyKey").textContent="Copy unavailable"}});
 })();

@@ -1157,12 +1157,16 @@ export default {
         if (!Number.isSafeInteger(payableAmount) || payableAmount > 100000000) return json({ error:"Payable amount exceeds supported UPI limit" },400,origin);
         let upiIntent;
         try { upiIntent = buildUpiIntent({ upiId:row.upi_id,payeeName:row.business_name,amountMinor:payableAmount,currency:row.currency,transactionId }); }
-        catch { return json({ error:"Merchant UPI details are invalid; contact the merchant." },503,origin); }
+        catch {
+          if (offset) await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
+          return json({ error:"Merchant UPI details are invalid; contact the merchant." },503,origin);
+        }
         const sessionId = makeId();
         const sessionToken = createCheckoutSessionToken();
         const tokenHash = await sha256(sessionToken);
         const expiresAt = new Date(Date.now()+30*60*1000).toISOString();
         const statements = [
+          env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'checkout_session',?,?)").bind(makeId(),row.merchant_id,"checkout_session.created",sessionId,JSON.stringify({transaction_id:transactionId,base_amount_minor:row.amount_minor,amount_minor:payableAmount,unique_paise_offset_minor:offset})),
           env.DB.prepare("INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,base_amount_minor,unique_paise_offset_minor) VALUES (?,?,?,?,?,'pending','upi_intent','unverified',?,?)").bind(transactionId,row.merchant_id,row.id,payableAmount,row.currency,row.amount_minor,offset),
           env.DB.prepare("INSERT INTO checkout_sessions (id,transaction_id,merchant_id,token_hash,expires_at) VALUES (?,?,?,?,?)").bind(sessionId,transactionId,row.merchant_id,tokenHash,expiresAt)
         ];
@@ -1172,7 +1176,6 @@ export default {
           await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
           return json({ error:"Could not create checkout session. No payment was initiated." },503,origin);
         }
-        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'checkout_session',?,?)").bind(makeId(),row.merchant_id,"checkout_session.created",sessionId,JSON.stringify({transaction_id:transactionId,base_amount_minor:row.amount_minor,amount_minor:payableAmount,unique_paise_offset_minor:offset})).run();
         return json({
           transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:offset,currency:row.currency,upi_intent:upiIntent,
           checkout_session:{id:sessionId,token:sessionToken,expires_at:expiresAt,events_url:"/api/checkout-sessions/"+sessionId+"/events"},

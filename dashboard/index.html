@@ -30,6 +30,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  <label for="authPassword">Password</label><input class="field" id="authPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters">
  <button class="btn primary" id="emailAuth" type="button">Create account</button>
  <button class="btn" id="toggleAuth" type="button" style="width:100%;margin-top:8px">Already have an account? Sign in</button>
+ <button class="btn" id="forgotPassword" type="button" style="width:100%;margin-top:8px">Forgot password?</button>
  <div class="error" id="loginError"></div>
  <div style="height:1px;background:var(--line);margin:18px 0"></div>
  <details><summary class="muted" style="cursor:pointer">Existing merchant API key</summary>
@@ -336,6 +337,16 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    location.assign(result.url);
   }catch(e){error("loginError",e.message);$("googleSignIn").disabled=false}
  }
+ async function forgotPassword(){
+  const email=$("authEmail").value.trim();
+  if(!email){error("loginError","Enter your account email first.");return}
+  $("forgotPassword").disabled=true;error("loginError","");
+  try{
+   await authRequest("request-password-reset",{email,redirectTo:location.origin+"/"});
+   error("loginError","If this email has an account, a password-reset link will be sent.");
+  }catch(e){error("loginError",e.message)}
+  finally{$("forgotPassword").disabled=false}
+ }
  async function checkExistingSession(){
   try{
    const response=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});
@@ -351,6 +362,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
  $("emailAuth").addEventListener("click",emailAuth);
  $("googleSignIn").addEventListener("click",googleSignIn);
+ $("forgotPassword").addEventListener("click",forgotPassword);
  $("toggleAuth").addEventListener("click",()=>{
   authMode=authMode==="signup"?"signin":"signup";
   $("authName").classList.toggle("hidden",authMode==="signin");

@@ -5,6 +5,7 @@ import { validateMerchantUpiId } from "./merchant-upi.js";
 import { calculateSaasFee } from "./payments-core.js";
 import { redactPublicConfig } from "./public-config.js";
 import { buildMerchantCollectionJournal, isBalancedJournal } from "./ledger.js";
+import { PROVIDER_ADAPTERS } from "./provider-adapters.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -1304,7 +1305,8 @@ export default {
           if (active) return json({error:"An earlier attempt is unresolved; resolve it before trying another rail",active_attempt:active},409,origin);
           const connections=await env.DB.prepare("SELECT rail_type,provider_code FROM merchant_payment_provider_connections WHERE merchant_id=? AND status='active' AND environment='live'").bind(merchantId).all();
           const merchant=await env.DB.prepare("SELECT upi_id,business_name,upi_account_type,upi_ownership_verified FROM merchants WHERE id=?").bind(merchantId).first();
-          const available=[...new Set((connections.results||[]).map(x=>x.rail_type))];
+          const eligibleConnections=(connections.results||[]).filter(x=>PROVIDER_ADAPTERS.has(x.provider_code,x.rail_type));
+          const available=[...new Set(eligibleConnections.map(x=>x.rail_type))];
           if (merchant?.upi_id && merchant.upi_account_type === "business" && Number(merchant.upi_ownership_verified) === 1) available.push("direct_upi");
           const ruleRows=await env.DB.prepare("SELECT id,priority,enabled,min_amount_minor,max_amount_minor,currency,allowed_rails_json,fee_mode FROM payment_routing_rules WHERE merchant_id=? AND enabled=1 ORDER BY priority ASC").bind(merchantId).all();
           let selected=null;
@@ -1320,7 +1322,7 @@ export default {
           }
           if(!selected) return json({error:"No live payment rail is configured for this merchant. Add an approved provider connection or merchant UPI ID."},409,origin);
           const id=makeId();
-          const provider=(connections.results||[]).find(x=>x.rail_type===selected.rail)?.provider_code || null;
+          const provider=eligibleConnections.find(x=>x.rail_type===selected.rail)?.provider_code || null;
           let upiIntent=null;
           if(selected.rail==="direct_upi"){
             if(order.currency!=="INR" || order.amount_minor>100000000) return json({error:"Direct UPI intent supports INR amounts up to ₹10,00,000 per attempt"},400,origin);

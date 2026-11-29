@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const migration = await readFile(new URL("../migrations/0014_billing_invoices_double_entry.sql", import.meta.url), "utf8");
+const creditMigration = await readFile(new URL("../migrations/0016_invoice_item_credit_status.sql", import.meta.url), "utf8");
 const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 const merchantDashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
 
@@ -47,6 +48,7 @@ test("monthly invoice automation and online hash-chain verification are wired", 
   assert.ok(worker.includes('/api/admin/billing/journal/verify'));
   assert.ok(migration.includes("billing_journal_entries_no_update"));
   assert.ok(migration.includes("billing_journal_lines_no_delete"));
+  assert.ok(creditMigration.includes("CREATE TABLE IF NOT EXISTS billing_invoice_item_credits"));
 });
 
 test("merchant invoice history is scoped to the authenticated merchant", () => {
@@ -60,5 +62,5 @@ test("provider-confirmed refunds reverse unpaid commission and flag paid invoice
   assert.ok(worker.includes("reverseCommissionAccrual(env,transactionId)"));
   assert.ok(worker.includes("commission-reversal:"));
   assert.ok(worker.includes("billing.refund_after_invoice_paid_review"));
-  assert.ok(worker.includes("status='credited'"));
+  assert.ok(worker.includes("billing_invoice_item_credits"));
 });

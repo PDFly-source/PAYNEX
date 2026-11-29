@@ -19,8 +19,8 @@
 - CI checks Worker JavaScript syntax, runs Node tests, and applies both new migrations to a disposable local D1 database.
 
 ## Validation
-- Earlier worker test run and local D1 migration checks passed on the preceding implementation commit.
-- Latest CI run for the current branch is in progress; check PR #15 / Actions for final result.
+- Latest Worker CI run passed on commit 49106dee: JavaScript syntax check, complete Node test suite, clean local D1 schema + migrations 0009 and 0010.
+- GitHub Pages validation/build also passed on the same commit; PR builds do not deploy the public Pages site.
 - GitHub Pages validation/build passed for prior commits; the PR build does not deploy the public Pages site.
 
 ## Not yet completed / not verified

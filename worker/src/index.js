@@ -566,8 +566,7 @@ export default {
             const allowedStatuses = ["submitted","under_review","more_info_required","approved","rejected"];
             const candidateStatus = String(item.status || "submitted").toLowerCase();
             const status = allowedStatuses.includes(candidateStatus) ? candidateStatus : "submitted";
-            const gatewayCandidate = String(item.gatewayStatus || item.gateway_status || "not_configured").toLowerCase();
-            const gatewayStatus = ["not_configured","provider_pending","connected"].includes(gatewayCandidate) ? gatewayCandidate : (status === "approved" ? "provider_pending" : "not_configured");
+            const gatewayStatus = status === "approved" ? "provider_pending" : "not_configured";
             let merchantId = null;
             const existingMerchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(email).first();
             if (existingMerchant) merchantId = existingMerchant.id;
@@ -588,7 +587,7 @@ export default {
               .bind(makeId(),merchantId,adminAuth.email,id,JSON.stringify({legacy_source_id:legacyId,legacy_status:status,api_key_issued:false})).run();
             imported++;
           }
-          return json({ imported, skipped, rejected, merchants_created: merchantsCreated, api_keys_issued: 0, note: "Legacy application decisions were preserved; no merchant API keys were issued. Approved legacy applications remain subject to separate Worker merchant approval." }, 200, origin);
+          return json({ imported, skipped, rejected, merchants_created: merchantsCreated, api_keys_issued: 0, note: "Legacy application decisions were preserved; provider connection state was reset to pending/not configured for fresh verification, and no merchant API keys were issued. Approved legacy applications remain subject to separate Worker merchant approval." }, 200, origin);
         }
         if (request.method === "GET" && url.pathname === "/api/admin/overview") {
           const row = await env.DB.prepare(`SELECT

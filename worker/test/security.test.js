@@ -181,7 +181,7 @@ test("dashboard renders merchant security activity history", async () => {
 });
 
 test("admin API is disabled without a configured token and requires token authentication", () => {
-  assert.match(source, /if \(!env\.ADMIN_API_TOKEN\) return json\(\{ error: "Admin access is not configured" \}, 503/);
+  assert.match(source, /if \(!\(env\.ADMIN_API_TOKEN \|\| env\.ADMIN_ACCESS_KEY\)\) return json\(\{ error: "Admin access is not configured" \}, 503/);
   assert.match(source, /authenticateAdmin\(request, env\)/);
   assert.match(source, /x-admin-token/);
   assert.match(source, /const \[a, b\] = await Promise\.all\(\[sha256\(supplied\), sha256\(expected\)\]\)/);
@@ -378,4 +378,13 @@ test("refund administration is admin-authenticated and auditable", () => {
   assert.match(source,/url\.pathname === "\/api\/admin\/refunds"/);
   assert.match(source,/refund\."\+action/);
   assert.match(source,/actor,action,resource_type,resource_id,metadata_json/);
+});
+
+test("legacy public checkout cannot initiate Direct UPI for personal or unverified merchant UPI profiles", () => {
+  const start=source.indexOf('if (request.method === "POST" && url.pathname.startsWith("/api/pay/")');
+  const route=source.slice(start,start+5200);
+  assert.match(route,/m\.upi_account_type,m\.upi_ownership_verified/);
+  assert.match(route,/row\.upi_account_type !== "business"/);
+  assert.match(route,/Number\(row\.upi_ownership_verified\) !== 1/);
+  assert.match(route,/Direct UPI public checkout is disabled until the merchant's business UPI account ownership has been approved/);
 });

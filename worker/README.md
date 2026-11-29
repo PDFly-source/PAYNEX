@@ -157,3 +157,33 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - Current Cloudflare Worker bindings include `WEBHOOK_ENCRYPTION_KEY` but do not include `ADMIN_API_TOKEN` or `UPI_PROVIDER_WEBHOOK_SECRET`. Admin operations and bank/PSP auto-verification are therefore not enabled in the current deployment.
 - The provider contract supports settled payment events and full-refund settlement notifications. It does not create UPI credentials, bank connectivity, settlement accounts, NPCI membership, or a payment-aggregator licence. PAYNEX is the software orchestration layer; the bank/PSP/NPCI rails remain external.
 - UPI AutoPay mandates, automated recurring debit, partial refunds, chargebacks, bank-side refund initiation and merchant payout/settlement APIs are not implemented. Subscription renewal extends access only after a separate verified payment; it does not automatically debit the customer.
+
+## PAYNEX V2 merchant ledger
+
+- Apply the additive migration with `npm run db:migrate:v2-ledger:local` in local development. No remote migration shortcut is provided: the default Worker config points to the production database, and staging deployment must first be integrated with the separately reviewed auth/staging branch and an explicit staging-only config.
+- Merchant APIs: `GET /api/v1/ledger/journals` and `GET /api/v1/ledger/journals/:id`. Both require the owning merchant API key.
+- Verified Direct UPI bank-review attestations, authenticated settled partner webhook events and Paytm status-API confirmations post an immutable two-line balanced journal with evidence-source metadata and evidence hash.
+- A scheduled repair retries journal posting for verified transactions that have a persisted verified evidence hash but no journal yet.
+- The journal is an accounting mirror of money already credited to the merchant's own external account. It is not a wallet, custody account, pooled balance or settlement service.
+- The merchant dashboard shows journal history and debit/credit details after migration 0011 is applied.
+
+## Direct-to-Merchant UPI profile and QR
+
+- `GET /api/v1/merchant/upi` returns the authenticated merchant's UPI ID, account type and bank-ownership approval state.
+- `POST /api/v1/merchant/upi` saves the merchant-owned UPI ID and account type. Any change resets ownership approval to pending.
+- Public Direct UPI checkout requires a business UPI ID and administrator-approved bank ownership. Personal UPI is private-test-only and cannot be used for public checkout.
+- Hosted checkout renders the generated UPI intent as a dynamic QR with the locally vendored QRCode.js library at `dashboard/vendor/qrcode.min.js`; no external QR API/CDN is used. The library's MIT notice is included in `dashboard/vendor/QRCODE-LICENSE.txt`.
+- A QR scan or UPI app launch is not payment confirmation. Trusted bank/provider evidence or explicit merchant review after checking the bank statement remains required.
+
+- After business UPI ownership is approved, the Merchant Dashboard generates a static UPI QR (customer enters amount) and supports PNG download. Hosted checkout renders a separate dynamic transaction QR with exact amount/reference.
+
+## Provider adapter registry
+
+- External payment rails are selected only when a server-side adapter is registered for the merchant's exact provider code and rail.
+- Every adapter must implement create-payment, status fetch, webhook verification and refund operations.
+- The current registry is intentionally empty. Provider connection rows are metadata only and cannot activate an external payment rail. Do not add live provider credentials until official provider approval, documented contracts and end-to-end sandbox tests are complete.
+
+
+## PAYNEX V2 migration ordering
+
+The consolidated branch reserves migrations `0009`–`0012` for Better Auth, legacy import and merchant UPI profile; `0013`–`0016` for billing; `0017` for unified checkout; and `0018`–`0020` for the 10-system foundation, Direct UPI ownership gate and V2 merchant ledger. Apply only the ordered, reviewed staging migration workflow. Do not use production-targeted remote shortcuts for feature migrations.

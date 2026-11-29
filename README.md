@@ -2,9 +2,11 @@
 
 Open-source, self-hosted payment collection foundation powered by Cloudflare Workers and D1.
 
-> **Important:** PAYNEX currently creates payment links and UPI intents. A UPI intent, app redirect, screenshot, or client-side callback is not proof of payment. Transactions remain `pending` until an authorised provider integration verifies them. This repository is not a licensed payment gateway and does not process cards, settle funds, or issue refunds.
+> **Important:** PAYNEX currently creates payment links and UPI intents. A UPI intent, app redirect, screenshot, or client-side callback is not proof of payment. Transactions remain `pending` until an authorised provider integration verifies them or the merchant records an explicit review after checking the actual bank statement; a typed UTR or screenshot alone is never proof. This repository is not a licensed payment gateway and does not process cards, settle funds, or issue refunds.
 
 ## Architecture
+
+The current target architecture is documented in [PAYNEX Architecture V2](docs/PAYNEX-ARCHITECTURE-V2.md). Implementation progress and unverified items are tracked in [10-System Status](docs/PAYNEX-10-SYSTEM-STATUS.md). The architecture is a staged SaaS foundation, not a claim that PAYNEX is independently licensed or currently processing live payments. API implementation notes are in [PAYNEX 10-System API](docs/api/PAYNEX-10-SYSTEM-API.md).
 
 - GitHub: source control and deployment workflow
 - Cloudflare Workers: API runtime

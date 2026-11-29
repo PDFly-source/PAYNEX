@@ -8,6 +8,7 @@
 - Authoritative 10-system architecture and product boundary.
 - Additive D1 migrations 0009 and 0010.
 - Merchant-scoped APIs for orders, payment attempts, provider connection metadata, routing rules, statement-row reconciliation and SaaS billing read views.
+- Admin-configurable SaaS billing profiles and scheduled monthly invoices generated only from verified INR transactions, with per-transaction fee lines and separate PAYNEX invoices.
 - Provider credential encryption at rest; read APIs do not return credential material.
 - Idempotency-key enforcement and unresolved-attempt duplicate-payment guard.
 - Routing only considers active live provider connections; provider onboarding remains pending until manually reviewed and an adapter is implemented.

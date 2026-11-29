@@ -392,7 +392,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   apiKey=$("apiKey").value.trim();
   if(!apiKey){error("loginError","Enter your merchant API key.");return}
   $("connect").disabled=true;$("connect").textContent="Connecting…";error("loginError","");
-  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();}
+  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();await refreshPowerSuite();}
   catch(e){apiKey="";error("loginError",e.message)}
   finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
  }

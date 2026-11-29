@@ -111,3 +111,30 @@ test("admin secret-key session is cleared by the same-origin logout endpoint", a
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
 });
+
+test("admin secret-key login is server-verified and protected by a secure signed cookie", () => {
+  for (const token of [
+    "ADMIN_ACCESS_KEY",
+    "ADMIN_KEY_SESSION_SECONDS",
+    "__Host-paynex_admin_key",
+    "HttpOnly",
+    "SameSite=Strict",
+    "crypto.subtle.sign",
+    "verifyAdminKeySession",
+    "/api/admin/key-login",
+    "/api/admin/key-logout",
+    "/api/admin/session"
+  ]) assert.ok(worker.includes(token), "Missing admin key security feature: " + token);
+  assert.match(worker, /routeClass === "admin-key-login" \? 5/);
+  assert.match(worker, /return \{ limited: routeClass === "admin-key-login"/);
+});
+
+test("admin portal offers both Google and secret-key login without browser key storage", () => {
+  for (const id of ["googleAdminSignIn", "adminSecretForm", "adminSecretKey", "adminSecretSubmit"]) {
+    assert.match(dashboard, new RegExp('id="' + id + '"'));
+  }
+  assert.match(dashboard, //api/admin/key-login/);
+  assert.match(dashboard, //api/admin/key-logout/);
+  assert.doesNotMatch(dashboard, /localStorage\.(?:setItem|getItem).*adminSecretKey/i);
+  assert.doesNotMatch(dashboard, /sessionStorage\.(?:setItem|getItem).*adminSecretKey/i);
+});

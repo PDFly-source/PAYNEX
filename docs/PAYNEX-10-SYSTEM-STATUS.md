@@ -57,3 +57,16 @@
 - Direct UPI manual bank-statement confirmation now records a verification-attempt evidence hash, checks the order amount/currency/state in the transaction insert, and attempts post-verification webhook delivery queueing and fulfillment; failures are audit-logged for retry/review.
 - Latest GitHub Actions validation on commit `41a7dd9c`: Worker syntax, merchant/admin dashboard JavaScript syntax, 87/87 Node tests, and clean local D1 schema plus migrations 0009/0010 all passed.
 - The source PR remains draft and the updated Worker code has not yet been deployed to Cloudflare staging. Existing staging D1 schema is prepared, but the current running Worker may not expose the new APIs until a new Worker bundle is deployed.
+
+## Architecture V2 implementation increment — merchant ledger
+
+- Added `worker/migrations/0011_v2_double_entry_ledger.sql` with merchant-scoped ledger accounts, immutable journals and immutable debit/credit entries. Journals are unique per source transaction; each journal is validated for balanced debit and credit totals before the API reports it posted.
+- Added `worker/src/ledger.js` pure journal builder and validation tests.
+- Integrated ledger posting after Direct UPI merchant bank-statement attestation, authenticated settled UPI partner webhook verification and Paytm status-API verification. Evidence hashes and evidence-source labels are stored with each journal.
+- Added scheduled repair for verified transactions with a persisted verified evidence hash when posting did not complete during the original verification flow.
+- Added merchant-authenticated, tenant-scoped `GET /api/v1/ledger/journals` and `GET /api/v1/ledger/journals/:id` APIs.
+- Added Merchant Dashboard ledger journal list and debit/credit detail view.
+- Added canonical `worker/schema.sql`, local/remote migration commands, and CI local migration validation for migration 0011.
+- This ledger is an accounting mirror of merchant receipts directly into the merchant's bank/provider account. It is not a PAYNEX wallet, pooled account, payable balance or settlement engine.
+- **Validation at this update:** GitHub Actions worker test run 423 was observed running after the ledger changes; do not treat the tests or migration as passed until the run concludes successfully.
+- **Not deployed:** migration 0011 and updated Worker bundle have not been applied to staging or production. No production database or payment flow has been changed.

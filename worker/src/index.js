@@ -2,6 +2,7 @@ import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackField
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
+import { createPaynexAuth } from "./auth.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -289,6 +290,16 @@ function corsOrigin(request, env) {
 }
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/auth/")) {
+      try {
+        const auth = createPaynexAuth(env);
+        return await auth.handler(request);
+      } catch (error) {
+        // Do not expose secrets or provider configuration values in responses.
+        return json({ error: "Authentication service is not configured", detail: String(error?.message || "auth_unavailable").slice(0, 180) }, 503);
+      }
+    }
     const origin = corsOrigin(request, env);
     if (request.method === "OPTIONS") {
       return new Response(null, {

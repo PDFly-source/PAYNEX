@@ -55,12 +55,78 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 .audit-event{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:14px 5px;border-bottom:1px solid #9db3cc18}
 .audit-event:last-child{border:0}.audit-event strong{font-size:12px}.audit-event small{display:block;color:#8298b1;font-size:10px;margin-top:5px}.audit-event code{font-size:10px;color:#b8f477;overflow-wrap:anywhere}
 @media(max-width:760px){.admin-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.audit-event{grid-template-columns:1fr}}
-</style></head><body><div class="wrap">
-<header class="top"><div class="brand"><div class="mark">P</div><div>PAYNEX <div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.16em">ADMIN CONTROL CENTRE</div></div></div><button class="btn hidden" id="disconnect">Disconnect</button></header>
+
+/* Old PAYNEX workspace shell: sidebar, topbar, spacing and responsive drawer */
+.admin-shell{max-width:none!important;min-height:100vh;padding:0 34px 70px 306px!important;margin:0;background:radial-gradient(ellipse at 85% -10%,#203d5b55 0,transparent 36%),#08111e}
+.admin-sidebar{position:fixed;z-index:50;inset:0 auto 0 0;width:272px;padding:25px 16px 18px;background:linear-gradient(180deg,#0b1726f5,#081321f8);border-right:1px solid #9db3cc20;backdrop-filter:blur(18px);display:flex;flex-direction:column;overflow:auto}
+.admin-side-brand{display:flex;align-items:center;gap:11px;padding:0 9px 29px;color:#f3f7fc;letter-spacing:.12em;font-weight:850}
+.admin-side-brand .mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#b8f477,#77c8ff);color:#132315;display:grid;place-items:center;font-size:21px;box-shadow:0 7px 24px #b8f47726}
+.admin-side-brand small{display:block;color:#8ca1b9;font-size:9px;letter-spacing:.18em;margin-top:4px}
+.admin-label{margin:3px 10px 13px;font-size:9px;letter-spacing:.2em;font-weight:850;color:#8ca1b9}
+.admin-extra-label{margin-top:25px}
+.admin-nav{display:grid;gap:5px}
+.admin-nav a{min-height:45px;padding:0 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:#a1b1c5;font-size:12px;font-weight:650;display:flex;align-items:center;gap:12px;text-decoration:none;transition:background .2s,border-color .2s,color .2s}
+.admin-nav a:hover{background:#ffffff0a;border-color:#ffffff10;color:#f4f8ff}
+.admin-nav a.active{background:linear-gradient(100deg,#b8f47720,#b8f47707);border-color:#b8f47726;color:#b8f477;box-shadow:inset 3px 0 #b8f477,0 8px 25px #0002}
+.admin-nav a>span{white-space:nowrap}
+.admin-sidebar-foot{margin-top:auto;padding:18px 9px 0}
+.admin-secure{display:block;padding:10px;border:1px solid #b8f47720;border-radius:10px;background:#b8f47709;color:#b8f477;font-size:9px}
+.admin-shell>.top{top:0;margin:0 -34px 0 -306px;padding:14px 34px 14px 306px;min-height:76px}
+.admin-top-actions{display:flex;align-items:center;gap:9px}
+.admin-session-chip{font-size:9px;color:#b8f477;border:1px solid #b8f47722;border-radius:30px;padding:9px 12px;background:#b8f47709}
+.admin-top-actions .btn{min-height:38px}
+.admin-quicknav{display:none!important}
+.admin-overview{padding-top:30px}
+.admin-drawer-scrim,.admin-mobile-menu{display:none}
+#adminOverview,#applicationPanel,#legacyImportPanel,#merchantPanel,#refundPanel,#verificationPanel,#auditPanel,#healthPanel,#gatewayPanel,#accessPanel{scroll-margin-top:100px}
+@media(max-width:900px){
+ .admin-shell{padding:0 16px 55px!important}
+ .admin-sidebar{transform:translateX(-105%);transition:transform .25s ease;box-shadow:0 22px 70px #0008}
+ .admin-sidebar.drawer-open{transform:translateX(0)}
+ .admin-drawer-scrim{position:fixed;inset:0;z-index:45;border:0;background:#020711b8;backdrop-filter:blur(3px)}
+ .admin-drawer-scrim.open{display:block}
+ .admin-shell>.top{margin:0 -16px;padding:12px 16px;min-height:66px}
+ .admin-mobile-menu{display:grid;place-items:center;width:38px;height:38px;border:1px solid #9db3cc30;border-radius:10px;background:#172a41;color:#edf3ff;font-size:18px}
+ .admin-session-chip{display:none}
+ .admin-top-actions{margin-left:auto}
+ .admin-overview{padding-top:22px}
+}
+@media(max-width:560px){.admin-shell{padding:0 12px 50px!important}.admin-shell>.top{margin:0 -12px;padding:11px 12px}.admin-top-actions .btn{padding:8px 10px}.admin-side-brand{padding-bottom:20px}}
+[data-admin-theme="light"]{background:#f3f6f8;color:#142338}
+[data-admin-theme="light"] body{background:#f3f6f8;color:#142338}
+[data-admin-theme="light"] .admin-shell{background:#f3f6f8;color:#142338}
+[data-admin-theme="light"] .top,[data-admin-theme="light"] .card,[data-admin-theme="light"] .panel{background:#fff;color:#142338;border-color:#dce4eb}
+[data-admin-theme="light"] .admin-sidebar{background:#fff;border-color:#dce4eb}
+[data-admin-theme="light"] .admin-side-brand{color:#142338}
+[data-admin-theme="light"] .admin-nav a{color:#53677d}
+[data-admin-theme="light"] .admin-nav a.active{color:#36551e;background:#a1dc6220;border-color:#a1dc6260}
+[data-admin-theme="light"] .admin-overview p,[data-admin-theme="light"] .muted{color:#5e7186}
+[data-admin-theme="light"] .overview-stat,[data-admin-theme="light"] .status-tile,[data-admin-theme="light"] .health-tile{background:#f7fafc;border-color:#dce4eb;color:#142338}
+
+</style></head><body><div class="wrap admin-shell">
+<header class="top"><button class="admin-mobile-menu" id="adminMobileMenu" aria-label="Open admin navigation" aria-expanded="false">☰</button><div class="brand"><div class="mark">P</div><div>PAYNEX <div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.16em">ADMIN CONTROL CENTRE</div></div></div><div class="admin-top-actions"><span class="admin-session-chip">● Protected admin session</span><button class="btn" id="adminThemeToggle" type="button">☼ Theme</button><button class="btn hidden" id="disconnect">Sign out</button></div></header>
 <section class="panel login" id="login"><div class="muted">RESTRICTED ADMIN ACCESS</div><h1>Admin sign in</h1><p class="muted">Continue with the single Google account authorised for PAYNEX administration. Other accounts cannot access the admin workspace.</p><button class="btn primary" id="googleAdminSignIn" type="button">Continue with Google</button><div class="error" id="loginError"></div></section>
 <main id="app" class="hidden">
-<nav class="admin-quicknav" aria-label="Admin workspace sections"><a href="#applicationPanel">Applications</a><a href="#legacyImportPanel">Legacy import</a><a href="#merchantPanel">Merchants & keys</a><a href="#refundPanel">Refunds</a><a href="#verificationPanel">Verification & risk</a><a href="#auditPanel">Audit log</a><a href="#healthPanel">System health</a><a href="#gatewayPanel">Gateway readiness</a><a href="#accessPanel">Access policy</a></nav>
-<section class="admin-overview" aria-label="Workspace overview"><div><div class="eyebrow">PAYNEX OPERATIONS</div><h1>Admin Control Centre</h1><p>One secure workspace for merchant onboarding, API access and payment operations.</p></div><div class="overview-chips"><span class="live-tag"><i></i> STAGING ENVIRONMENT</span><span class="security-tag">Google session protected</span></div></section>
+<aside class="admin-sidebar" id="adminSidebar" aria-label="Admin navigation">
+ <div class="admin-side-brand"><div class="mark">P</div><div><b>PAYNEX</b><small>ADMIN WORKSPACE</small></div></div>
+ <div class="admin-label">CONTROL CENTRE</div>
+ <nav class="admin-nav">
+  <a href="#adminOverview" data-admin-nav="adminOverview">▦ <span>Overview</span></a>
+  <a href="#applicationPanel" data-admin-nav="applicationPanel">▤ <span>Applications</span></a>
+  <a href="#merchantPanel" data-admin-nav="merchantPanel">♙ <span>Merchants</span></a>
+  <a href="#gatewayPanel" data-admin-nav="gatewayPanel">◈ <span>Gateway setup</span></a>
+  <a href="#accessPanel" data-admin-nav="accessPanel">♧ <span>Team & roles / Settings</span></a>
+  <a href="#auditPanel" data-admin-nav="auditPanel">≋ <span>Audit log & reports</span></a>
+  <a href="#healthPanel" data-admin-nav="healthPanel">⌁ <span>System health</span></a>
+  <div class="admin-label admin-extra-label">WORKER OPERATIONS</div>
+  <a href="#legacyImportPanel" data-admin-nav="legacyImportPanel">⇧ <span>Legacy import</span></a>
+  <a href="#refundPanel" data-admin-nav="refundPanel">↶ <span>Refunds</span></a>
+  <a href="#verificationPanel" data-admin-nav="verificationPanel">✓ <span>Verification & risk</span></a>
+ </nav>
+ <div class="admin-sidebar-foot"><span class="admin-secure">♢ Secure admin session</span></div>
+</aside>
+<button class="admin-drawer-scrim" id="adminDrawerScrim" aria-label="Close admin navigation"></button>
+<section class="admin-overview" id="adminOverview" aria-label="Workspace overview"><div><div class="eyebrow">PAYNEX OPERATIONS</div><h1>Admin Control Centre</h1><p>One secure workspace for merchant onboarding, API access and payment operations.</p></div><div class="overview-chips"><span class="live-tag"><i></i> STAGING ENVIRONMENT</span><span class="security-tag">Google session protected</span></div></section>
 <div class="admin-overview-grid"><article class="overview-stat"><small>APPLICATION QUEUE</small><b id="overviewApplications">Loading…</b><span>Gateway review</span></article><article class="overview-stat"><small>MERCHANT QUEUE</small><b id="overviewMerchants">Loading…</b><span>Worker D1 status filter</span></article><article class="overview-stat"><small>API KEY CONTROL</small><b id="overviewKeys">Loading…</b><span>Active keys in Worker D1</span></article><article class="overview-stat"><small>PAYMENT GATEWAY</small><b id="overviewProvider">Loading…</b><span>No simulated live activation</span></article></div>
 <div class="head" style="margin:30px 0 20px"><div><div class="muted">OPERATIONS / MERCHANTS</div><h1 style="margin:6px 0">Merchant management</h1><div class="muted">Review applications and control merchant access.</div></div><button class="btn" id="refresh">↻ Refresh</button></div>
 <section class="card" id="applicationPanel"><div class="section-heading"><div><strong>Gateway application review</strong><div class="muted" style="font-size:13px">Separate from Worker merchant activation. Approval creates a pending merchant; it does not issue an API key or activate a PSP.</div></div><span class="pill" id="applicationCount">0 applications</span></div><div class="tabs"><button class="btn tab active" data-app-status="submitted">Submitted</button><button class="btn tab" data-app-status="under_review">Under review</button><button class="btn tab" data-app-status="more_info_required">More info</button><button class="btn tab" data-app-status="all">All</button></div><div class="notice" style="margin:14px 0;background:#172b20;border-color:#b8f47744;color:#d9edc9"><strong>Application data source</strong><p>New submissions are stored in the PAYNEX Worker review queue. Older applications created in the separate AppDeploy portal have not been imported; do not assume this queue contains those legacy records.</p></div><div id="applications"><p class="muted">Connect to load applications.</p></div><div class="error" id="applicationError"></div></section>
@@ -255,4 +321,16 @@ $("refresh").addEventListener("click",()=>Promise.all([load(),loadApplications()
 document.querySelectorAll("[data-status]").forEach(b=>b.addEventListener("click",()=>{status=b.dataset.status;document.querySelectorAll("[data-status]").forEach(x=>x.classList.toggle("active",x===b));load()}));
 $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("issuedKey").textContent);$("copyKey").textContent="Copied"}catch{$("copyKey").textContent="Copy unavailable"}});
 })();
-</script></body></html>
+</script><script>
+(()=> {
+ const root=document.querySelector(".admin-shell"),side=document.getElementById("adminSidebar"),scrim=document.getElementById("adminDrawerScrim"),menu=document.getElementById("adminMobileMenu");
+ const close=()=>{side?.classList.remove("drawer-open");scrim?.classList.remove("open");menu?.setAttribute("aria-expanded","false")};
+ menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);menu.setAttribute("aria-expanded",String(open))});
+ scrim?.addEventListener("click",close);
+ document.querySelectorAll("[data-admin-nav]").forEach(a=>a.addEventListener("click",()=>{close();document.querySelectorAll("[data-admin-nav]").forEach(x=>x.classList.toggle("active",x===a))}));
+ document.getElementById("adminThemeToggle")?.addEventListener("click",()=>{const light=root.dataset.adminTheme!=="light";root.dataset.adminTheme=light?"light":"dark";document.body.dataset.adminTheme=light?"light":"dark";document.getElementById("adminThemeToggle").textContent=light?"☾ Dark":"☼ Light"});
+ const targets=[...document.querySelectorAll("[data-admin-nav]")].map(a=>({a,el:document.getElementById(a.dataset.adminNav)})).filter(x=>x.el);
+ if("IntersectionObserver" in window){const observer=new IntersectionObserver(entries=>{const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];if(visible){document.querySelectorAll("[data-admin-nav]").forEach(a=>a.classList.toggle("active",a.dataset.adminNav===visible.target.id))}},{rootMargin:"-18% 0px -68% 0px",threshold:[0,.15,.4]});targets.forEach(x=>observer.observe(x.el))}
+})();
+</script>
+</body></html>

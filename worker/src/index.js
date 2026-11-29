@@ -543,9 +543,9 @@ export default {
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
         if (request.method === "POST" && url.pathname === "/api/admin/legacy-applications/import") {
-          const rawLength = Number(request.headers.get("content-length") || 0);
-          if (rawLength > 1_000_000) return json({ error: "Legacy import file exceeds the 1 MB limit" }, 413, origin);
-          const body = await request.json().catch(() => ({}));
+          const rawBody = await request.text();
+          if (rawBody.length > 1_000_000) return json({ error: "Legacy import file exceeds the 1 MB limit" }, 413, origin);
+          const body = (() => { try { return JSON.parse(rawBody); } catch { return {}; } })();
           const items = Array.isArray(body) ? body : body.applications;
           if (!Array.isArray(items) || items.length === 0) return json({ error: "A non-empty applications array is required" }, 400, origin);
           if (items.length > 500) return json({ error: "Import is limited to 500 applications per file" }, 413, origin);

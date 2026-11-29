@@ -34,7 +34,7 @@ Verification and password-reset messages use the Resend HTTP API. Configure a ve
 
 Migration `0010_better_auth_core.sql` creates Better Auth's core `user`, `session`, `account`, and `verification` tables. It is additive and does not change existing merchant, API-key, payment, or admin-token records.
 
-Apply the migration to a non-production D1 database first. Compare the migration against the exact installed Better Auth schema before applying it anywhere persistent.
+Apply the migration to a non-production D1 database first. Use `npm run db:migrate:auth:local` for a local Wrangler database, or explicitly target a separate staging D1 binding/database. The `db:migrate:auth:remote` script is an explicit remote operation and must never be pointed at production until the generated schema has been verified. Compare the migration against the exact installed Better Auth schema before applying it anywhere persistent.
 
 ## Merchant authorization
 

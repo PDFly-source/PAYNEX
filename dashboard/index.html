@@ -394,9 +394,17 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ async function loadMerchantUpiProfile(){
+  try{
+   const profile=await api("/api/v1/merchant/upi");
+   $("merchantUpiId").value=profile.upi_id||"";
+   $("merchantUpiType").value=profile.account_type==="business"?"business":"personal";
+  }catch(e){error("merchantUpiError",e.message)}
+ }
  async function enterDashboard(){
   $("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;
   await load();
+  await loadMerchantUpiProfile();
  }
  async function connect(){
   apiKey=$("apiKey").value.trim();

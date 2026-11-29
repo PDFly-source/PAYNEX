@@ -153,7 +153,7 @@ body{background:radial-gradient(ellipse at 78% -15%,#1d395344 0,transparent 40%)
 <script>
 (()=> {
  let apiKey="",offset=0,totalRows=0,limit=25;
- const API_ORIGIN="https://paynex-api.sbn50088.workers.dev";
+ const API_ORIGIN="https://paynex-api-v2-staging.sbn50088.workers.dev";
  const $=id=>document.getElementById(id);
  const fmt=n=>Number(n||0).toLocaleString("en-IN");
  const money=(minor,currency)=>{try{const digits=new Intl.NumberFormat("en",{style:"currency",currency}).resolvedOptions().maximumFractionDigits;return new Intl.NumberFormat("en-IN",{style:"currency",currency,minimumFractionDigits:digits,maximumFractionDigits:digits}).format(Number(minor||0)/Math.pow(10,digits));}catch{return currency+" "+fmt(minor)+" minor units";}};

@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 const sql = await readFile(new URL("../migrations/0009_pay-nex-10-system-foundation.sql", import.meta.url), "utf8");
 
 test("PAYNEX 0009 migration is additive and does not destroy existing data", () => {
-  assert.match(sql, /CREATE TABLE IF NOT EXISTS merchant_provider_connections/i);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS merchant_payment_provider_connections/i);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS payment_routing_rules/i);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS orders/i);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS payment_attempts/i);
@@ -33,4 +33,11 @@ test("payment attempts support an idempotency key and unknown state", () => {
 
 test("SaaS fee configuration is capped at two percent", () => {
   assert.match(sql, /fee_basis_points INTEGER NOT NULL DEFAULT 100 CHECK\(fee_basis_points BETWEEN 0 AND 200\)/i);
+});
+
+test("provider connection foundation uses a versioned table name to preserve legacy provider schema", async () => {
+  const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS merchant_payment_provider_connections/i);
+  assert.doesNotMatch(sql, /CREATE TABLE IF NOT EXISTS merchant_provider_connections/i);
+  assert.match(worker, /merchant_payment_provider_connections/);
 });

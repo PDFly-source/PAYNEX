@@ -422,7 +422,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   catch(e){powerError("powerOrderError",e.message);}
  }
  async function savePowerUpi(){
-  powerError("powerUpiStatus","");
+  $("powerUpiStatus").textContent="";
   const upi_id=$("powerUpiId").value.trim(),account_type=$("powerUpiType").value;
   if(!upi_id){$("powerUpiStatus").textContent="Enter your merchant UPI ID.";return;}
   const button=$("powerSaveUpi");button.disabled=true;

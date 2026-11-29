@@ -421,6 +421,9 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) {
       const rate = await enforceRateLimit(env, request, url);
+      if (rate.unavailable && url.pathname === "/api/admin/key-login") {
+        return json({ error: "Admin login rate limiter is temporarily unavailable. Try again shortly." }, 503, origin);
+      }
       if (rate.limited) {
         return new Response(JSON.stringify({ error: "Rate limit exceeded", retry_after_seconds: rate.retryAfter }), {
           status: 429,
@@ -433,6 +436,29 @@ export default {
           }
         });
       }
+    }
+    if (request.method === "POST" && url.pathname === "/api/admin/key-login") {
+      if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+      const configured = String(env.ADMIN_ACCESS_KEY || "");
+      if (configured.length < 32) return json({ error: "Admin secret-key login is not configured. Set ADMIN_ACCESS_KEY as a Worker secret with at least 32 characters." }, 503, origin);
+      const body = await request.json().catch(() => null);
+      const candidate = typeof body?.key === "string" ? body.key.trim() : "";
+      if (candidate.length < 32 || candidate.length > 256 || !(await secretMatches(candidate, configured))) {
+        return json({ error: "Invalid admin secret key." }, 401, origin);
+      }
+      const expires = Math.floor(Date.now() / 1000) + ADMIN_KEY_SESSION_SECONDS;
+      const nonce = crypto.randomUUID();
+      const payload = expires + "." + nonce;
+      const signature = await signAdminKeySession(payload, configured);
+      const response = json({ authenticated: true, auth_method: "secret_key", expires_in: ADMIN_KEY_SESSION_SECONDS }, 200, origin);
+      response.headers.append("set-cookie", adminKeyCookie(payload + "." + signature, ADMIN_KEY_SESSION_SECONDS));
+      return response;
+    }
+    if (request.method === "POST" && url.pathname === "/api/admin/key-logout") {
+      if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+      const response = json({ ok: true }, 200, origin);
+      response.headers.append("set-cookie", adminKeyCookie("", 0));
+      return response;
     }
     try {
       if (request.method === "POST" && url.pathname === "/api/applications") {

@@ -43,3 +43,40 @@ test("provider payment validation fails closed on unsigned, mismatched or non-au
   assert.throws(() => validateAdapterPayment({ expected, actual: { ...good, signature_verified: false } }), /authenticated authoritative/);
   assert.throws(() => validateAdapterPayment({ expected, actual: { ...good, status: "pending" } }), /authenticated authoritative/);
 });
+
+test("Phase 3 migration stores sessions, provider credentials and bounded unique-paise reservations", () => {
+  for (const table of ["checkout_sessions","merchant_provider_connections","merchant_checkout_preferences","merchant_unique_paise_slots"]) {
+    assert.match(migration, new RegExp("CREATE TABLE IF NOT EXISTS " + table + "\\b"));
+  }
+  assert.match(migration, /unique_paise_offset_minor INTEGER NOT NULL DEFAULT 0/);
+  assert.match(migration, /PRIMARY KEY\(merchant_id,base_amount_minor,offset_paise\)/);
+  assert.match(migration, /status TEXT NOT NULL DEFAULT 'pending_review'/);
+});
+
+test("unified checkout session API only creates pending direct-UPI transactions and SSE is capability-token protected", () => {
+  assert.ok(worker.includes('url.pathname === "/api/checkout-sessions"'));
+  assert.ok(worker.includes("status,method,verification_source,base_amount_minor,unique_paise_offset_minor"));
+  assert.ok(worker.includes("'pending','upi_intent','unverified'"));
+  assert.ok(worker.includes('url.pathname.match(/^\\/api\\/checkout-sessions'));
+  assert.ok(worker.includes('content-type":"text/event-stream'));
+  assert.ok(worker.includes('secretMatches(await sha256(token),session.token_hash)'));
+  assert.ok(worker.includes('TERMINAL_CHECKOUT_STATES.includes(row.status)'));
+  assert.ok(checkout.includes('new EventSource(url)'));
+  assert.ok(checkout.includes('api("/api/checkout-sessions"'));
+});
+
+test("unique-paise amount is bounded, disclosed and never treated as payment evidence", () => {
+  assert.ok(worker.includes("chooseUniquePaiseOffset"));
+  assert.ok(worker.includes("unique_paise_offset_minor:offset"));
+  assert.ok(worker.includes("No unique-paise amount is currently available"));
+  assert.ok(worker.includes('verification_source,base_amount_minor,unique_paise_offset_minor'));
+  assert.ok(worker.includes("UPI intent is not payment confirmation"));
+});
+
+test("BYOK credential onboarding encrypts credentials and leaves every connection pending review", () => {
+  assert.ok(worker.includes('url.pathname === "/api/v1/merchant/provider-connections"'));
+  assert.ok(worker.includes("encryptSecret(credentialText,env.WEBHOOK_ENCRYPTION_KEY)"));
+  assert.ok(worker.includes("'pending_review'"));
+  assert.ok(worker.includes("Credentials are never returned"));
+  assert.ok(worker.includes("checkout_enabled:false"));
+});

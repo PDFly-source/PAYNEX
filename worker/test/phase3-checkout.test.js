@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createCheckoutSessionToken, chooseUniquePaiseOffset, buildCheckoutStatusPayload, TERMINAL_CHECKOUT_STATES } from "../src/checkout-session.js";
 import { PAYMENT_ADAPTERS, getPaymentAdapter, validateAdapterPayment } from "../src/providers/registry.js";
+
+const migration = await readFile(new URL("../migrations/0017_phase3_unified_checkout.sql", import.meta.url), "utf8");
+const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+const checkout = await readFile(new URL("../../dashboard/checkout.html", import.meta.url), "utf8");
 
 test("checkout session token is high-entropy hex and unique", () => {
   const first = createCheckoutSessionToken(webcrypto);

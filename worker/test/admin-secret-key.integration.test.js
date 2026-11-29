@@ -5,7 +5,7 @@ import worker from "../src/index.js";
 const origin = "https://paynex-api-v2-staging.sbn50088.workers.dev";
 const configuredKey = "PAYNEX-ADMIN-SECRET-KEY-TEST-ONLY-32CHARS";
 
-function createDb(limit = 1) {
+function createDb(limit = 100) {
   let requests = 0;
   return {
     prepare(sql) {

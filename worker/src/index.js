@@ -1223,7 +1223,7 @@ export default {
                   const payload = buildCheckoutStatusPayload(row);
                   const signature = JSON.stringify(payload);
                   if (signature !== last) { send("status",payload); last = signature; }
-                  if (["failed","expired","refunded"].includes(row.status) || row.status === "verified" && (!row.fulfillment_status || ["fulfilled","review"].includes(row.fulfillment_status))) break;
+                  if (["failed","expired","refunded"].includes(row.status) || (TERMINAL_CHECKOUT_STATES.includes(row.status) && row.status === "verified" && (!row.fulfillment_status || ["fulfilled","review"].includes(row.fulfillment_status)))) break;
                   heartbeat();
                   await new Promise(resolve => setTimeout(resolve,2000));
                 }

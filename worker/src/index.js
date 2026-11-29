@@ -409,6 +409,19 @@ export default {
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
+        const issueKeyMatch = url.pathname.match(new RegExp("^/api/admin/merchants/([0-9a-f-]{36})/issue-key$", "i"));
+        if (request.method === "POST" && issueKeyMatch) {
+          const merchantId = issueKeyMatch[1];
+          const merchant = await env.DB.prepare("SELECT id,status FROM merchants WHERE id=?").bind(merchantId).first();
+          if (!merchant || merchant.status !== "active") return json({ error: "Only active merchants can receive a replacement API key" }, 409, origin);
+          const issuedKey = "pn_live_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+          const keyId = makeId();
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,'AppDeploy bridge key')").bind(keyId, merchantId, await sha256(issuedKey)),
+            env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.api_key.issued_for_bridge','api_key',?,?)").bind(makeId(), merchantId, keyId, JSON.stringify({ source: "appdeploy_bridge", existing_keys_preserved: true }))
+          ]);
+          return json({ merchant_id: merchantId, id: keyId, api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." }, 201, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/refunds") {
           const status=url.searchParams.get("status") || "requested";
           if(!["requested","approved_waiting_provider","rejected","settled"].includes(status)) return json({error:"Invalid refund status"},400,origin);

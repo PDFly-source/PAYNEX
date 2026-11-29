@@ -1,0 +1,32 @@
+name: PAYNEX Worker bridge regression tests
+
+on:
+  push:
+    branches: [feat/appdeploy-worker-bridge]
+    paths:
+      - "worker/**"
+      - "docs/appdeploy-worker-bridge.md"
+      - ".github/workflows/test-worker-bridge.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - "docs/appdeploy-worker-bridge.md"
+      - ".github/workflows/test-worker-bridge.yml"
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker syntax
+        run: node --check worker/src/index.js
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm install
+      - name: Run Worker tests
+        working-directory: worker
+        run: npm test

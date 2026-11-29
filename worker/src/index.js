@@ -39,7 +39,7 @@ async function enforceRateLimit(env, request, url) {
 }
 async function authenticateAdmin(request, env) {
   const supplied = request.headers.get("x-admin-token") || "";
-  const expected = env.ADMIN_API_TOKEN || "";
+  const expected = env.ADMIN_API_TOKEN || env.ADMIN_ACCESS_KEY || "";
   if (!expected || !supplied || supplied.length > 512) return false;
   const [a, b] = await Promise.all([sha256(supplied), sha256(expected)]);
   let diff = 0;
@@ -355,7 +355,7 @@ export default {
     }
     try {
       if (url.pathname.startsWith("/api/admin/")) {
-        if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
+        if (!(env.ADMIN_API_TOKEN || env.ADMIN_ACCESS_KEY)) return json({ error: "Admin access is not configured" }, 503, origin);
         if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);
         if (request.method === "GET" && url.pathname === "/api/admin/reconciliation") {
           const status = url.searchParams.get("status") || "open";
@@ -1286,15 +1286,27 @@ export default {
           if(attempt.order_status!=="awaiting_payment") return json({error:"Order is not awaiting payment"},409,origin);
           const transactionId=makeId();
           try {
+            const evidenceHash=await sha256(JSON.stringify({bankReference,bankPostedAt,bankAmount,currency:bankCurrency,source:"merchant_manual_bank_review"}));
             const results=await env.DB.batch([
-              env.DB.prepare("INSERT INTO transactions (id,merchant_id,amount_minor,currency,status,method,payer_reference,provider_reference,verification_source,verified_at) SELECT ?,p.merchant_id,p.amount_minor,p.currency,'verified','direct_upi',?,?, 'merchant_manual_bank_review',datetime('now') FROM payment_attempts p WHERE p.id=? AND p.merchant_id=? AND p.status IN ('created','pending','unknown') AND p.transaction_id IS NULL").bind(transactionId,String(body.payer_reference||"").slice(0,120)||null,bankReference,attemptId,merchantId),
+              env.DB.prepare("INSERT INTO transactions (id,merchant_id,amount_minor,currency,status,method,payer_reference,provider_reference,verification_source,verified_at) SELECT ?,p.merchant_id,p.amount_minor,p.currency,'verified','direct_upi',?,?, 'merchant_manual_bank_review',datetime('now') FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id AND o.status='awaiting_payment' AND o.amount_minor=p.amount_minor AND o.currency=p.currency WHERE p.id=? AND p.merchant_id=? AND p.status IN ('created','pending','unknown') AND p.transaction_id IS NULL").bind(transactionId,String(body.payer_reference||"").slice(0,120)||null,bankReference,attemptId,merchantId),
               env.DB.prepare("UPDATE payment_attempts SET transaction_id=?,provider_reference=?,status='verified',updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status IN ('created','pending','unknown') AND transaction_id IS NULL").bind(transactionId,bankReference,attemptId,merchantId),
               env.DB.prepare("UPDATE orders SET status='paid',paid_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status='awaiting_payment'").bind(attempt.order_id,merchantId),
-              env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,?,'merchant',?,'payment_attempt',?,? WHERE EXISTS (SELECT 1 FROM transactions WHERE id=? AND merchant_id=?)").bind(makeId(),merchantId,"payment_attempt.direct_upi_verified",attemptId,JSON.stringify({transaction_id:transactionId,bank_reference:bankReference,bank_posted_at:bankPostedAt,amount_minor:bankAmount,currency:bankCurrency,verification_source:"merchant_manual_bank_review"}),transactionId,merchantId)
+              env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,?,'merchant',?,'payment_attempt',?,? WHERE EXISTS (SELECT 1 FROM transactions WHERE id=? AND merchant_id=?)").bind(makeId(),merchantId,"payment_attempt.direct_upi_verified",attemptId,JSON.stringify({transaction_id:transactionId,bank_reference:bankReference,bank_posted_at:bankPostedAt,amount_minor:bankAmount,currency:bankCurrency,verification_source:"merchant_manual_bank_review"}),transactionId,merchantId),
+              env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) SELECT ?,?,'direct_upi','reconciliation','verified',?,?,? WHERE EXISTS (SELECT 1 FROM transactions WHERE id=? AND merchant_id=?)").bind(makeId(),transactionId,bankReference,evidenceHash,"merchant_manual_bank_statement_attestation",transactionId,merchantId)
             ]);
-            if(!results?.[0]?.meta?.changes) return json({error:"Attempt was already processed or is no longer eligible for manual confirmation"},409,origin);
+            if(!results?.[0]?.meta?.changes || !results?.[2]?.meta?.changes) return json({error:"Attempt was already processed or its order is no longer awaiting payment"},409,origin);
           } catch { return json({error:"Could not record bank-statement review; verify the reference is unique and retry"},409,origin); }
-          return json({attempt_id:attemptId,transaction_id:transactionId,status:"verified",verification_source:"merchant_manual_bank_review",note:"Merchant attestation recorded. PAYNEX did not independently access or verify the bank account."},201,origin);
+          const postVerification=await Promise.allSettled([
+            enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded"),
+            fulfillVerifiedTransaction(env,transactionId)
+          ]);
+          const webhookQueued=postVerification[0].status==="fulfilled";
+          const fulfillment=postVerification[1].status==="fulfilled"?postVerification[1].value:{pending:true};
+          if(!webhookQueued || postVerification[1].status!=="fulfilled") {
+            await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'system','payment.post_verification_processing_failed','transaction',?,?)")
+              .bind(makeId(),merchantId,transactionId,JSON.stringify({webhook_queued:webhookQueued,fulfillment_pending:postVerification[1].status!=="fulfilled"})).run();
+          }
+          return json({attempt_id:attemptId,transaction_id:transactionId,status:"verified",verification_source:"merchant_manual_bank_review",webhook_queued:webhookQueued,fulfillment,post_verification_processing_pending:!webhookQueued || postVerification[1].status!=="fulfilled",note:"Merchant attestation recorded. PAYNEX did not independently access or verify the bank account."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
           const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();

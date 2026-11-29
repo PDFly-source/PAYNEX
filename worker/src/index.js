@@ -652,7 +652,7 @@ export default {
       if (request.method === "POST" && url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate")) {
         const linkId = url.pathname.split("/")[3];
         const row = await env.DB.prepare(
-          "SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name,o.id AS offer_id,o.kind AS offer_kind FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id AND o.status='active' WHERE p.id=? AND p.status='active' AND m.status='active'"
+          "SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.upi_account_type,m.upi_ownership_verified,m.business_name,o.id AS offer_id,o.kind AS offer_kind FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id AND o.status='active' WHERE p.id=? AND p.status='active' AND m.status='active'"
         ).bind(linkId).first();
         if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
         if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
@@ -670,6 +670,9 @@ export default {
         if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({error:"Paytm is enabled but merchant credentials are not configured"},503,origin);
         const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-", "").toUpperCase() : null;
         let upiIntent = null;
+        if (!paytmEnabled && (!row.upi_id || row.upi_account_type !== "business" || Number(row.upi_ownership_verified) !== 1)) {
+          return json({ error: "Direct UPI public checkout is disabled until the merchant's business UPI account ownership has been approved." }, 409, origin);
+        }
         if (row.upi_id && !paytmEnabled) {
           try {
             upiIntent = buildUpiIntent({

@@ -149,7 +149,7 @@ html{scroll-padding-top:88px}
   <input class="field" id="adminSecretKey" name="admin_secret" type="password" minlength="32" maxlength="32" pattern="[0-9]{32}" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your 32-digit admin secret key" required>
   <button class="btn primary" id="adminSecretSubmit" type="submit" style="width:100%">Unlock Admin Dashboard</button>
  </form>
- <p class="muted" style="font-size:11px;margin-top:12px">The key is sent only to the PAYNEX staging Worker over HTTPS. It is never saved in browser storage or displayed in the dashboard.</p>
+ <p class="muted" style="font-size:11px;margin-top:12px">First-time setup: add a Worker Secret named ADMIN_ACCESS_KEY in Cloudflare → Workers & Pages → paynex-api-v2-staging → Settings → Variables and Secrets. Use the same 32 digits here. The key is sent only to the staging Worker over HTTPS and is never saved in browser storage.</p>
  <div class="error" id="loginError" role="alert" aria-live="polite"></div>
 </section>
 <main id="app" class="hidden">
@@ -214,7 +214,7 @@ html{scroll-padding-top:88px}
 <section class="card" id="accessPanel" style="margin-top:18px">
  <div class="actions"><div><strong>Access governance & platform settings</strong><div class="muted" style="font-size:13px">Read-only security controls for this staging workspace.</div></div><span class="pill good">Session protected</span></div>
  <div class="admin-health-grid">
-  <article class="health-tile"><small>Admin access</small><b>Allowlisted Google session</b></article>
+  <article class="health-tile"><small>Admin access</small><b>Google allowlist or secret key</b></article>
   <article class="health-tile"><small>Merchant sign-in</small><b id="accessGoogle">Checking…</b></article>
   <article class="health-tile"><small>Email/password sign-in</small><b id="accessEmail">Checking…</b></article>
   <article class="health-tile"><small>API key policy</small><b>One-time reveal</b></article>

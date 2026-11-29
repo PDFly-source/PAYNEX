@@ -181,7 +181,7 @@ test("dashboard renders merchant security activity history", async () => {
 });
 
 test("admin API is disabled without a configured token and requires token authentication", () => {
-  assert.match(source, /if \(!env\.ADMIN_API_TOKEN\) return json\(\{ error: "Admin access is not configured" \}, 503/);
+  assert.match(source, /if \(!\(env\.ADMIN_API_TOKEN \|\| env\.ADMIN_ACCESS_KEY\)\) return json\(\{ error: "Admin access is not configured" \}, 503/);
   assert.match(source, /authenticateAdmin\(request, env\)/);
   assert.match(source, /x-admin-token/);
   assert.match(source, /const \[a, b\] = await Promise\.all\(\[sha256\(supplied\), sha256\(expected\)\]\)/);

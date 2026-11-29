@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 const migration = await readFile(new URL("../migrations/0014_billing_invoices_double_entry.sql", import.meta.url), "utf8");
 const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+const merchantDashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
 
 test("billing migration defines invoice, item and chained double-entry journal tables", () => {
   for (const table of ["billing_invoices","billing_invoice_items","billing_journal_state","billing_journal_entries","billing_journal_lines"]) {
@@ -46,4 +47,11 @@ test("monthly invoice automation and online hash-chain verification are wired", 
   assert.ok(worker.includes('/api/admin/billing/journal/verify'));
   assert.ok(migration.includes("billing_journal_entries_no_update"));
   assert.ok(migration.includes("billing_journal_lines_no_delete"));
+});
+
+test("merchant invoice history is scoped to the authenticated merchant", () => {
+  assert.ok(worker.includes('/api/v1/billing/invoices'));
+  assert.ok(worker.includes('WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100'));
+  assert.ok(merchantDashboard.includes('id="merchantBilling"'));
+  assert.ok(merchantDashboard.includes('id="refreshMerchantBilling"'));
 });

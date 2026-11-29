@@ -419,6 +419,7 @@ test("legacy AppDeploy application import is admin-protected, bounded, idempoten
   assert.match(source, /items\.length > 500/);
   assert.match(source, /legacy_source_id/);
   assert.match(source, /api_keys_issued: 0/);
+  assert.match(source, /const gatewayStatus = status === "approved" \? "provider_pending" : "not_configured"/);
   assert.match(source, /status === "approved"/);
   assert.match(source, /status='pending'/);
   const migration = await readFile(new URL("../migrations/0011_legacy_application_import.sql", import.meta.url), "utf8");

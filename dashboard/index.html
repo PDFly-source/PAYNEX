@@ -95,13 +95,13 @@ td{color:#c4d1df}
   <div class="error" id="applicationSubmitError"></div>
  </form>
  <div class="section" style="padding:20px 0"><div class="section-head"><h2>Your applications</h2><button class="btn" id="refreshApplications" type="button">↻ Refresh</button></div><div id="myApplications"><p class="muted">Loading applications…</p></div></div>
- <button class="btn" id="onboardingLogout" type="button">Sign out</button>
+ <button class="btn" id="merchantBackToDashboard" type="button">Return to merchant workspace</button><button class="btn" id="onboardingLogout" type="button">Sign out</button>
 </section>
 <div id="app" class="layout hidden">
  <aside class="side">
   <div class="navlabel">MERCHANT WORKSPACE</div>
   <a class="nav active" href="#merchantOverview" data-merchant-nav="merchantOverview"><span>▦</span>Overview</a>
-  <a class="nav" href="#merchantApplications" data-merchant-nav="merchantApplications"><span>▤</span>Gateway application</a>
+  <a class="nav" href="#onboarding" data-merchant-nav="merchantApplications"><span>▤</span>Gateway application</a>
   <a class="nav" href="#merchantTransactions" data-merchant-nav="merchantTransactions"><span>↔</span>Transactions</a>
   <a class="nav" href="#merchantLinks" data-merchant-nav="merchantLinks"><span>⌘</span>Payment links</a>
   <a class="nav" href="#merchantCustomers" data-merchant-nav="merchantCustomers"><span>♙</span>Orders & customers</a>
@@ -154,7 +154,7 @@ td{color:#c4d1df}
     </article>
     <article class="card"><div class="metric-label">Offers</div><div id="offersList"><div class="empty">No offers yet.</div></div></article>
    </div>
-   <div class="analytics-grid" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Refund requests</div><div id="refundsList"><div class="empty">None yet.</div></div></article></div>
+   <div class="analytics-grid" id="merchantCustomers" style="margin-top:14px"><article class="card"><div class="metric-label">Subscriptions</div><div id="subscriptionsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Fulfilled purchases</div><div id="purchasesList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Paid bookings · schedule management</div><div id="bookingsList"><div class="empty">None yet.</div></div></article><article class="card"><div class="metric-label">Refund requests</div><div id="refundsList"><div class="empty">None yet.</div></div></article></div>
   </section>
   
   <section class="section" id="merchantSettings">
@@ -521,10 +521,11 @@ td{color:#c4d1df}
  const close=()=>{side.classList.remove("drawer-open");scrim.classList.remove("open");menu?.setAttribute("aria-expanded","false")};
  menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);menu.setAttribute("aria-expanded",String(open))});
  scrim.addEventListener("click",close);
- document.querySelectorAll("[data-merchant-nav]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();const target=document.getElementById(a.dataset.merchantNav);target?.scrollIntoView({behavior:"smooth",block:"start"});document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===a));close()}));
+ document.querySelectorAll("[data-merchant-nav]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===a));close();if(a.dataset.merchantNav==="merchantApplications"){app.classList.add("hidden");document.getElementById("onboarding")?.classList.remove("hidden");void loadMyApplications();return}const target=document.getElementById(a.dataset.merchantNav);target?.scrollIntoView({behavior:"smooth",block:"start"})}));
  document.getElementById("merchantSideSignOut")?.addEventListener("click",()=>document.getElementById("logout")?.click());
+ document.getElementById("merchantBackToDashboard")?.addEventListener("click",()=>{document.getElementById("onboarding")?.classList.add("hidden");app.classList.remove("hidden")});
  document.getElementById("merchantThemeToggle")?.addEventListener("click",()=>{const light=document.body.dataset.merchantTheme!=="light";document.body.dataset.merchantTheme=light?"light":"dark";document.getElementById("merchantThemeToggle").textContent=light?"☾ Dark":"☼ Light"});
- const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports"];
+ const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantCustomers","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports"];
  const targets=ids.map(id=>document.getElementById(id)).filter(Boolean);
  if("IntersectionObserver" in window){const io=new IntersectionObserver(entries=>{const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];if(visible){const anchor=document.querySelector('[data-merchant-nav="'+visible.target.id+'"]');if(anchor){document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===anchor))}}},{rootMargin:"-15% 0px -70% 0px",threshold:[0,.1,.35]});targets.forEach(el=>io.observe(el))}
 })();

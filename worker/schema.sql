@@ -66,7 +66,6 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 );
 CREATE TABLE IF NOT EXISTS gateway_applications (
   id TEXT PRIMARY KEY,
-  legacy_source_id TEXT UNIQUE,
   applicant_email TEXT NOT NULL,
   applicant_name TEXT,
   business_name TEXT NOT NULL,
@@ -85,6 +84,12 @@ CREATE TABLE IF NOT EXISTS gateway_applications (
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_applications_email ON gateway_applications(lower(applicant_email),created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_gateway_applications_status ON gateway_applications(status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS legacy_application_imports (
+  legacy_source_id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL UNIQUE REFERENCES gateway_applications(id) ON DELETE CASCADE,
+  imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,

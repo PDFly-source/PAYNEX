@@ -422,6 +422,6 @@ test("legacy AppDeploy application import is admin-protected, bounded, idempoten
   assert.match(source, /status === "approved"/);
   assert.match(source, /status='pending'/);
   const migration = await readFile(new URL("../migrations/0011_legacy_application_import.sql", import.meta.url), "utf8");
-  assert.match(migration, /ADD COLUMN legacy_source_id TEXT/);
-  assert.match(migration, /idx_gateway_applications_legacy_source/);
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS legacy_application_imports/);
+  assert.match(migration, /legacy_source_id TEXT PRIMARY KEY/);
 });

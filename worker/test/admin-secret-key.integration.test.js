@@ -24,7 +24,7 @@ function createDb(limit = 100) {
 }
 
 function env(DB, overrides = {}) {
-  return { DB, APP_ENV: "staging", CORS_ORIGIN: origin, ADMIN_ACCESS_KEY: configuredKey, ...overrides };
+  return { DB, APP_ENV: "staging", CORS_ORIGIN: origin, ADMIN_EMAIL: "admin@example.com", ADMIN_ACCESS_KEY: configuredKey, ...overrides };
 }
 
 function loginRequest(key, headers = {}) {

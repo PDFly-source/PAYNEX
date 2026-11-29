@@ -102,3 +102,10 @@
 ## Migration sequence integration correction
 - Renumbered the PAYNEX 10-system, Direct UPI ownership and V2 ledger migrations to `0018`, `0019`, and `0020` respectively. This reserves `0009`–`0012` for the parallel Better Auth / legacy import / merchant UPI profile stack, `0013`–`0016` for billing, and `0017` for unified checkout.
 - This is a source-branch sequence correction; staging's existing schema objects are already present. The staging migration registry is being reconciled separately. The corrected migration files must be applied in order only after the auth, billing and checkout stack is integrated and validated.
+
+
+## Latest parallel integration CI — 2026-11-29 19:44 UTC
+- After renumbering the PAYNEX V2 migrations to 0018–0020, fixed the Direct UPI ownership test's stale migration path.
+- GitHub Actions Worker run 515 passed: Worker syntax, merchant/admin dashboard script syntax, Node tests, and clean local D1 schema + migrations 0018, 0019 and 0020 all succeeded.
+- The separate integration candidate PR #16 remains `dirty` (merge conflicts) because the Worker entrypoint and dashboard/workflow files overlap with the Auth/Billing/Checkout branch. Passing feature-branch CI is not evidence that the combined tree is conflict-free or deployable.
+- Staging D1 registry records 0018–0020 as verified pre-existing schema. The running staging Worker remains on the Auth/Billing stack; do not deploy the V2 feature branch alone.

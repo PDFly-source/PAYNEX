@@ -378,7 +378,7 @@ async function reverseCommissionAccrual(env, transactionId) {
 }
 
 async function generateCommissionInvoices(env, periodStart, periodEnd, dueDays = 7) {
-  const groups = await env.DB.prepare("SELECT merchant_id,currency FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) GROUP BY c.merchant_id,c.currency").bind(periodStart,periodEnd).all();
+  const groups = await env.DB.prepare("SELECT c.merchant_id,c.currency FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) GROUP BY c.merchant_id,c.currency").bind(periodStart,periodEnd).all();
   const generated=[];
   for (const group of groups.results||[]) {
     const rows=await env.DB.prepare("SELECT c.id,c.commission_amount_minor FROM commission_ledger c JOIN transactions t ON t.id=c.transaction_id WHERE c.merchant_id=? AND c.currency=? AND c.status='pending' AND t.status='verified' AND date(c.created_at)>=date(?) AND date(c.created_at)<=date(?) ORDER BY c.created_at,c.id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();

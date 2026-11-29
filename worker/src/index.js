@@ -539,6 +539,28 @@ export default {
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
+        if (request.method === "GET" && url.pathname === "/api/admin/overview") {
+          const row = await env.DB.prepare(`SELECT
+            (SELECT COUNT(*) FROM gateway_applications) AS applications_total,
+            (SELECT COUNT(*) FROM gateway_applications WHERE status IN ('submitted','under_review','more_info_required')) AS applications_pending,
+            (SELECT COUNT(*) FROM merchants WHERE status='pending') AS merchants_pending,
+            (SELECT COUNT(*) FROM merchants WHERE status='active') AS merchants_active,
+            (SELECT COUNT(*) FROM merchants WHERE status='suspended') AS merchants_suspended,
+            (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS active_api_keys,
+            (SELECT COUNT(*) FROM refund_requests WHERE status='requested') AS refunds_pending,
+            (SELECT COUNT(*) FROM reconciliation_cases WHERE status IN ('open','investigating')) AS reconciliation_open,
+            (SELECT COUNT(*) FROM transaction_risk_flags WHERE status='open') AS risk_flags_open,
+            (SELECT COUNT(*) FROM transactions) AS transactions_total`).first();
+          return json({ environment: String(env.APP_ENV || "unknown"), provider_enabled: String(env.PAYTM_ENABLED || "false") === "true", counts: row || {} }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/health") {
+          const result = await env.DB.prepare("SELECT COUNT(*) AS merchants FROM merchants").first();
+          return json({ status: "ok", environment: String(env.APP_ENV || "unknown"), database: "connected", merchant_records: Number(result?.merchants || 0), payment_provider: String(env.PAYTM_ENABLED || "false") === "true" ? "configured_flag_enabled" : "not_enabled", checked_at: new Date().toISOString() }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/audit") {
+          const rows = await env.DB.prepare("SELECT a.id,a.merchant_id,a.actor,a.action,a.resource_type,a.resource_id,a.metadata_json,a.created_at,COALESCE(m.business_name,'PAYNEX Platform') AS business_name FROM audit_logs a LEFT JOIN merchants m ON m.id=a.merchant_id ORDER BY a.created_at DESC LIMIT 100").all();
+          return json({ events: rows.results || [] }, 200, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/refunds") {
           const status=url.searchParams.get("status") || "requested";
           if(!["requested","approved_waiting_provider","rejected","settled"].includes(status)) return json({error:"Invalid refund status"},400,origin);

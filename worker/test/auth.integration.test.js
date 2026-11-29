@@ -7,7 +7,6 @@ const auth = await readFile(new URL("../src/auth.js", import.meta.url), "utf8");
 const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 const dashboard = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
 const adminDashboard = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
-const adminDashboard = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
 
 test("Better Auth migration creates core identity and session tables", () => {
   for (const table of ["user", "session", "account", "verification"]) {

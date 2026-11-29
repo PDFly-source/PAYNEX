@@ -41,7 +41,7 @@ for (const expected of ["API_ORIGIN", "toggleKey", 'id="transactions"', 'id="pay
 if (/localStorage|sessionStorage/.test(dashboard)) failures.push("Merchant dashboard must not persist API keys in browser storage");
 if (!dashboard.includes('$("logout").addEventListener')) failures.push("Merchant dashboard missing disconnect handler");
 const admin = fs.readFileSync(path.join(root, "docs/admin/index.html"), "utf8");
-for (const expected of ["ADMIN CONTROL", "Approve + issue key", "paynex-api-v2-staging.sbn50088.workers.dev/admin"]) {
+for (const expected of ["ADMIN CONTROL", "Approve + issue key", 'location.assign(ADMIN_ORIGIN+"/admin")']) {
   if (!admin.includes(expected)) failures.push(`Admin portal missing expected feature: ${expected}`);
 }
 const merchantPortal = fs.readFileSync(path.join(root, "docs/merchant/index.html"), "utf8");

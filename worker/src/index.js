@@ -768,10 +768,12 @@ export default {
       if (request.method === "GET" && url.pathname === "/api/v1/merchant/upi") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
-        const profile = await env.DB.prepare("SELECT upi_id,upi_account_type,upi_ownership_verified FROM merchants WHERE id=? AND status='active'").bind(merchantId).first();
+        const profile = await env.DB.prepare("SELECT upi_id,upi_account_type,upi_ownership_verified,business_name,currency FROM merchants WHERE id=? AND status='active'").bind(merchantId).first();
         if (!profile) return json({ error: "Active merchant profile not found" }, 404, origin);
         return json({
           upi_id: profile.upi_id || "",
+          business_name: profile.business_name || "",
+          currency: profile.currency || "INR",
           account_type: profile.upi_account_type || "personal",
           ownership_verified: Number(profile.upi_ownership_verified) === 1,
           public_collection_eligible: Boolean(profile.upi_id && profile.upi_account_type === "business" && Number(profile.upi_ownership_verified) === 1),

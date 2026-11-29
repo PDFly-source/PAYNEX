@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker from "../src/index.js";
 
 const origin = "https://paynex-api-v2-staging.sbn50088.workers.dev";
-const configuredKey = "PAYNEX-ADMIN-SECRET-KEY-TEST-ONLY-32CHARS";
+const configuredKey = "12345678901234567890123456789012";
 
 function createDb(limit = 100) {
   let requests = 0;
@@ -63,7 +63,7 @@ test("admin secret-key login rejects incorrect keys and does not issue a cookie"
   assert.equal(response.headers.get("set-cookie"), null);
 });
 
-test("admin secret-key login fails closed when no 32-character Worker secret is configured", async () => {
+test("admin secret-key login fails closed when no 32-digit Worker secret is configured", async () => {
   const response = await worker.fetch(loginRequest(configuredKey), env(createDb(), { ADMIN_ACCESS_KEY: "too-short" }), {});
   assert.equal(response.status, 503);
 });

@@ -863,6 +863,8 @@ export default {
           const note=String(body.note||"").trim().slice(0,300);
           if(reference.length<4) return json({error:"A verifiable external payment reference (at least 4 characters) is required"},400,origin);
           const invoice=await env.DB.prepare("SELECT id,merchant_id,subtotal_minor,currency,status,paid_reference FROM billing_invoices WHERE id=?").bind(invoiceId).first();
+          const duplicateReference=await env.DB.prepare("SELECT id FROM billing_invoices WHERE paid_reference=? AND id<>? LIMIT 1").bind(reference,invoiceId).first();
+          if(duplicateReference) return json({error:"This external payment reference is already assigned to another invoice"},409,origin);
           if(!invoice || !["open","paid"].includes(invoice.status)) return json({error:"Invoice not found or void"},409,origin);
           if(invoice.status==="paid" && invoice.paid_reference!==reference) return json({error:"Invoice is already recorded as paid with a different reference"},409,origin);
           if(invoice.status==="open"){

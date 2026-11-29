@@ -14,7 +14,7 @@ test("Better Auth migration creates core identity and session tables", () => {
   assert.match(migration, /FOREIGN KEY|REFERENCES user\(id\)/);
 });
 
-test("PAYNEX auth configuration restricts sign-in to Google and email/password", () => {
+test("PAYNEX auth configuration enables Google and sender-gated email/password", () => {
   assert.match(auth, /emailAndPassword:\s*\{/);
   assert.match(auth, /requireEmailVerification:\s*true/);
   assert.match(auth, /socialProviders:\s*\{\s*google:/);
@@ -37,6 +37,6 @@ test("Dashboard exposes Google, email sign-in and password reset", () => {
 });
 
 test("email/password sign-up is disabled until a verified transactional sender is configured", () => {
-  assert.match(authSource, /enabled: Boolean\(env\.RESEND_FROM_EMAIL\)/);
-  assert.match(authSource, /sendOnSignUp: Boolean\(env\.RESEND_FROM_EMAIL\)/);
+  assert.match(auth, /enabled: Boolean\(env\.RESEND_FROM_EMAIL\)/);
+  assert.match(auth, /sendOnSignUp: Boolean\(env\.RESEND_FROM_EMAIL\)/);
 });

@@ -309,9 +309,9 @@ async function resolvePaytmReconciliation(env, transactionId, note) {
   }
 }
 
-async function appendBillingJournal(env, eventKey, merchantId, currency, lines, metadata = {}) {
+async function appendBillingJournal(env, eventKey, merchantId, currency, lines, metadata = {}, extraStatements = []) {
   const prior = await env.DB.prepare("SELECT entry_hash FROM billing_journal_entries WHERE event_key=?").bind(eventKey).first();
-  if (prior) return { appended:false, duplicate:true, entry_hash:prior.entry_hash };
+  if (prior) { if(extraStatements.length) await env.DB.batch(extraStatements); return { appended:false, duplicate:true, entry_hash:prior.entry_hash }; }
   const debit = lines.reduce((n,x)=>n+Number(x.debit_minor||0),0);
   const credit = lines.reduce((n,x)=>n+Number(x.credit_minor||0),0);
   if (!Number.isSafeInteger(debit) || debit<1 || debit!==credit || !lines.length) throw new Error("Billing journal must balance exactly");
@@ -339,13 +339,14 @@ async function recordCommissionAccrual(env, transactionId) {
   if (!tx || tx.status !== "verified") throw new Error("Only verified transactions can accrue a commission");
   const feeMinor = Math.floor((Number(tx.amount_minor) * rate + 5000) / 10000);
   if (!Number.isSafeInteger(feeMinor) || feeMinor < 1) return { accrued:false, reason:"fee_below_one_minor_unit" };
-  const result = await env.DB.prepare("INSERT OR IGNORE INTO commission_ledger (id,merchant_id,transaction_id,gross_amount_minor,commission_basis_points,commission_amount_minor,currency,collection_mode,status) VALUES (?,?,?,?,?,?,?,'separate_invoice','pending')")
-    .bind(makeId(),tx.merchant_id,tx.id,tx.amount_minor,rate,feeMinor,tx.currency).run();
+  const existing = await env.DB.prepare("SELECT id FROM commission_ledger WHERE transaction_id=?").bind(tx.id).first();
+  const extra = existing ? [] : [env.DB.prepare("INSERT OR IGNORE INTO commission_ledger (id,merchant_id,transaction_id,gross_amount_minor,commission_basis_points,commission_amount_minor,currency,collection_mode,status) VALUES (?,?,?,?,?,?,?,'separate_invoice','pending')")
+    .bind(makeId(),tx.merchant_id,tx.id,tx.amount_minor,rate,feeMinor,tx.currency)];
   await appendBillingJournal(env,"commission-accrual:"+tx.id,tx.merchant_id,tx.currency,[
     {account_code:"commission_receivable",debit_minor:feeMinor,credit_minor:0},
     {account_code:"fee_revenue",debit_minor:0,credit_minor:feeMinor}
-  ],{transaction_id:tx.id,gross_amount_minor:tx.amount_minor,commission_basis_points:rate});
-  return { accrued:result.meta?.changes===1, duplicate:result.meta?.changes!==1, fee_amount_minor:feeMinor, currency:tx.currency };
+  ],{transaction_id:tx.id,gross_amount_minor:tx.amount_minor,commission_basis_points:rate},extra);
+  return { accrued:!existing, duplicate:Boolean(existing), fee_amount_minor:feeMinor, currency:tx.currency };
 }
 
 async function applyPaytmStatus(env, tx) {

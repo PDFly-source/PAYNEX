@@ -372,7 +372,6 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     catch(e){alert(e.message);b.disabled=false;}
    }));
   }else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
-  else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
   if(providers.status==="fulfilled")$("powerProviders").innerHTML=(providers.value.connections||[]).map(p=>'<div class="currency-row"><div><strong>'+esc(p.provider_code)+' · '+esc(p.rail_type)+'</strong><br><small class="muted">'+esc(p.environment)+' · credentials '+(p.credentials_configured?'saved':'not saved')+'</small></div><span class="status">'+esc(p.status)+'</span></div>').join("")||'<div class="empty">No provider connections.</div>';
   else $("powerProviders").innerHTML='<div class="empty">'+esc(providers.reason.message)+'</div>';
   if(rules.status==="fulfilled")$("powerRules").innerHTML=(rules.value.rules||[]).map(r=>'<div class="currency-row"><div><strong>Priority '+fmt(r.priority)+' · '+esc(r.currency)+'</strong><br><small class="muted">'+esc(r.allowed_rails_json)+' · '+esc(r.fee_mode)+'</small></div><span class="status">'+(r.enabled?'enabled':'disabled')+'</span></div>').join("")||'<div class="empty">No routing rules.</div>';

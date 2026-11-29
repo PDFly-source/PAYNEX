@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS session (
   updatedAt INTEGER NOT NULL,
   ipAddress TEXT,
   userAgent TEXT,
+  impersonatedBy TEXT,
   userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_better_auth_session_user_id ON session(userId);

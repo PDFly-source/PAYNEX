@@ -592,7 +592,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }catch(e){error("merchantUpiError",e.message)}
   finally{button.disabled=false}
  });
- $("$("saveCheckoutPreferences").addEventListener("click",async()=>{
+  $("saveCheckoutPreferences").addEventListener("click",async()=>{
    error("checkoutPreferenceError","");
    const enabled=$("uniquePaiseEnabled").value==="true",max=Number($("uniquePaiseMax").value);
    const button=$("saveCheckoutPreferences");button.disabled=true;
@@ -603,7 +603,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    }catch(e){error("checkoutPreferenceError",e.message)}
    finally{button.disabled=false}
   });
-  refreshAudit").addEventListener("click",load);
+  $("refreshAudit").addEventListener("click",load);
  $("refreshWebhooks").addEventListener("click",refreshWebhooks);
  $("refreshDeliveries").addEventListener("click",refreshDeliveries);
  $("createWebhook").addEventListener("click",createWebhook);

@@ -38,3 +38,13 @@ test("admin billing endpoints are protected by the existing admin route gate and
   assert.ok(worker.includes('manual_admin_attestation:true'));
   assert.ok(worker.includes('verification_mode:"manual_admin_attestation"'));
 });
+
+test("monthly invoice automation and online hash-chain verification are wired", async () => {
+  const config = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.ok(config.includes('"0 2 1 * *"'));
+  assert.ok(worker.includes('controller.cron==="0 2 1 * *"'));
+  assert.ok(worker.includes('/api/admin/billing/journal/verify'));
+  assert.ok(worker.includes('billing_journal_entries_no_update') === false); // immutability is enforced by D1 migration triggers
+  assert.ok(migration.includes("billing_journal_entries_no_update"));
+  assert.ok(migration.includes("billing_journal_lines_no_delete"));
+});

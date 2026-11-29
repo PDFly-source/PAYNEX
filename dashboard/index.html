@@ -126,6 +126,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <a class="nav" href="#merchantSettings" data-merchant-nav="merchantSettings"><span>⚙</span>Settings & security</a>
   <a class="nav" href="#merchantWebhooks" data-merchant-nav="merchantWebhooks"><span>↗</span>Webhooks</a>
   <a class="nav" href="#merchantAudit" data-merchant-nav="merchantAudit"><span>≡</span>Activity log</a>
+  <a class="nav" href="#merchantBilling" data-merchant-nav="merchantBilling"><span>₹</span>Platform invoices</a>
   <div class="side-note">PAYNEX · Merchant workspace<br>Payments stay pending until verified by an authorised provider.</div><div class="merchant-sidebar-foot"><span>♢ Secure merchant session</span><button class="btn" id="merchantSideSignOut" type="button">Sign out</button></div>
  </aside>
  <main class="main">
@@ -221,6 +222,11 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
    <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
   </section>
+  <section class="section" id="merchantBilling">
+   <div class="section-head"><h2>PAYNEX platform invoices</h2><button class="btn" id="refreshMerchantBilling">↻ Refresh invoices</button></div>
+   <div class="notice">These invoices are separate software/service fees. They do not reduce your customer payment settlement. If an invoice is open, use the payment instructions provided separately by PAYNEX support; status changes only after the admin verifies the external payment reference.</div>
+   <div class="card" id="merchantBillingInvoices"><div class="empty">Connect to load invoices.</div></div>
+  </section>
   <section class="section" id="merchantReports">
    <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
    <div class="analytics-grid">
@@ -253,7 +259,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  async function load(){
   error("appError","");
   try{
-   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings,refunds]=await Promise.all([
+   const [summary,tx,analytics,links,keys,audit,webhooks,deliveries,offers,subscriptions,purchases,bookings,refunds,billing]=await Promise.all([
     api("/api/v1/summary"),
     api("/api/v1/transactions?"+new URLSearchParams({...dateParam(),status:$("status").value,q:$("search").value,limit,offset})),
     api("/api/v1/analytics?"+new URLSearchParams(dateParam())),
@@ -266,7 +272,8 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
     api("/api/v1/subscriptions").catch(()=>({subscriptions:[]})),
     api("/api/v1/purchases").catch(()=>({purchases:[]})),
     api("/api/v1/bookings").catch(()=>({bookings:[]})),
-    api("/api/v1/refunds").catch(()=>({refunds:[]}))
+    api("/api/v1/refunds").catch(()=>({refunds:[]})),
+    api("/api/v1/billing/invoices").catch(error=>({invoices:[],error:error.message}))
    ]);
    $("total").textContent=fmt(summary.transactions.total);
    $("verified").textContent=fmt(summary.transactions.verified);
@@ -288,8 +295,13 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    renderPurchases(purchases.purchases||[]);
    renderBookings(bookings.bookings||[]);
    renderRefunds(refunds.refunds||[]);
+   renderMerchantBillingInvoices(billing.invoices||[]);
+   if(billing.error) $("merchantBillingInvoices").textContent="Invoice service is not available yet: "+billing.error;
    $("healthDot").classList.add("ok");$("healthText").textContent="API connected · refreshed "+new Date().toLocaleTimeString();
   }catch(e){error("appError",e.message);$("healthDot").classList.remove("ok");$("healthText").textContent="API request failed";}
+ }
+ function renderMerchantBillingInvoices(rows){
+  $("merchantBillingInvoices").innerHTML=rows.length?rows.map(i=>'<div class="currency-row"><div><strong>'+money(i.subtotal_minor,i.currency)+' · '+esc(i.status)+'</strong><br><small class="muted">'+esc(i.period_start)+' → '+esc(i.period_end)+' · Due '+esc(i.due_at)+'</small><br><small class="muted">Invoice '+esc(i.id)+'</small>'+(i.paid_reference?'<br><small class="muted">Payment reference: '+esc(i.paid_reference)+'</small>':'')+'</div><span class="status '+esc(i.status)+'">'+esc(i.status)+'</span></div>').join(''):'<div class="empty">No platform invoices have been issued.</div>';
  }
  function renderTransactions(rows){
   $("transactions").innerHTML=rows.length?rows.map(t=>'<tr><td><strong>'+esc(t.id)+'</strong></td><td>'+esc(t.created_at||"—")+'</td><td>'+money(t.amount_minor,t.currency||"INR")+'</td><td><span class="status '+esc(t.status)+'">'+esc(t.status)+'</span></td><td>'+esc(t.method||"—")+'</td><td>'+esc(t.payer_reference||t.provider_reference||"—")+'</td><td>'+(t.status==="verified"?'<button class="btn" data-refund="'+esc(t.id)+'">Request full refund</button>':'—')+'</td></tr>').join(""):'<tr><td colspan="7" class="empty">No transactions match these filters.</td></tr>';
@@ -537,7 +549,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";
  });
  checkExistingSession();
- $("refresh").addEventListener("click",load);
+ $("refresh").addEventListener("click",load);$("refreshMerchantBilling").addEventListener("click",load);
  $("loadLinks").addEventListener("click",load);
  $("refreshKeys").addEventListener("click",load);
  $("saveMerchantUpi").addEventListener("click",async()=>{

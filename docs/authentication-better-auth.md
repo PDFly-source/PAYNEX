@@ -6,7 +6,7 @@
 - Email + password
 
 AppDeploy's built-in auth is not the identity authority for the PAYNEX Worker.
-Better Auth is configured against the existing Cloudflare D1 binding.
+Better Auth v1.5+ is configured against the existing Cloudflare D1 binding using its native D1 support.
 
 ## Runtime requirements
 
@@ -46,6 +46,7 @@ verification or reset emails work until end-to-end delivery is tested.
 ## Rollout safety
 
 This commit is an integration foundation, not a live cutover. The auth handler
+is mounted at `/api/auth/*` in this branch. Before cutover, authenticated dashboard requests must validate Better Auth sessions server-side, and merchant/admin authorization must be mapped explicitly. The auth handler
 must be mounted at `/api/auth/*`, authenticated dashboard requests must validate
 Better Auth sessions server-side, and merchant/admin authorization must be
 mapped explicitly before this provider can replace any existing credential flow.

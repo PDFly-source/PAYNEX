@@ -138,7 +138,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
      <div class="metric-label">Merchant UPI address manager</div>
      <label class="metric-label" for="powerUpiId">Your merchant UPI ID</label><input class="field" id="powerUpiId" maxlength="256" placeholder="business@bank" style="width:100%;margin:8px 0">
      <label class="metric-label" for="powerUpiType">UPI account type</label><select class="field" id="powerUpiType" style="width:100%;margin:8px 0"><option value="business">Business UPI account</option><option value="personal">Personal UPI account · private testing only</option></select>
-     <button class="btn primary" id="powerSaveUpi">Save UPI profile</button><div id="powerUpiStatus" class="muted" style="margin-top:10px">Connect to load your UPI profile.</div><div id="powerStaticQrPanel" class="hidden" style="margin-top:16px;text-align:center"><div class="metric-label">Your static UPI QR · customer enters amount</div><div id="powerStaticQr" style="display:inline-block;background:#fff;padding:12px;border-radius:12px;margin-top:10px;min-height:220px;min-width:220px"></div></div>
+     <button class="btn primary" id="powerSaveUpi">Save UPI profile</button><div id="powerUpiStatus" class="muted" style="margin-top:10px">Connect to load your UPI profile.</div><div id="powerStaticQrPanel" class="hidden" style="margin-top:16px;text-align:center"><div class="metric-label">Your static UPI QR · customer enters amount</div><div id="powerStaticQr" style="display:inline-block;background:#fff;padding:12px;border-radius:12px;margin-top:10px;min-height:220px;min-width:220px"></div><div><button class="btn" id="powerDownloadQr" style="margin-top:10px">Download static QR</button></div></div>
     </article>
     <article class="card">
      <div class="metric-label">Direct-to-Merchant readiness</div>
@@ -466,6 +466,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("powerCreateOrder").addEventListener("click",createPowerOrder);
  $("powerAddProvider").addEventListener("click",addPowerProvider);
  $("powerSaveUpi").addEventListener("click",savePowerUpi);
+ $("powerDownloadQr").addEventListener("click",()=>{const canvas=$("powerStaticQr").querySelector("canvas");const img=$("powerStaticQr").querySelector("img");const data=canvas?.toDataURL("image/png")||img?.src;if(!data){alert("QR image is not ready yet.");return;}const a=document.createElement("a");a.href=data;a.download="paynex-merchant-upi-qr.png";a.click();});
  $("powerSaveRule").addEventListener("click",savePowerRule);
  $("powerImportStatement").addEventListener("click",importPowerStatement);
  $("connect").addEventListener("click",connect);

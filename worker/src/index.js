@@ -22,8 +22,8 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "payment-initiate" ? 20 : 120;
+  const routeClass = url.pathname === "/api/admin/key-login" ? "admin-key-login" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "payment-initiate" ? 20 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
@@ -33,10 +33,64 @@ async function enforceRateLimit(env, request, url) {
     const count = Number(row?.request_count || 0);
     return count > limit ? { limited: true, retryAfter: windowSeconds } : { limited: false };
   } catch {
-    return { limited: false, unavailable: true };
+    return { limited: routeClass === "admin-key-login", unavailable: true };
   }
 }
+const ADMIN_KEY_COOKIE = "__Host-paynex_admin_key";
+const ADMIN_KEY_SESSION_SECONDS = 8 * 60 * 60;
+function cookieValue(request, name) {
+  const cookies = String(request.headers.get("cookie") || "").split(";");
+  for (const item of cookies) {
+    const index = item.indexOf("=");
+    if (index < 0) continue;
+    if (item.slice(0, index).trim() === name) return item.slice(index + 1).trim();
+  }
+  return "";
+}
+async function secretMatches(candidate, configured) {
+  const encoder = new TextEncoder();
+  const [left, right] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(candidate)),
+    crypto.subtle.digest("SHA-256", encoder.encode(configured))
+  ]);
+  const a = new Uint8Array(left), b = new Uint8Array(right);
+  let difference = 0;
+  for (let index = 0; index < a.length; index++) difference |= a[index] ^ b[index];
+  return difference === 0;
+}
+async function signAdminKeySession(payload, secret) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
+  return btoa(String.fromCharCode(...signature)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+async function verifyAdminKeySession(request, env) {
+  const secret = String(env.ADMIN_ACCESS_KEY || "");
+  if (secret.length < 32) return false;
+  const token = cookieValue(request, ADMIN_KEY_COOKIE);
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const [expiresText, nonce, signature] = parts;
+  const expires = Number(expiresText);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + ADMIN_KEY_SESSION_SECONDS + 60 || !/^[0-9a-f-]{36}$/i.test(nonce) || !/^[A-Za-z0-9_-]{40,50}$/.test(signature)) return false;
+  try {
+    const payload = expiresText + "." + nonce;
+    const expected = await signAdminKeySession(payload, secret);
+    return await secretMatches(signature, expected);
+  } catch {
+    return false;
+  }
+}
+function adminKeyCookie(value, maxAge) {
+  return ADMIN_KEY_COOKIE + "=" + value + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
+}
+function sameOriginAdminRequest(request, url) {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  try { return new URL(origin).origin === url.origin; } catch { return false; }
+}
 async function authenticateAdmin(request, env) {
+  if (await verifyAdminKeySession(request, env)) return { ok: true, email: "admin-secret-key", authMethod: "secret_key" };
   const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
   if (!allowedEmail) return { ok: false, status: 503, error: "Admin email allowlist is not configured" };
   try {
@@ -55,7 +109,7 @@ async function authenticateAdmin(request, env) {
     if (!googleAccount) {
       return { ok: false, status: 403, error: "Link and sign in with the authorised Google account to access the Admin Portal" };
     }
-    return { ok: true, email };
+    return { ok: true, email, authMethod: "google" };
   } catch {
     return { ok: false, status: 401, error: "Admin session could not be verified" };
   }
@@ -421,6 +475,9 @@ export default {
       if (url.pathname.startsWith("/api/admin/")) {
         const adminAuth = await authenticateAdmin(request, env);
         if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/session") {
+          return json({ authenticated: true, auth_method: adminAuth.authMethod || "google", email: adminAuth.authMethod === "google" ? adminAuth.email : undefined }, 200, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/applications") {
           const status = url.searchParams.get("status") || "submitted";
           const allowed = ["submitted","under_review","more_info_required","approved","rejected","all"];

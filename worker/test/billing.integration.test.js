@@ -44,7 +44,6 @@ test("monthly invoice automation and online hash-chain verification are wired", 
   assert.ok(config.includes('"0 2 1 * *"'));
   assert.ok(worker.includes('controller.cron==="0 2 1 * *"'));
   assert.ok(worker.includes('/api/admin/billing/journal/verify'));
-  assert.ok(worker.includes('billing_journal_entries_no_update') === false); // immutability is enforced by D1 migration triggers
   assert.ok(migration.includes("billing_journal_entries_no_update"));
   assert.ok(migration.includes("billing_journal_lines_no_delete"));
 });

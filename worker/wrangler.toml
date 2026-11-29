@@ -32,6 +32,8 @@ binding = "ASSETS"
 
 [env.staging.vars]
 APP_ENV = "staging"
+BETTER_AUTH_URL = "https://paynex-api-v2-staging.sbn50088.workers.dev"
+AUTH_TRUSTED_ORIGINS = "https://paynex-api-v2-staging.sbn50088.workers.dev"
 CORS_ORIGIN = "https://pdfly-source.github.io"
 PAYTM_ENABLED = "false"
 PAYTM_ENVIRONMENT = "staging"

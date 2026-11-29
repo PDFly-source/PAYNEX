@@ -103,6 +103,34 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 [data-admin-theme="light"] .admin-overview p,[data-admin-theme="light"] .muted{color:#5e7186}
 [data-admin-theme="light"] .overview-stat,[data-admin-theme="light"] .status-tile,[data-admin-theme="light"] .health-tile{background:#f7fafc;border-color:#dce4eb;color:#142338}
 
+
+/* Mobile QA fixes: keep authenticated content at the top and prevent blurred drawer UI */
+html{scroll-padding-top:88px}
+.admin-shell.admin-authenticated>#app{display:block;width:100%;min-width:0;margin:0;padding:0;position:relative}
+.admin-shell.admin-authenticated .admin-overview{margin:0;padding:22px 0 18px;min-height:0}
+.admin-shell.admin-authenticated .admin-overview-grid{margin-top:8px}
+.admin-drawer-scrim{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(2,7,17,.78)!important;opacity:0;pointer-events:none;transition:opacity .18s ease}
+.admin-drawer-scrim.open{opacity:1;pointer-events:auto}
+.admin-sidebar{z-index:60}
+.admin-drawer-scrim{z-index:55}
+@media(max-width:900px){
+ .admin-shell.admin-authenticated>.top{margin:0 -16px;padding:10px 14px;min-height:68px;gap:8px}
+ .admin-shell.admin-authenticated>#app{padding-top:0}
+ .admin-shell.admin-authenticated .admin-overview{padding-top:20px}
+ .admin-mobile-menu{flex:0 0 38px}
+ .brand{min-width:0;flex:1;gap:8px;font-size:clamp(12px,3.6vw,16px);letter-spacing:.08em}
+ .brand .mark{width:38px;height:38px;flex:0 0 38px}
+ .brand .muted{font-size:9px!important;letter-spacing:.12em!important}
+ .admin-top-actions{gap:6px}
+ .admin-top-actions .btn{min-height:36px;padding:7px 9px;font-size:10px}
+}
+@media(max-width:420px){
+ .admin-shell.admin-authenticated>.top{padding:9px 10px;gap:6px}
+ .brand .muted{font-size:8px!important;letter-spacing:.08em!important}
+ .admin-top-actions .btn{padding:6px 7px;font-size:9px}
+ .admin-overview h1{font-size:29px}
+}
+
 </style></head><body><div class="wrap admin-shell">
 <header class="top"><button class="admin-mobile-menu" id="adminMobileMenu" aria-label="Open admin navigation" aria-expanded="false">☰</button><div class="brand"><div class="mark">P</div><div>PAYNEX <div class="muted" style="font-size:11px;font-weight:600;letter-spacing:.16em">ADMIN CONTROL CENTRE</div></div></div><div class="admin-top-actions"><span class="admin-session-chip">● Protected admin session</span><button class="btn" id="adminThemeToggle" type="button">☼ Theme</button><button class="btn hidden" id="disconnect">Sign out</button></div></header>
 <section class="panel login" id="login"><div class="muted">RESTRICTED ADMIN ACCESS</div><h1>Admin sign in</h1><p class="muted">Continue with the single Google account authorised for PAYNEX administration. Other accounts cannot access the admin workspace.</p><button class="btn primary" id="googleAdminSignIn" type="button">Continue with Google</button><div class="error" id="loginError"></div></section>
@@ -258,7 +286,7 @@ async function decideApplication(button){
 async function api(path,options={}){const r=await fetch(path,{...options,credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},cache:"no-store"});const data=await r.json().catch(()=>({error:"Invalid server response"}));if(!r.ok)throw Error(data.error||"Request failed");return data}
 async function authRequest(path,payload){const r=await fetch("/api/auth/"+path,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});const data=await r.json().catch(()=>({message:"Invalid authentication response"}));if(!r.ok)throw Error(data.message||data.error||"Authentication failed");return data}
 async function beginAdminGoogleSignIn(){const b=$("googleAdminSignIn");b.disabled=true;$("loginError").textContent="";try{const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/admin"});if(!result.url)throw new Error("Google authorization URL was not returned");location.assign(result.url)}catch(e){$("loginError").textContent=e.message;b.disabled=false}}
-async function verifyAdminSession(){try{const r=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error("Could not verify sign-in session");const session=await r.json();if(!session?.user?.email) return;await api("/api/admin/merchants?status=pending");await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden")}catch(e){$("loginError").textContent=e.message}}
+async function verifyAdminSession(){try{const r=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw new Error("Could not verify sign-in session");const session=await r.json();if(!session?.user?.email) return;await api("/api/admin/merchants?status=pending");await Promise.all([load(),loadApplications(),loadVerification(),loadOverview(),loadAudit(),loadHealth()]);$("login").classList.add("hidden");$("app").classList.remove("hidden");document.querySelector(".admin-shell")?.classList.add("admin-authenticated");$("disconnect").classList.remove("hidden");window.scrollTo({top:0,left:0,behavior:"instant"});}catch(e){$("loginError").textContent=e.message}}
 
 
 let caseStatus="open";
@@ -325,6 +353,7 @@ $("copyKey").addEventListener("click",async()=>{try{await navigator.clipboard.wr
 (()=> {
  const root=document.querySelector(".admin-shell"),side=document.getElementById("adminSidebar"),scrim=document.getElementById("adminDrawerScrim"),menu=document.getElementById("adminMobileMenu");
  const close=()=>{side?.classList.remove("drawer-open");scrim?.classList.remove("open");menu?.setAttribute("aria-expanded","false")};
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")close()});
  menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);menu.setAttribute("aria-expanded",String(open))});
  scrim?.addEventListener("click",close);
  document.querySelectorAll("[data-admin-nav]").forEach(a=>a.addEventListener("click",()=>{close();document.querySelectorAll("[data-admin-nav]").forEach(x=>x.classList.toggle("active",x===a))}));

@@ -186,7 +186,8 @@ test("admin API requires a verified session and exact configured email allowlist
   assert.match(source, /session\?\.user\?\.emailVerified !== true/);
   assert.match(source, /email !== allowedEmail/);
   assert.match(source, /adminAuth\.ok/);
-  assert.doesNotMatch(source, /x-admin-token/);
+  assert.match(source, /providerId='google'/);
+  assert.doesNotMatch(source, /ADMIN_API_TOKEN/);
 });
 
 test("admin merchant actions validate status transitions and audit changes", () => {

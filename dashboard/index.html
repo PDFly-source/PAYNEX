@@ -353,10 +353,21 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    if(!response.ok)return;
    const session=await response.json();
    if(session?.user?.email){
-    await api("/api/v1/summary");
-    await enterDashboard();
+    try{
+     await api("/api/v1/summary");
+     await enterDashboard();
+    }catch(authError){
+     const message=String(authError?.message||"");
+     if(/unauthori[sz]ed|401/i.test(message)){
+      error("loginError","Google sign-in succeeded for "+session.user.email+", but this email does not have an active PAYNEX merchant account yet. Your login is safe; merchant onboarding/activation is required before the dashboard can open.");
+     }else{
+      error("loginError","Google sign-in succeeded, but the merchant dashboard could not load: "+(message||"Please try again."));
+     }
+    }
    }
-  }catch{}
+  }catch{
+   error("loginError","Could not verify your PAYNEX session. Please refresh and try again.");
+  }
  }
  $("connect").addEventListener("click",connect);
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});

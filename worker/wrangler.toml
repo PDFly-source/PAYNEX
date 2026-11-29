@@ -13,10 +13,10 @@ database_id = "f62b795a-eda0-4827-9d5d-37baea1ac212"
 
 [vars]
 APP_ENV = "production"
-CORS_ORIGIN = "https://pdfly-source.github.io"
-PAYTM_ENABLED = "false"
+CORS_ORIGIN = "https://pdfly-source.github.io" # GitHub Pages merchant dashboard origin
+PAYTM_ENABLED = "false" # Enable only after Paytm onboarding and staging credentials
 PAYTM_ENVIRONMENT = "staging"
-PAYTM_OWNER_MERCHANT_ID = ""
+PAYTM_OWNER_MERCHANT_ID = "" # Restricts Paytm PG to PAYNEX-owned subscriptions only
 
 [triggers]
 crons = ["* * * * *"]
@@ -25,6 +25,10 @@ crons = ["* * * * *"]
 # dashboard while keeping a separate Worker name and isolated D1 database.
 [env.staging]
 name = "paynex-api-v2-staging"
+
+[env.staging.assets]
+directory = "../dashboard"
+binding = "ASSETS"
 
 [env.staging.vars]
 APP_ENV = "staging"

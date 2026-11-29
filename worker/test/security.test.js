@@ -406,7 +406,7 @@ test("gateway application admin queue is protected and decisions create only pen
 
 test("admin overview, health and audit endpoints are protected and return authoritative read-only data", () => {
   for (const route of ["/api/admin/overview", "/api/admin/health", "/api/admin/audit"]) {
-    assert.match(source, new RegExp('url\\.pathname === "' + route.replaceAll("/", "\\\\/") + '"'));
+    assert.ok(source.includes('url.pathname === "' + route + '"'), "missing protected admin route " + route);
   }
   assert.match(source, /applications_pending/);
   assert.match(source, /active_api_keys/);

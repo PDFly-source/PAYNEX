@@ -135,6 +135,20 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
    <div class="analytics-grid">
     <article class="card">
+     <div class="metric-label">Merchant UPI address manager</div>
+     <label class="metric-label" for="powerUpiId">Your merchant UPI ID</label><input class="field" id="powerUpiId" maxlength="256" placeholder="business@bank" style="width:100%;margin:8px 0">
+     <label class="metric-label" for="powerUpiType">UPI account type</label><select class="field" id="powerUpiType" style="width:100%;margin:8px 0"><option value="business">Business UPI account</option><option value="personal">Personal UPI account · private testing only</option></select>
+     <button class="btn primary" id="powerSaveUpi">Save UPI profile</button><div id="powerUpiStatus" class="muted" style="margin-top:10px">Connect to load your UPI profile.</div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Direct-to-Merchant readiness</div>
+     <p class="muted">PAYNEX creates the UPI intent and QR. The customer authorises payment inside their UPI app. Funds go directly to your bank account.</p>
+     <div id="powerUpiEligibility" class="notice">Public Direct UPI is disabled until business UPI ownership is approved by the PAYNEX administrator.</div>
+     <p class="muted">Changing the UPI ID resets ownership approval. Personal UPI profiles are not eligible for public merchant checkout.</p>
+    </article>
+   </div>
+   <div class="analytics-grid">
+    <article class="card">
      <div class="metric-label">Merchant-owned provider connection</div>
      <select class="field" id="powerProviderRail"><option value="upi_api">UPI API</option><option value="gateway">Card / NetBanking Gateway</option></select>
      <input class="field" id="powerProviderCode" placeholder="Provider code (e.g. smepay, razorpay)">
@@ -354,9 +368,9 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  }
  async function refreshPowerSuite(){
   const tasks=await Promise.allSettled([
-   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing"),api("/api/v1/ledger/journals")
+   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing"),api("/api/v1/ledger/journals"),api("/api/v1/merchant/upi")
   ]);
-  const [orders,attempts,providers,rules,recon,billing,ledger]=tasks;
+  const [orders,attempts,providers,rules,recon,billing,ledger,upi]=tasks;
   if(orders.status==="fulfilled"){
    const rows=orders.value.orders||[];
    $("powerOrders").innerHTML=rows.length?rows.slice(0,12).map(o=>'<div class="currency-row"><div><strong>'+esc(o.order_number)+'</strong><br><small class="muted">'+money(o.amount_minor,o.currency)+' · '+esc(o.status)+'</small></div>'+(["created","awaiting_payment"].includes(o.status)?'<button class="btn" data-start-order="'+esc(o.id)+'">Start payment</button>':'')+'</div>').join(""):'<div class="empty">No orders yet.</div>';
@@ -388,6 +402,13 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   else $("powerReconBatches").innerHTML='<div class="empty">'+esc(recon.reason.message)+'</div>';
   if(billing.status==="fulfilled"){const p=billing.value.profile||{};$("powerBilling").innerHTML='<div class="currency-row"><span>Billing mode</span><strong>'+esc(p.billing_mode||"transaction_fee")+'</strong></div><div class="currency-row"><span>Fee rate</span><strong>'+((Number(p.fee_basis_points??100)/100).toFixed(2))+'%</strong></div><div class="currency-row"><span>Grace period</span><strong>'+fmt(p.grace_days??7)+' days</strong></div><div class="currency-row"><span>Own business exempt</span><strong>'+(p.own_business_exempt?'Yes':'No')+'</strong></div>'+((billing.value.invoices||[]).map(i=>'<div class="currency-row"><div><strong>'+esc(i.invoice_number)+'</strong><br><small class="muted">'+esc(i.period_start)+' – '+esc(i.period_end)+'</small></div><strong>'+money(i.total_minor,i.currency)+'</strong></div>').join("")||'<div class="empty">No SaaS invoices issued yet.</div>');}
   else $("powerBilling").innerHTML='<div class="empty">'+esc(billing.reason.message)+'</div>';
+  if(upi.status==="fulfilled"){
+   const profile=upi.value;
+   if(document.activeElement!==$("powerUpiId")) $("powerUpiId").value=profile.upi_id||"";
+   if(document.activeElement!==$("powerUpiType")) $("powerUpiType").value=profile.account_type||"personal";
+   $("powerUpiStatus").textContent=profile.ownership_verified?"Business UPI ownership approved. Public Direct UPI is eligible.":"UPI profile saved; ownership review is "+(profile.account_type==="business"?"pending":"not applicable to personal UPI");
+   $("powerUpiEligibility").textContent=profile.public_collection_eligible?"Approved business UPI profile · public Direct UPI eligible":"Public Direct UPI remains disabled until business UPI ownership is approved.";
+  }else $("powerUpiStatus").textContent="UPI profile unavailable: "+(upi.reason?.message||"migration or API unavailable");
   const journals=ledger.status==="fulfilled"?(ledger.value.journals||[]):[];
   $("powerLedger").innerHTML=journals.length?journals.map(j=>'<div class="currency-row"><div><strong>'+esc(j.transaction_id)+'</strong><br><small class="muted">'+esc(j.evidence_type)+' · '+esc(j.posted_at)+'</small></div><div style="text-align:right"><strong>'+money(j.total_minor,j.currency)+'</strong><br><button class="btn" data-ledger-detail="'+esc(j.id)+'">View entries</button></div></div>').join(""):'<div class="empty">No verified receipts have been posted to the ledger yet.</div>';
   if(ledger.status!=="fulfilled") $("powerLedger").innerHTML='<div class="empty">Ledger is unavailable until the V2 ledger migration is deployed.</div>';
@@ -399,6 +420,15 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   const payload={amount_minor:Math.round(amount*100),currency:"INR",customer_name:$("powerOrderName").value.trim(),customer_email:$("powerOrderEmail").value.trim(),description:$("powerOrderDescription").value.trim()};
   try{const result=await api("/api/v1/orders",{method:"POST",body:JSON.stringify(payload)});$("powerOrderResult").textContent="Order created · "+result.id+" · "+money(result.amount_minor,result.currency);$("powerOrderResult").classList.remove("hidden");$("powerOrderAmount").value="";await refreshPowerSuite();}
   catch(e){powerError("powerOrderError",e.message);}
+ }
+ async function savePowerUpi(){
+  powerError("powerUpiStatus","");
+  const upi_id=$("powerUpiId").value.trim(),account_type=$("powerUpiType").value;
+  if(!upi_id){$("powerUpiStatus").textContent="Enter your merchant UPI ID.";return;}
+  const button=$("powerSaveUpi");button.disabled=true;
+  try{const result=await api("/api/v1/merchant/upi",{method:"POST",body:JSON.stringify({upi_id,account_type})});$("powerUpiStatus").textContent=result.message||"UPI profile saved. Ownership approval is still required for public collection.";await refreshPowerSuite();}
+  catch(e){$("powerUpiStatus").textContent=e.message;}
+  finally{button.disabled=false;}
  }
  async function addPowerProvider(){
   powerError("powerProviderError","");let credentials={},public_config={};
@@ -433,6 +463,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);
  $("powerAddProvider").addEventListener("click",addPowerProvider);
+ $("powerSaveUpi").addEventListener("click",savePowerUpi);
  $("powerSaveRule").addEventListener("click",savePowerRule);
  $("powerImportStatement").addEventListener("click",importPowerStatement);
  $("connect").addEventListener("click",connect);

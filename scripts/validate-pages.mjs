@@ -6,7 +6,9 @@ const root = process.cwd();
 const pages = [
   "docs/index.html",
   "docs/dashboard/index.html",
-  "docs/docs/index.html"
+  "docs/docs/index.html",
+  "docs/admin/index.html",
+  "docs/merchant/index.html"
 ];
 const failures = [];
 for (const relative of pages) {
@@ -29,7 +31,7 @@ for (const relative of pages) {
   }
 }
 const landing = fs.readFileSync(path.join(root, "docs/index.html"), "utf8");
-for (const expected of ["menuToggle", "mobilePanel", "/health", "./dashboard/", "./docs/"]) {
+for (const expected of ["menuToggle", "mobilePanel", "/health", "./dashboard/", "./docs/", "./admin/", "./merchant/"]) {
   if (!landing.includes(expected)) failures.push(`Public website missing expected feature: ${expected}`);
 }
 const dashboard = fs.readFileSync(path.join(root, "docs/dashboard/index.html"), "utf8");
@@ -38,6 +40,14 @@ for (const expected of ["API_ORIGIN", "toggleKey", 'id="transactions"', 'id="pay
 }
 if (/localStorage|sessionStorage/.test(dashboard)) failures.push("Merchant dashboard must not persist API keys in browser storage");
 if (!dashboard.includes('$("logout").addEventListener')) failures.push("Merchant dashboard missing disconnect handler");
+const admin = fs.readFileSync(path.join(root, "docs/admin/index.html"), "utf8");
+for (const expected of ["ADMIN CONTROL", "Approve + issue key", "paynex-api-v2-staging.sbn50088.workers.dev/admin"]) {
+  if (!admin.includes(expected)) failures.push(`Admin portal missing expected feature: ${expected}`);
+}
+const merchantPortal = fs.readFileSync(path.join(root, "docs/merchant/index.html"), "utf8");
+for (const expected of ["PAYNEX Merchant", "API_ORIGIN", "paynex-api-v2-staging.sbn50088.workers.dev"]) {
+  if (!merchantPortal.includes(expected)) failures.push(`Merchant portal missing expected feature: ${expected}`);
+}
 const docs = fs.readFileSync(path.join(root, "docs/docs/index.html"), "utf8");
 if (!docs.includes("pending until authorised provider confirmation")) failures.push("API docs missing provider-confirmation safety notice");
 if (failures.length) {

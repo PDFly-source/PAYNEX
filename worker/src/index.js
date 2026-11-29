@@ -795,7 +795,8 @@ export default {
           const start = String(body.period_start||"");
           const end = String(body.period_end||"");
           const dueDays = Number(body.due_days ?? 7);
-          if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(start) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(end) || start>end || !Number.isInteger(dueDays) || dueDays<1 || dueDays>60) return json({error:"Provide valid YYYY-MM-DD period dates and due_days from 1 to 60"},400,origin);
+          const validBillingDate=value=>{if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;const parsed=new Date(value+"T00:00:00.000Z");return !Number.isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===value;};
+          if (!validBillingDate(start) || !validBillingDate(end) || start>end || !Number.isInteger(dueDays) || dueDays<1 || dueDays>60) return json({error:"Provide valid YYYY-MM-DD period dates and due_days from 1 to 60"},400,origin);
           const generated=await generateCommissionInvoices(env,start,end,dueDays);
           return json({generated:generated.length,invoices:generated,note:"Invoices record PAYNEX software fees separately; no customer payment or merchant settlement was altered."},200,origin);
         }
@@ -810,9 +811,11 @@ export default {
           if(!invoice || !["open","paid"].includes(invoice.status)) return json({error:"Invoice not found or void"},409,origin);
           if(invoice.status==="paid" && invoice.paid_reference!==reference) return json({error:"Invoice is already recorded as paid with a different reference"},409,origin);
           if(invoice.status==="open"){
-            const changed=await env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId).run();
-            if(!changed.meta?.changes) return json({error:"Invoice status changed; refresh and retry"},409,origin);
-            await env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId).run();
+            const changed=await env.DB.batch([
+              env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId),
+              env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId)
+            ]);
+            if(changed[0]?.meta?.changes!==1) return json({error:"Invoice status changed; refresh and retry"},409,origin);
           }
           await appendBillingJournal(env,"invoice-payment:"+invoiceId,invoice.merchant_id,invoice.currency,[
             {account_code:"cash_clearing",debit_minor:invoice.subtotal_minor,credit_minor:0},

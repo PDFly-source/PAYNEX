@@ -1148,7 +1148,7 @@ export default {
           offset = chooseUniquePaiseOffset({ occupiedOffsets:(occupiedRows.results||[]).map(x=>x.offset_paise),maxOffsetPaise:Number(preferences.max_offset_paise||3) });
           if (offset === null) return json({ error:"No unique-paise amount is currently available for this base amount. Retry later or disable the optional offset.", code:"UNIQUE_PAISE_CAPACITY" },409,origin);
           try {
-            await env.DB.prepare("INSERT INTO merchant_unique_paise_slots (merchant_id,base_amount_minor,offset_paise,transaction_id,expires_at) VALUES (?,?,?,?,datetime('now','+15 minutes'))").bind(row.merchant_id,row.amount_minor,offset,transactionId).run();
+            await env.DB.prepare("INSERT INTO merchant_unique_paise_slots (merchant_id,base_amount_minor,offset_paise,transaction_id,expires_at) VALUES (?,?,?,?,datetime('now','+30 minutes'))").bind(row.merchant_id,row.amount_minor,offset,transactionId).run();
           } catch {
             return json({ error:"A concurrent checkout reserved this unique-paise amount. Retry safely.",code:"UNIQUE_PAISE_RACE" },409,origin);
           }
@@ -1214,7 +1214,7 @@ export default {
           },
           cancel() { closed = true; }
         });
-        return new Response(stream,{status:200,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no","access-control-allow-origin":origin,"vary":"Origin"}});
+        return new Response(stream,{status:200,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive","x-accel-buffering":"no","referrer-policy":"no-referrer","access-control-allow-origin":origin,"vary":"Origin"}});
       }
       if (request.method === "GET" && url.pathname === "/api/v1/merchant/checkout-preferences") {
         const merchantId = await authenticate(request,env);

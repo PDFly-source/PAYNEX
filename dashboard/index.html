@@ -115,6 +115,59 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    </div>
    <article class="card section"><div class="metric-label">Transaction status breakdown</div><div id="breakdown" class="currency-row"><span class="muted">No data.</span></div></article>
   </section>
+
+  <section class="section" id="paynexPowerSuite">
+   <div class="section-head"><h2>PAYNEX Power Suite · 10-system controls</h2><button class="btn" id="powerRefresh">↻ Refresh suite</button></div>
+   <p class="muted">Merchant-scoped controls for orders, payment rails, routing, reconciliation and separate PAYNEX SaaS billing. Provider connections remain pending until approved.</p>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Create an order</div>
+     <input class="field" id="powerOrderAmount" type="number" min="1" step="0.01" placeholder="Amount in INR">
+     <input class="field" id="powerOrderName" placeholder="Customer name (optional)">
+     <input class="field" id="powerOrderEmail" type="email" placeholder="Customer email (optional)">
+     <input class="field" id="powerOrderDescription" placeholder="Order description">
+     <button class="btn primary" id="powerCreateOrder">Create order</button>
+     <div class="error" id="powerOrderError"></div><div id="powerOrderResult" class="notice hidden"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Payment attempts</div><div id="powerAttempts"><div class="empty">Connect to load attempts.</div></div>
+    </article>
+   </div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Merchant-owned provider connection</div>
+     <select class="field" id="powerProviderRail"><option value="upi_api">UPI API</option><option value="gateway">Card / NetBanking Gateway</option></select>
+     <input class="field" id="powerProviderCode" placeholder="Provider code (e.g. smepay, razorpay)">
+     <select class="field" id="powerProviderEnv"><option value="test">Test environment</option><option value="live">Live (approval required)</option></select>
+     <textarea class="field" id="powerProviderCredentials" rows="3" placeholder='Credentials JSON (server-side encrypted; never shown again)'></textarea>
+     <textarea class="field" id="powerProviderConfig" rows="2" placeholder='Public configuration JSON (no secrets)'></textarea>
+     <button class="btn primary" id="powerAddProvider">Save provider connection</button>
+     <div class="error" id="powerProviderError"></div><div id="powerProviders"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Smart routing rule</div>
+     <input class="field" id="powerRuleMin" type="number" min="0" step="0.01" placeholder="Minimum amount ₹ (optional)">
+     <input class="field" id="powerRuleMax" type="number" min="0" step="0.01" placeholder="Maximum amount ₹ (optional)">
+     <select class="field" id="powerRuleRails" multiple size="3" aria-label="Allowed payment rails"><option value="upi_api">UPI API</option><option value="gateway">Gateway</option><option value="direct_upi">Direct UPI</option></select>
+     <select class="field" id="powerRuleFee"><option value="merchant_absorbs">Merchant absorbs fee</option><option value="customer_pays">Customer pays (subject to provider/rules)</option><option value="disabled">No convenience fee</option></select>
+     <button class="btn primary" id="powerSaveRule">Save routing rule</button>
+     <div class="error" id="powerRuleError"></div><div id="powerRules"></div>
+    </article>
+   </div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Bank statement reconciliation</div>
+     <p class="muted">CSV columns: external_reference, amount_minor, currency, posted_at. Exact matches only; this does not prove a new payment.</p>
+     <input class="field" id="powerStatementFile" type="file" accept=".csv,text/csv">
+     <button class="btn primary" id="powerImportStatement">Import CSV</button>
+     <div class="error" id="powerReconError"></div><div id="powerReconBatches"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">PAYNEX SaaS billing</div><div id="powerBilling"><div class="empty">Connect to load billing profile.</div></div>
+    </article>
+   </div>
+   <div class="notice">Security boundary: PAYNEX does not hold or settle customer money. A UPI intent is not payment proof. Only an authorised provider confirmation or a merchant's checked bank statement may be used to record a payment.</div>
+  </section>
   <div class="notice">Payment safety: a UPI intent, redirect, screenshot, or client-side callback is not payment confirmation. Only authorised provider-side verification can mark a transaction verified. Revenue figures are separated by currency and are not combined.</div>
  </main>
 </div>
@@ -279,6 +332,61 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   $("currencies").innerHTML=(a.verified_by_currency||[]).length?a.verified_by_currency.map(c=>'<div class="currency-row"><span><strong>'+esc(c.currency)+'</strong><br><small class="muted">'+fmt(c.verified_count)+' verified</small></span><strong>'+fmt(c.verified_volume_minor)+'</strong></div>').join(""):'<div class="empty">No verified revenue yet.</div>';
   $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
  }
+
+ function powerError(id,message){error(id,message||"");}
+ function parseStatementCSV(text){
+  const rows=[];let row=[],field="",quoted=false;
+  for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){field+='"';i++;}else quoted=!quoted;}else if(ch===","&&!quoted){row.push(field);field="";}else if((ch==="\\n"||ch==="\\r")&&!quoted){if(ch==="\\r"&&text[i+1]==="\\n")i++;row.push(field);if(row.some(x=>x.trim()))rows.push(row);row=[];field="";}else field+=ch;}
+  row.push(field);if(row.some(x=>x.trim()))rows.push(row);
+  if(rows.length<2)throw new Error("CSV must include a header and at least one data row.");
+  const headers=rows.shift().map(x=>x.trim().toLowerCase());
+  const required=["external_reference","amount_minor","currency"];
+  for(const key of required)if(!headers.includes(key))throw new Error("Missing CSV column: "+key);
+  return rows.slice(0,500).map(cols=>{const item={};headers.forEach((h,i)=>item[h]=(cols[i]||"").trim());const amount=Number(item.amount_minor);if(!item.external_reference||!Number.isSafeInteger(amount)||amount<1)throw new Error("Each row needs a reference and positive integer amount_minor (paise).");return {external_reference:item.external_reference,amount_minor:amount,currency:(item.currency||"INR").toUpperCase(),posted_at:item.posted_at||""};});
+ }
+ async function refreshPowerSuite(){
+  const tasks=await Promise.allSettled([
+   api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing")
+  ]);
+  const [attempts,providers,rules,recon,billing]=tasks;
+  if(attempts.status==="fulfilled")$("powerAttempts").innerHTML=(attempts.value.attempts||[]).length?(attempts.value.attempts||[]).map(a=>'<div class="currency-row"><div><strong>'+esc(a.rail_type)+' · '+esc(a.status)+'</strong><br><small class="muted">'+esc(a.id)+' · '+money(a.amount_minor,a.currency)+'</small></div><span class="status '+esc(a.status)+'">'+esc(a.status)+'</span></div>').join(""):'<div class="empty">No payment attempts yet.</div>';
+  else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
+  if(providers.status==="fulfilled")$("powerProviders").innerHTML=(providers.value.connections||[]).map(p=>'<div class="currency-row"><div><strong>'+esc(p.provider_code)+' · '+esc(p.rail_type)+'</strong><br><small class="muted">'+esc(p.environment)+' · credentials '+(p.credentials_configured?'saved':'not saved')+'</small></div><span class="status">'+esc(p.status)+'</span></div>').join("")||'<div class="empty">No provider connections.</div>';
+  else $("powerProviders").innerHTML='<div class="empty">'+esc(providers.reason.message)+'</div>';
+  if(rules.status==="fulfilled")$("powerRules").innerHTML=(rules.value.rules||[]).map(r=>'<div class="currency-row"><div><strong>Priority '+fmt(r.priority)+' · '+esc(r.currency)+'</strong><br><small class="muted">'+esc(r.allowed_rails_json)+' · '+esc(r.fee_mode)+'</small></div><span class="status">'+(r.enabled?'enabled':'disabled')+'</span></div>').join("")||'<div class="empty">No routing rules.</div>';
+  else $("powerRules").innerHTML='<div class="empty">'+esc(rules.reason.message)+'</div>';
+  if(recon.status==="fulfilled")$("powerReconBatches").innerHTML=(recon.value.batches||[]).map(b=>'<div class="currency-row"><div><strong>'+esc(b.file_name||b.source_type)+'</strong><br><small class="muted">'+fmt(b.matched_rows)+' matched · '+fmt(b.unmatched_rows)+' review</small></div><span class="status">'+esc(b.status)+'</span></div>').join("")||'<div class="empty">No statement imports yet.</div>';
+  else $("powerReconBatches").innerHTML='<div class="empty">'+esc(recon.reason.message)+'</div>';
+  if(billing.status==="fulfilled"){const p=billing.value.profile||{};$("powerBilling").innerHTML='<div class="currency-row"><span>Billing mode</span><strong>'+esc(p.billing_mode||"transaction_fee")+'</strong></div><div class="currency-row"><span>Fee rate</span><strong>'+((Number(p.fee_basis_points??100)/100).toFixed(2))+'%</strong></div><div class="currency-row"><span>Grace period</span><strong>'+fmt(p.grace_days??7)+' days</strong></div><div class="currency-row"><span>Own business exempt</span><strong>'+(p.own_business_exempt?'Yes':'No')+'</strong></div>'+((billing.value.invoices||[]).map(i=>'<div class="currency-row"><div><strong>'+esc(i.invoice_number)+'</strong><br><small class="muted">'+esc(i.period_start)+' – '+esc(i.period_end)+'</small></div><strong>'+money(i.total_minor,i.currency)+'</strong></div>').join("")||'<div class="empty">No SaaS invoices issued yet.</div>');}
+  else $("powerBilling").innerHTML='<div class="empty">'+esc(billing.reason.message)+'</div>';
+ }
+ async function createPowerOrder(){
+  powerError("powerOrderError","");$("powerOrderResult").classList.add("hidden");
+  const amount=Number($("powerOrderAmount").value);if(!Number.isFinite(amount)||amount<=0){powerError("powerOrderError","Enter a valid order amount.");return;}
+  const payload={amount_minor:Math.round(amount*100),currency:"INR",customer_name:$("powerOrderName").value.trim(),customer_email:$("powerOrderEmail").value.trim(),description:$("powerOrderDescription").value.trim()};
+  try{const result=await api("/api/v1/orders",{method:"POST",body:JSON.stringify(payload)});$("powerOrderResult").textContent="Order created · "+result.id+" · "+money(result.amount_minor,result.currency);$("powerOrderResult").classList.remove("hidden");$("powerOrderAmount").value="";await refreshPowerSuite();}
+  catch(e){powerError("powerOrderError",e.message);}
+ }
+ async function addPowerProvider(){
+  powerError("powerProviderError","");let credentials={},public_config={};
+  try{credentials=$("powerProviderCredentials").value.trim()?JSON.parse($("powerProviderCredentials").value):{};public_config=$("powerProviderConfig").value.trim()?JSON.parse($("powerProviderConfig").value):{};if(!credentials||Array.isArray(credentials)||typeof credentials!=="object"||!public_config||Array.isArray(public_config)||typeof public_config!=="object")throw new Error("Both fields must contain JSON objects.");}
+  catch(e){powerError("powerProviderError",e.message);return;}
+  try{await api("/api/v1/provider-connections",{method:"POST",body:JSON.stringify({provider_code:$("powerProviderCode").value.trim(),rail_type:$("powerProviderRail").value,environment:$("powerProviderEnv").value,credentials,public_config})});$("powerProviderCredentials").value="";$("powerProviderConfig").value="";await refreshPowerSuite();powerError("powerProviderError","Saved for review. This does not activate a live gateway.");}
+  catch(e){powerError("powerProviderError",e.message);}
+ }
+ async function savePowerRule(){
+  powerError("powerRuleError","");const rails=[...$("powerRuleRails").selectedOptions].map(o=>o.value);if(!rails.length){powerError("powerRuleError","Choose at least one rail.");return;}
+  const min=$("powerRuleMin").value,max=$("powerRuleMax").value;
+  const payload={allowed_rails:rails,currency:"INR",fee_mode:$("powerRuleFee").value,priority:100};
+  if(min!=="")payload.min_amount_minor=Math.round(Number(min)*100);if(max!=="")payload.max_amount_minor=Math.round(Number(max)*100);
+  try{await api("/api/v1/routing-rules",{method:"POST",body:JSON.stringify(payload)});await refreshPowerSuite();powerError("powerRuleError","Routing rule saved. It selects only already-approved live rails.");}
+  catch(e){powerError("powerRuleError",e.message);}
+ }
+ async function importPowerStatement(){
+  powerError("powerReconError","");const file=$("powerStatementFile").files?.[0];if(!file){powerError("powerReconError","Choose a CSV statement file.");return;}
+  try{const rows=parseStatementCSV(await file.text());const result=await api("/api/v1/reconciliation/rows",{method:"POST",body:JSON.stringify({file_name:file.name,rows})});powerError("powerReconError","Imported "+result.total_rows+" rows · "+result.matched_rows+" exact matches · "+result.unmatched_rows+" need review.");$("powerStatementFile").value="";await refreshPowerSuite();}
+  catch(e){powerError("powerReconError",e.message);}
+ }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
  async function connect(){
   apiKey=$("apiKey").value.trim();
@@ -288,6 +396,11 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   catch(e){apiKey="";error("loginError",e.message)}
   finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
  }
+ $("powerRefresh").addEventListener("click",refreshPowerSuite);
+ $("powerCreateOrder").addEventListener("click",createPowerOrder);
+ $("powerAddProvider").addEventListener("click",addPowerProvider);
+ $("powerSaveRule").addEventListener("click",savePowerRule);
+ $("powerImportStatement").addEventListener("click",importPowerStatement);
  $("connect").addEventListener("click",connect);
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
  $("logout").addEventListener("click",()=>{apiKey="";offset=0;$("app").classList.add("hidden");$("login").classList.remove("hidden");$("logout").disabled=true;$("apiKey").value="";$("healthText").textContent="Disconnected";});

@@ -784,6 +784,28 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'refund',?,?)").bind(makeId(),refund.merchant_id,"refund."+action,refundId,JSON.stringify({reason:reason || null})).run();
           return json({id:refundId,status:next,provider_execution_required:action==="approve"},200,origin);
         }
+        if (request.method === "GET" && url.pathname === "/api/admin/billing/journal/verify") {
+          const entries=await env.DB.prepare("SELECT id,event_key,previous_hash,entry_hash,payload_json FROM billing_journal_entries ORDER BY created_at,id LIMIT 10001").all();
+          const rows=entries.results||[];
+          if(rows.length>10000) return json({verified:false,complete:false,entry_count:rows.length,error:"Journal exceeds the online verification limit; run an offline full-chain audit."},413,origin);
+          const lineRows=await env.DB.prepare("SELECT entry_id,SUM(debit_minor) AS debits,SUM(credit_minor) AS credits FROM billing_journal_lines GROUP BY entry_id").all();
+          const totals=new Map((lineRows.results||[]).map(x=>[x.entry_id,x]));
+          const byPrevious=new Map(rows.map(x=>[x.previous_hash,x]));
+          let cursor="0000000000000000000000000000000000000000000000000000000000000000";
+          let verifiedCount=0,valid=true,reason=null;
+          while(byPrevious.has(cursor)){
+            const entry=byPrevious.get(cursor);
+            const expected=await sha256(cursor+"."+entry.payload_json);
+            const amounts=totals.get(entry.id);
+            if(expected!==entry.entry_hash){valid=false;reason="hash_mismatch";break}
+            if(!amounts || Number(amounts.debits)!==Number(amounts.credits) || Number(amounts.debits)<1){valid=false;reason="unbalanced_or_missing_lines";break}
+            cursor=entry.entry_hash;verifiedCount++;
+          }
+          if(valid && verifiedCount!==rows.length){valid=false;reason="disconnected_or_forked_chain"}
+          const state=await env.DB.prepare("SELECT last_hash FROM billing_journal_state WHERE id=1").first();
+          if(valid && state?.last_hash!==cursor){valid=false;reason="chain_head_mismatch"}
+          return json({verified:valid,complete:true,entry_count:rows.length,verified_entries:verifiedCount,chain_head:cursor,reason},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/billing/invoices") {
           const status = url.searchParams.get("status");
           if (status && !["open","paid","void"].includes(status)) return json({error:"Invalid invoice status"},400,origin);

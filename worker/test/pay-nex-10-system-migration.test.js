@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const sql = await readFile(new URL("../migrations/0009_pay-nex-10-system-foundation.sql", import.meta.url), "utf8");
+const sql = await readFile(new URL("../migrations/0018_pay-nex-10-system-foundation.sql", import.meta.url), "utf8");
 
-test("PAYNEX 0009 migration is additive and does not destroy existing data", () => {
+test("PAYNEX 0018 migration is additive and does not destroy existing data", () => {
   assert.match(sql, /CREATE TABLE IF NOT EXISTS merchant_payment_provider_connections/i);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS payment_routing_rules/i);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS orders/i);

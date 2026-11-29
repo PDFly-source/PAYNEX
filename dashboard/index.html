@@ -328,19 +328,22 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  }
  async function googleSignIn(){
   error("loginError","");
+  $("googleSignIn").disabled=true;
   try{
-   await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/"});
-   // Better Auth responds with a provider authorization URL for browser redirect.
-   const response=await fetch("/api/auth/get-session",{credentials:"same-origin"});
-   if(response.ok)await enterDashboard();
-  }catch(e){error("loginError",e.message)}
+   const result=await authRequest("sign-in/social",{provider:"google",callbackURL:location.origin+"/"});
+   if(!result.url)throw new Error("Google authorization URL was not returned.");
+   location.assign(result.url);
+  }catch(e){error("loginError",e.message);$("googleSignIn").disabled=false}
  }
  async function checkExistingSession(){
   try{
    const response=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});
    if(!response.ok)return;
    const session=await response.json();
-   if(session?.user?.email)await enterDashboard();
+   if(session?.user?.email){
+    await api("/api/v1/summary");
+    await enterDashboard();
+   }
   }catch{}
  }
  $("connect").addEventListener("click",connect);

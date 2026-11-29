@@ -1320,7 +1320,7 @@ export default {
             const rail=["upi_api","gateway","direct_upi"].find(x=>available.includes(x));
             if(rail) selected={rail,ruleId:null,feeMode:"merchant_absorbs"};
           }
-          if(!selected) return json({error:"No live payment rail is configured for this merchant. Add an approved provider connection or merchant UPI ID."},409,origin);
+          if(!selected) return json({error:"No implemented live adapter or approved business UPI profile is available. Provider connection records alone do not activate payment rails."},409,origin);
           const id=makeId();
           const provider=eligibleConnections.find(x=>x.rail_type===selected.rail)?.provider_code || null;
           let upiIntent=null;

@@ -23,7 +23,8 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  <div class="eyebrow">PAYNEX ACCOUNT ACCESS</div><h2>Welcome to PAYNEX</h2>
  <p>Sign in with Google or your verified email address. Dashboard access is available only when your verified email matches an active PAYNEX merchant account.</p>
  <button class="btn" id="googleSignIn" type="button">Continue with Google</button>
- <div id="emailAuthPanel" style="display:flex;align-items:center;gap:10px;margin:16px 0;color:var(--muted);font-size:12px"><span style="height:1px;background:var(--line);flex:1"></span>OR EMAIL<span style="height:1px;background:var(--line);flex:1"></span></div>
+ <div id="emailAuthPanel">
+ <div style="display:flex;align-items:center;gap:10px;margin:16px 0;color:var(--muted);font-size:12px"><span style="height:1px;background:var(--line);flex:1"></span>OR EMAIL<span style="height:1px;background:var(--line);flex:1"></span></div>
  <div id="authMode" class="muted" style="font-size:12px">Create an account</div>
  <label for="authName">Name</label><input class="field" id="authName" maxlength="100" autocomplete="name" placeholder="Your name">
  <label for="authEmail">Email address</label><input class="field" id="authEmail" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com">
@@ -31,6 +32,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  <button class="btn primary" id="emailAuth" type="button">Create account</button>
  <button class="btn" id="toggleAuth" type="button" style="width:100%;margin-top:8px">Already have an account? Sign in</button>
  <button class="btn" id="forgotPassword" type="button" style="width:100%;margin-top:8px">Forgot password?</button>
+ </div>
  <p id="emailAuthUnavailable" class="muted hidden">Email/password sign-in is temporarily unavailable until PAYNEX configures a verified email sender. Continue with Google for now.</p>
  <div class="error" id="loginError"></div>
  <div style="height:1px;background:var(--line);margin:18px 0"></div>

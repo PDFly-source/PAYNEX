@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS billing_invoice_items (
   invoice_id TEXT NOT NULL REFERENCES billing_invoices(id),
   commission_ledger_id TEXT NOT NULL UNIQUE REFERENCES commission_ledger(id),
   amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','credited')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_billing_invoice_items_invoice ON billing_invoice_items(invoice_id);

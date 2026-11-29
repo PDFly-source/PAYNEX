@@ -1152,10 +1152,14 @@ export default {
         return json({ transactions: rows.results || [], pagination: { total: count?.total || 0, limit, offset, has_more: offset + limit < (count?.total || 0) } }, 200, origin);
       }
       // PAYNEX 10-system API foundation (merchant-scoped; no customer-fund custody).
-      if (url.pathname.startsWith("/api/v1/") && [
+      const foundationExactRoutes = [
         "/api/v1/orders","/api/v1/payment-attempts","/api/v1/provider-connections",
         "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/rows","/api/v1/saas/billing"
-      ].includes(url.pathname)) {
+      ];
+      const foundationNestedRoute =
+        /^\/api\/v1\/payment-attempts\/[0-9a-f-]{36}\/confirm-direct-upi$/i.test(url.pathname) ||
+        /^\/api\/v1\/reconciliation\/[0-9a-f-]{36}$/i.test(url.pathname);
+      if (url.pathname.startsWith("/api/v1/") && (foundationExactRoutes.includes(url.pathname) || foundationNestedRoute)) {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
         const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};

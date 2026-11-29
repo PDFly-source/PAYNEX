@@ -6,7 +6,7 @@ Open-source, self-hosted payment collection foundation powered by Cloudflare Wor
 
 ## Architecture
 
-The current target architecture is documented in [PAYNEX 10-System Architecture](docs/PAYNEX-10-SYSTEM-ARCHITECTURE.md). Implementation progress and unverified items are tracked in [10-System Status](docs/PAYNEX-10-SYSTEM-STATUS.md). The architecture is a staged SaaS foundation, not a claim that PAYNEX is independently licensed or currently processing live payments.
+The current target architecture is documented in [PAYNEX 10-System Architecture](docs/PAYNEX-10-SYSTEM-ARCHITECTURE.md). Implementation progress and unverified items are tracked in [10-System Status](docs/PAYNEX-10-SYSTEM-STATUS.md). The architecture is a staged SaaS foundation, not a claim that PAYNEX is independently licensed or currently processing live payments. API implementation notes are in [PAYNEX 10-System API](docs/api/PAYNEX-10-SYSTEM-API.md).
 
 - GitHub: source control and deployment workflow
 - Cloudflare Workers: API runtime

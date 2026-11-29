@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker from "../src/index.js";
 
 const origin = "https://paynex-api-v2-staging.sbn50088.workers.dev";
-const configuredKey = "12345678901234567890123456789012";
+const configuredKey = "a1".repeat(32);
 
 function createDb(limit = 100) {
   let requests = 0;
@@ -58,12 +58,12 @@ test("admin secret-key login issues an HttpOnly secure session accepted by admin
 });
 
 test("admin secret-key login rejects incorrect keys and does not issue a cookie", async () => {
-  const response = await worker.fetch(loginRequest("x".repeat(40)), env(createDb()), {});
+  const response = await worker.fetch(loginRequest("0".repeat(64)), env(createDb()), {});
   assert.equal(response.status, 401);
   assert.equal(response.headers.get("set-cookie"), null);
 });
 
-test("admin secret-key login fails closed when no 32-digit Worker secret is configured", async () => {
+test("admin secret-key login fails closed when no 256-bit Worker secret (64 hex characters) is configured", async () => {
   const response = await worker.fetch(loginRequest(configuredKey), env(createDb(), { ADMIN_ACCESS_KEY: "too-short" }), {});
   assert.equal(response.status, 503);
 });

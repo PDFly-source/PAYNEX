@@ -138,7 +138,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
      <div class="metric-label">Merchant UPI address manager</div>
      <label class="metric-label" for="powerUpiId">Your merchant UPI ID</label><input class="field" id="powerUpiId" maxlength="256" placeholder="business@bank" style="width:100%;margin:8px 0">
      <label class="metric-label" for="powerUpiType">UPI account type</label><select class="field" id="powerUpiType" style="width:100%;margin:8px 0"><option value="business">Business UPI account</option><option value="personal">Personal UPI account · private testing only</option></select>
-     <button class="btn primary" id="powerSaveUpi">Save UPI profile</button><div id="powerUpiStatus" class="muted" style="margin-top:10px">Connect to load your UPI profile.</div>
+     <button class="btn primary" id="powerSaveUpi">Save UPI profile</button><div id="powerUpiStatus" class="muted" style="margin-top:10px">Connect to load your UPI profile.</div><div id="powerStaticQrPanel" class="hidden" style="margin-top:16px;text-align:center"><div class="metric-label">Your static UPI QR · customer enters amount</div><div id="powerStaticQr" style="display:inline-block;background:#fff;padding:12px;border-radius:12px;margin-top:10px;min-height:220px;min-width:220px"></div></div>
     </article>
     <article class="card">
      <div class="metric-label">Direct-to-Merchant readiness</div>
@@ -195,6 +195,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
 </div>
 <div class="footer">PAYNEX · Secure merchant workspace · API key is held in memory only</div>
 </div>
+<script src="/vendor/qrcode.min.js"></script>
 <script>
 (()=> {
  let apiKey="",offset=0,totalRows=0,limit=25;
@@ -408,6 +409,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    if(document.activeElement!==$("powerUpiType")) $("powerUpiType").value=profile.account_type||"personal";
    $("powerUpiStatus").textContent=profile.ownership_verified?"Business UPI ownership approved. Public Direct UPI is eligible.":"UPI profile saved; ownership review is "+(profile.account_type==="business"?"pending":"not applicable to personal UPI");
    $("powerUpiEligibility").textContent=profile.public_collection_eligible?"Approved business UPI profile · public Direct UPI eligible":"Public Direct UPI remains disabled until business UPI ownership is approved.";
+   if(profile.public_collection_eligible && profile.upi_id && window.QRCode){const staticIntent="upi://pay?pa="+encodeURIComponent(profile.upi_id)+"&pn="+encodeURIComponent(profile.business_name||"Merchant")+"&cu="+encodeURIComponent(profile.currency||"INR");$("powerStaticQr").innerHTML="";new QRCode($("powerStaticQr"),{text:staticIntent,width:220,height:220,colorDark:"#071321",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});$("powerStaticQrPanel").classList.remove("hidden");}else $("powerStaticQrPanel").classList.add("hidden");
   }else $("powerUpiStatus").textContent="UPI profile unavailable: "+(upi.reason?.message||"migration or API unavailable");
   const journals=ledger.status==="fulfilled"?(ledger.value.journals||[]):[];
   $("powerLedger").innerHTML=journals.length?journals.map(j=>'<div class="currency-row"><div><strong>'+esc(j.transaction_id)+'</strong><br><small class="muted">'+esc(j.evidence_type)+' · '+esc(j.posted_at)+'</small></div><div style="text-align:right"><strong>'+money(j.total_minor,j.currency)+'</strong><br><button class="btn" data-ledger-detail="'+esc(j.id)+'">View entries</button></div></div>').join(""):'<div class="empty">No verified receipts have been posted to the ledger yet.</div>';

@@ -221,3 +221,7 @@ Only trusted evidence can move a payment to verified. A pending/unknown attempt 
 ## 16. Implementation instruction
 
 Upgrade the existing PAYNEX repository in place. Keep existing working modules and records. Use additive migrations, versioned APIs, feature flags and backward-compatible changes. Do not merge the architecture branch, deploy a Worker, run production migrations, activate a provider or enable public live collection merely because this document is added. Every implementation increment must include tests and a truthful status update.
+
+
+### Provider adapter execution gate
+Provider connection records are configuration metadata, not executable payment rails. Phase B routing may select an external UPI API or gateway rail only when a complete adapter is registered with create-payment, fetch-status, verify-webhook and refund methods and the merchant connection is approved. Until such an adapter is implemented and tested, the registry is empty and those external rails are excluded from live routing. Direct UPI remains the only Phase A rail and still requires approved business UPI ownership for public collection.

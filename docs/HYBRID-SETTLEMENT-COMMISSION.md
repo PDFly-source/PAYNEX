@@ -26,3 +26,13 @@ If provider split is unavailable, keep payment settlement direct to the merchant
 - `GET /api/admin/commercial-settings/preview?amount_minor=...`: safe estimate only; does not create a fee, change checkout totals, or collect money.
 
 All settings changes are audited. No merchant or customer-facing payment amount is changed by these endpoints.
+
+ 
+## Phase 2 — separate merchant billing
+- Commission accrues only after an authoritative provider path marks a transaction `verified`, and only when the admin selects `separate_invoice` with a 1% or 2% rate.
+- Accrual is idempotent per transaction. The merchant's gross settlement is unchanged.
+- Admins can generate period invoices from pending commission entries, list invoices, and record an external payment reference after independently checking the bank statement.
+- Invoice payment marking is a manual admin attestation, not automatic UPI/bank verification. The UI and API state this explicitly.
+- A double-entry journal records commission receivable against fee revenue, and invoice payment against cash clearing and receivable. Entries must balance; the journal uses a SHA-256 previous-hash chain with a unique previous-hash constraint to prevent forks.
+- The staging workflow applies migrations 0013 and 0014 before deploying the staging Worker. Production is not targeted.
+- Provider split, UPI AutoPay, automatic bank reconciliation and customer convenience fees remain disabled pending provider approval and Phase 3 integration.

@@ -133,8 +133,8 @@ test("admin portal offers both Google and secret-key login without browser key s
   for (const id of ["googleAdminSignIn", "adminSecretForm", "adminSecretKey", "adminSecretSubmit"]) {
     assert.match(dashboard, new RegExp('id="' + id + '"'));
   }
-  assert.match(dashboard, //api/admin/key-login/);
-  assert.match(dashboard, //api/admin/key-logout/);
+  assert.ok(dashboard.includes("/api/admin/key-login"));
+  assert.ok(dashboard.includes("/api/admin/key-logout"));
   assert.doesNotMatch(dashboard, /localStorage\.(?:setItem|getItem).*adminSecretKey/i);
   assert.doesNotMatch(dashboard, /sessionStorage\.(?:setItem|getItem).*adminSecretKey/i);
 });

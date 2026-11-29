@@ -31,15 +31,13 @@ for (const relative of pages) {
   }
 }
 const landing = fs.readFileSync(path.join(root, "docs/index.html"), "utf8");
-for (const expected of ["menuToggle", "mobilePanel", "/health", "./dashboard/", "./docs/", "./admin/", "./merchant/"]) {
+for (const expected of ["menuToggle", "mobilePanel", "/health", "./merchant/", "./docs/", "./admin/", "./merchant/"]) {
   if (!landing.includes(expected)) failures.push(`Public website missing expected feature: ${expected}`);
 }
 const dashboard = fs.readFileSync(path.join(root, "docs/dashboard/index.html"), "utf8");
-for (const expected of ["API_ORIGIN", "toggleKey", 'id="transactions"', 'id="payment-links"', 'id="analytics"']) {
-  if (!dashboard.includes(expected)) failures.push(`Merchant dashboard missing expected feature: ${expected}`);
+for (const expected of ["Merchant Portal", "paynex-api-v2-staging.sbn50088.workers.dev/dashboard"]) {
+  if (!dashboard.includes(expected)) failures.push(`Legacy dashboard route missing secure merchant redirect: ${expected}`);
 }
-if (/localStorage|sessionStorage/.test(dashboard)) failures.push("Merchant dashboard must not persist API keys in browser storage");
-if (!dashboard.includes('$("logout").addEventListener')) failures.push("Merchant dashboard missing disconnect handler");
 const admin = fs.readFileSync(path.join(root, "docs/admin/index.html"), "utf8");
 for (const expected of ["ADMIN CONTROL", "Approve + issue key", 'location.assign(ADMIN_ORIGIN+"/admin")']) {
   if (!admin.includes(expected)) failures.push(`Admin portal missing expected feature: ${expected}`);

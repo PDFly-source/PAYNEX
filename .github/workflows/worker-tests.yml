@@ -31,3 +31,4 @@ jobs:
           npx wrangler d1 execute paynex-db --local --file=./schema.sql
           npx wrangler d1 execute paynex-db --local --file=./migrations/0009_pay-nex-10-system-foundation.sql
           npx wrangler d1 execute paynex-db --local --file=./migrations/0010_direct_upi_ownership_gate.sql
+          npx wrangler d1 execute paynex-db --local --file=./migrations/0011_v2_double_entry_ledger.sql

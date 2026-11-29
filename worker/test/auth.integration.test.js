@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import worker from "../src/index.js";
+import workerApp from "../src/index.js";
 
 const migration = await readFile(new URL("../migrations/0010_better_auth_core.sql", import.meta.url), "utf8");
 const auth = await readFile(new URL("../src/auth.js", import.meta.url), "utf8");
@@ -64,7 +64,7 @@ function adminAuthEnv(secret = "a".repeat(40)) {
 test("admin secret key login issues an HttpOnly Secure SameSite=Strict session accepted by admin routes", async () => {
   const secret = "PAYNEX-test-admin-secret-key-0123456789";
   const env = adminAuthEnv(secret);
-  const login = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
+  const login = await workerApp.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
     method: "POST",
     headers: { origin: "https://paynex-api-v2-staging.sbn50088.workers.dev", "content-type": "application/json" },
     body: JSON.stringify({ key: secret })

@@ -20,7 +20,7 @@
 - CI checks Worker JavaScript syntax, runs Node tests, and applies both new migrations to a disposable local D1 database.
 
 ## Validation
-- Latest Worker CI passed on commit f6617d95: Worker and merchant/admin dashboard JavaScript syntax checks, complete Node test suite (including public-config redaction tests), and clean local D1 schema + migrations 0009 and 0010.
+- Latest Worker CI passed on commit ca35c595: Worker and merchant/admin dashboard JavaScript syntax checks, complete Node test suite (including staging-schema compatibility tests), and clean local D1 schema + migrations 0009 and 0010.
 - GitHub Pages validation/build also passed on the same commit; PR builds do not deploy the public Pages site.
 - GitHub Pages validation/build passed for prior commits; the PR build does not deploy the public Pages site.
 

@@ -426,7 +426,7 @@ export default {
           const rows = status === "all" ? await env.DB.prepare(query).all() : await env.DB.prepare(query).bind(status).all();
           return json({ applications: rows.results || [] }, 200, origin);
         }
-        const applicationDecision = url.pathname.match(/^\\/api\\/admin\\/applications\\/([0-9a-f-]{36})\\/decision$/i);
+        const applicationDecision = url.pathname.match(/^\/api\/admin\/applications\/([0-9a-f-]{36})\/decision$/i);
         if (request.method === "POST" && applicationDecision) {
           const [, applicationId] = applicationDecision;
           const body = await request.json().catch(() => ({}));

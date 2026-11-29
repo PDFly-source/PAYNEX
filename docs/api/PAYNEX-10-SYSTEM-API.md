@@ -1,0 +1,116 @@
+# PAYNEX 10-System API — Phase 1
+
+Base URL: your deployed PAYNEX Worker URL. All merchant routes require the header x-api-key: <merchant key> (or Bearer token). Amounts are integer minor units (INR paise). All endpoints are HTTPS.
+
+## Implemented in the foundation branch
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | /api/v1/orders | Create a merchant-owned order |
+| GET | /api/v1/orders | List the authenticated merchant's orders |
+| POST | /api/v1/payment-attempts | Create an idempotent attempt using configured live rails |
+| GET | /api/v1/payment-attempts | List payment attempts |
+| POST | /api/v1/provider-connections | Save per-merchant provider connection; credentials encrypted server-side |
+| GET | /api/v1/provider-connections | List connection metadata; never returns credentials |
+| POST | /api/v1/routing-rules | Create amount/currency/rail routing rule |
+| GET | /api/v1/routing-rules | List merchant routing rules |
+| POST | /api/v1/reconciliation/rows | Import up to 500 statement rows for exact-reference matching |
+| GET | /api/v1/saas/billing | Read SaaS billing profile and invoices |
+| GET | /api/admin/merchants/:id/reviews | Admin-only review records |
+| POST | /api/admin/merchants/:id/reviews | Admin records identity/business/bank ownership review |
+
+Existing API routes remain available for payment links, offers, subscriptions, webhooks, analytics, refunds, merchant UPI and transaction listing.
+
+## Create an order
+
+    POST /api/v1/orders
+    x-api-key: pn_live_...
+    content-type: application/json
+
+    {
+      "order_number": "INV-10021",
+      "amount_minor": 159900,
+      "currency": "INR",
+      "customer_ref": "customer-42",
+      "description": "Annual membership"
+    }
+
+## Create a payment attempt
+
+    POST /api/v1/payment-attempts
+    x-api-key: pn_live_...
+    idempotency-key: order-INV-10021-attempt-1
+    content-type: application/json
+
+    { "order_id": "ORDER_UUID" }
+
+The API selects only rails that are active for that merchant in live mode. A created attempt is not a successful payment. An unresolved created, pending or unknown attempt blocks a second rail attempt.
+
+## Configure a merchant provider
+
+    POST /api/v1/provider-connections
+    x-api-key: pn_live_...
+    content-type: application/json
+
+    {
+      "provider_code": "merchant-provider",
+      "rail_type": "upi_api",
+      "environment": "test",
+      "credentials": { "api_key": "..." },
+      "public_config": {}
+    }
+
+The response is pending_review. Secret material is encrypted using the Worker's WEBHOOK_ENCRYPTION_KEY; it is never returned by the read endpoint. Live use requires an approved merchant, provider account and operator activation. Never send production secrets to a test environment.
+
+## Add a routing rule
+
+    POST /api/v1/routing-rules
+    x-api-key: pn_live_...
+    content-type: application/json
+
+    {
+      "priority": 10,
+      "min_amount_minor": 0,
+      "max_amount_minor": 500000,
+      "currency": "INR",
+      "allowed_rails": ["upi_api", "direct_upi"],
+      "fee_mode": "merchant_absorbs"
+    }
+
+Rules are preferences only. They do not grant payment network access or override provider availability.
+
+## Import bank statement reconciliation rows
+
+    POST /api/v1/reconciliation/rows
+    x-api-key: pn_live_...
+    content-type: application/json
+
+    {
+      "file_name": "statement-2026-11.csv",
+      "rows": [
+        { "external_reference": "PROVIDER-REF-123", "amount_minor": 159900, "currency": "INR", "posted_at": "2026-11-29T10:30:00+05:30" }
+      ]
+    }
+
+Rows match only existing transactions with an exact provider reference, amount and currency. This endpoint does not turn a customer-submitted UTR into payment success. Unmatched or mismatched rows go to review.
+
+## Merchant approval gate
+
+An administrator records separate approved reviews for identity, business and bank_ownership at /api/admin/merchants/:id/reviews. Merchant approval and live API-key issuance are blocked until all three are approved. Evidence is reviewed by the operator; this API does not perform automated KYC or identity-document verification.
+
+## Operational configuration
+
+- WEBHOOK_ENCRYPTION_KEY: required to encrypt provider credentials.
+- ADMIN_API_TOKEN: required for admin routes.
+- CORS_ORIGIN: exact allowed dashboard origins.
+- Provider credentials and live activation remain disabled until merchant onboarding, provider approval, webhook signatures and status API contract tests pass.
+
+## Not yet implemented in this phase
+
+- Live SMEPay, Razorpay, Cashfree or other provider adapters for merchant-owned credentials.
+- Automatic bank feed integration; Direct UPI reconciliation requires merchant statement import/manual review.
+- Provider-confirmed refund API execution and chargeback submission.
+- PDF tax invoice renderer, Tally-specific export certification, mobile SDKs, and full mini-storefront UI.
+- A successful end-to-end live transaction.
+
+PAYNEX does not hold, pool, route or settle customer funds. Provider agreements, KYC, commercial terms and payment-network permissions belong to each merchant and its chosen authorised provider.

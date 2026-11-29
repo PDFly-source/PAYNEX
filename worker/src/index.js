@@ -542,6 +542,51 @@ export default {
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
           return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
         }
+        if (request.method === "POST" && url.pathname === "/api/admin/legacy-applications/import") {
+          const rawLength = Number(request.headers.get("content-length") || 0);
+          if (rawLength > 1_000_000) return json({ error: "Legacy import file exceeds the 1 MB limit" }, 413, origin);
+          const body = await request.json().catch(() => ({}));
+          const items = Array.isArray(body) ? body : body.applications;
+          if (!Array.isArray(items) || items.length === 0) return json({ error: "A non-empty applications array is required" }, 400, origin);
+          if (items.length > 500) return json({ error: "Import is limited to 500 applications per file" }, 413, origin);
+          let imported = 0, skipped = 0, rejected = 0, merchantsCreated = 0;
+          for (const item of items) {
+            if (!item || typeof item !== "object") { rejected++; continue; }
+            const legacyId = String(item.id || item.legacy_source_id || "").trim().slice(0, 120);
+            const email = String(item.email || item.applicant_email || "").trim().toLowerCase().slice(0, 254);
+            const businessName = String(item.businessName || item.business_name || "").trim().slice(0, 100);
+            const businessType = String(item.businessType || item.business_type || "Legacy AppDeploy import").trim().slice(0, 80);
+            const website = String(item.website || "").trim().slice(0, 500) || null;
+            const country = String(item.country || "India").trim().slice(0, 60);
+            const monthlyVolume = String(item.monthlyVolume || item.monthly_volume || "Not provided").trim().slice(0, 80);
+            const useCase = String(item.useCase || item.use_case || "Imported from the legacy AppDeploy report; detailed payment use case was not included in the export.").trim().slice(0, 2000);
+            if (!legacyId || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || businessName.length < 2) { rejected++; continue; }
+            const existing = await env.DB.prepare("SELECT id FROM gateway_applications WHERE legacy_source_id=?").bind(legacyId).first();
+            if (existing) { skipped++; continue; }
+            const allowedStatuses = ["submitted","under_review","more_info_required","approved","rejected"];
+            const candidateStatus = String(item.status || "submitted").toLowerCase();
+            const status = allowedStatuses.includes(candidateStatus) ? candidateStatus : "submitted";
+            const gatewayCandidate = String(item.gatewayStatus || item.gateway_status || "not_configured").toLowerCase();
+            const gatewayStatus = ["not_configured","provider_pending","connected"].includes(gatewayCandidate) ? gatewayCandidate : (status === "approved" ? "provider_pending" : "not_configured");
+            let merchantId = null;
+            const existingMerchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(email).first();
+            if (existingMerchant) merchantId = existingMerchant.id;
+            else if (status === "approved") {
+              merchantId = makeId();
+              await env.DB.prepare("INSERT INTO merchants (id,business_name,email,currency,status) VALUES (?,?,?,'INR','pending')").bind(merchantId,businessName,email).run();
+              merchantsCreated++;
+            }
+            const applicantName = String(item.applicantName || item.applicant_name || "").trim().slice(0,100) || null;
+            const reviewNote = String(item.reviewNote || item.review_note || "").trim().slice(0,500) || (status === "approved" ? "Imported as approved in legacy AppDeploy. Worker merchant access still requires separate manual approval." : null);
+            const id = makeId();
+            await env.DB.prepare("INSERT INTO gateway_applications (id,legacy_source_id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+              .bind(id,legacyId,email,applicantName,businessName,businessType,website,country,monthlyVolume,useCase,status,gatewayStatus,reviewNote,merchantId).run();
+            await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'legacy_application.imported','gateway_application',?,?)")
+              .bind(makeId(),merchantId,adminAuth.email,id,JSON.stringify({legacy_source_id:legacyId,legacy_status:status,api_key_issued:false})).run();
+            imported++;
+          }
+          return json({ imported, skipped, rejected, merchants_created: merchantsCreated, api_keys_issued: 0, note: "Legacy application decisions were preserved; no merchant API keys were issued. Approved legacy applications remain subject to separate Worker merchant approval." }, 200, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/overview") {
           const row = await env.DB.prepare(`SELECT
             (SELECT COUNT(*) FROM gateway_applications) AS applications_total,

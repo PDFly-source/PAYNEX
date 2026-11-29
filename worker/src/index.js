@@ -1069,6 +1069,138 @@ export default {
         ).bind(...binds, limit, offset).all();
         return json({ transactions: rows.results || [], pagination: { total: count?.total || 0, limit, offset, has_more: offset + limit < (count?.total || 0) } }, 200, origin);
       }
+      // PAYNEX 10-system API foundation (merchant-scoped; no customer-fund custody).
+      if (url.pathname.startsWith("/api/v1/") && [
+        "/api/v1/orders","/api/v1/payment-attempts","/api/v1/provider-connections",
+        "/api/v1/routing-rules","/api/v1/reconciliation/rows","/api/v1/saas/billing"
+      ].includes(url.pathname)) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+        if (request.method === "POST" && url.pathname === "/api/v1/orders") {
+          const amount = Number(body.amount_minor);
+          const currency = String(body.currency || "INR").toUpperCase();
+          const orderNumber = String(body.order_number || makeId()).slice(0,80);
+          if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000000000 || !/^[A-Z]{3}$/.test(currency)) return json({error:"Valid positive amount_minor and ISO currency are required"},400,origin);
+          const id = makeId();
+          try {
+            await env.DB.prepare("INSERT INTO orders (id,merchant_id,offer_id,order_number,customer_ref,customer_name,customer_email,amount_minor,currency,description,metadata_json,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'created')")
+              .bind(id,merchantId,body.offer_id || null,orderNumber,String(body.customer_ref || "").slice(0,160) || null,String(body.customer_name || "").slice(0,160) || null,String(body.customer_email || "").slice(0,254) || null,amount,currency,String(body.description || "").slice(0,500),JSON.stringify(body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? body.metadata : {}).slice(0,4000)).run();
+          } catch { return json({error:"Order could not be created; check offer ownership and unique order_number"},409,origin); }
+          return json({id,order_number:orderNumber,amount_minor:amount,currency,status:"created"},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/orders") {
+          const rows=await env.DB.prepare("SELECT id,order_number,customer_ref,customer_name,customer_email,amount_minor,currency,status,description,paid_at,created_at,updated_at FROM orders WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+          return json({orders:rows.results || []},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/provider-connections") {
+          const provider=String(body.provider_code || "").toLowerCase();
+          const rail=String(body.rail_type || "");
+          const environment=String(body.environment || "test");
+          if (!/^[a-z0-9_-]{2,40}$/.test(provider) || !["upi_api","gateway"].includes(rail) || !["test","live"].includes(environment)) return json({error:"Invalid provider_code, rail_type or environment"},400,origin);
+          const credential=body.credentials && typeof body.credentials === "object" && !Array.isArray(body.credentials) ? JSON.stringify(body.credentials) : "";
+          if (credential.length > 12000) return json({error:"Provider credentials payload is too large"},413,origin);
+          let encrypted=null;
+          if (credential) {
+            if (!env.WEBHOOK_ENCRYPTION_KEY) return json({error:"Credential encryption is not configured; connection not saved"},503,origin);
+            encrypted=await encryptSecret(credential,env.WEBHOOK_ENCRYPTION_KEY);
+          }
+          const id=makeId();
+          try {
+            await env.DB.prepare("INSERT INTO merchant_provider_connections (id,merchant_id,provider_code,rail_type,environment,status,credential_ciphertext,credential_key_version,public_config_json) VALUES (?,?,?,?,?,'pending_review',?,?,?)")
+              .bind(id,merchantId,provider,rail,environment,encrypted,encrypted ? "v1" : null,JSON.stringify(body.public_config && typeof body.public_config === "object" && !Array.isArray(body.public_config) ? body.public_config : {}).slice(0,4000)).run();
+          } catch { return json({error:"Provider connection already exists or could not be saved"},409,origin); }
+          return json({id,provider_code:provider,rail_type:rail,environment,status:"pending_review",credentials_returned:false},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/provider-connections") {
+          const rows=await env.DB.prepare("SELECT id,provider_code,rail_type,environment,status,public_config_json,verified_at,created_at,updated_at,CASE WHEN credential_ciphertext IS NULL THEN 0 ELSE 1 END AS credentials_configured FROM merchant_provider_connections WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
+          return json({connections:rows.results || []},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/routing-rules") {
+          const min=body.min_amount_minor == null ? null : Number(body.min_amount_minor);
+          const max=body.max_amount_minor == null ? null : Number(body.max_amount_minor);
+          const rails=Array.isArray(body.allowed_rails) ? [...new Set(body.allowed_rails)] : [];
+          const currency=String(body.currency || "INR").toUpperCase();
+          const feeMode=String(body.fee_mode || "merchant_absorbs");
+          if (!rails.length || rails.some(x=>!["upi_api","gateway","direct_upi"].includes(x)) || !/^[A-Z]{3}$/.test(currency) || (min!==null && (!Number.isSafeInteger(min)||min<0)) || (max!==null && (!Number.isSafeInteger(max)||max<0)) || (min!==null&&max!==null&&min>max) || !["merchant_absorbs","customer_pays","disabled"].includes(feeMode)) return json({error:"Invalid routing rule"},400,origin);
+          const id=makeId();
+          await env.DB.prepare("INSERT INTO payment_routing_rules (id,merchant_id,priority,enabled,min_amount_minor,max_amount_minor,currency,allowed_rails_json,preferred_provider,fee_mode) VALUES (?,?,?,?,?,?,?,?,?,?)")
+            .bind(id,merchantId,Math.max(1,Math.min(10000,Number(body.priority)||100)),body.enabled===false?0:1,min,max,currency,JSON.stringify(rails),String(body.preferred_provider || "").slice(0,40)||null,feeMode).run();
+          return json({id,status:"saved",note:"Rules select only merchant-configured rails. They do not create provider access."},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/routing-rules") {
+          const rows=await env.DB.prepare("SELECT id,priority,enabled,min_amount_minor,max_amount_minor,currency,allowed_rails_json,preferred_provider,fee_mode,created_at,updated_at FROM payment_routing_rules WHERE merchant_id=? ORDER BY priority ASC").bind(merchantId).all();
+          return json({rules:rows.results || []},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/payment-attempts") {
+          const orderId=String(body.order_id || "");
+          const idem=String(request.headers.get("idempotency-key") || body.idempotency_key || "");
+          if (!/^[0-9a-f-]{36}$/i.test(orderId) || !/^[A-Za-z0-9._:-]{8,128}$/.test(idem)) return json({error:"Valid order_id and idempotency-key (8-128 characters) are required"},400,origin);
+          const order=await env.DB.prepare("SELECT id,amount_minor,currency,status FROM orders WHERE id=? AND merchant_id=?").bind(orderId,merchantId).first();
+          if (!order) return json({error:"Order not found"},404,origin);
+          if (order.status==="paid" || order.status==="cancelled" || order.status==="expired") return json({error:"Order cannot accept another payment attempt"},409,origin);
+          const prior=await env.DB.prepare("SELECT id,order_id,rail_type,status,amount_minor,currency FROM payment_attempts WHERE merchant_id=? AND idempotency_key=?").bind(merchantId,idem).first();
+          if (prior) {
+            if (prior.order_id!==orderId || Number(prior.amount_minor)!==Number(order.amount_minor) || prior.currency!==order.currency) return json({error:"Idempotency key reused with different payment details"},409,origin);
+            return json({attempt:prior,replayed:true},200,origin);
+          }
+          const active=await env.DB.prepare("SELECT id,status FROM payment_attempts WHERE merchant_id=? AND order_id=? AND status IN ('created','pending','unknown') ORDER BY created_at DESC LIMIT 1").bind(merchantId,orderId).first();
+          if (active) return json({error:"An earlier attempt is unresolved; resolve it before trying another rail",active_attempt:active},409,origin);
+          const connections=await env.DB.prepare("SELECT rail_type,provider_code FROM merchant_provider_connections WHERE merchant_id=? AND status='active' AND environment='live'").bind(merchantId).all();
+          const merchant=await env.DB.prepare("SELECT upi_id FROM merchants WHERE id=?").bind(merchantId).first();
+          const available=[...new Set((connections.results||[]).map(x=>x.rail_type))];
+          if (merchant?.upi_id) available.push("direct_upi");
+          const ruleRows=await env.DB.prepare("SELECT id,priority,enabled,min_amount_minor,max_amount_minor,currency,allowed_rails_json,fee_mode FROM payment_routing_rules WHERE merchant_id=? AND enabled=1 ORDER BY priority ASC").bind(merchantId).all();
+          let selected=null;
+          for (const rule of ruleRows.results||[]) {
+            if (rule.currency!==order.currency || (rule.min_amount_minor!=null&&order.amount_minor<rule.min_amount_minor) || (rule.max_amount_minor!=null&&order.amount_minor>rule.max_amount_minor)) continue;
+            let choices=[]; try{choices=JSON.parse(rule.allowed_rails_json)}catch{}
+            const rail=choices.find(x=>available.includes(x));
+            if(rail){selected={rail,ruleId:rule.id,feeMode:rule.fee_mode};break;}
+          }
+          if(!selected){
+            const rail=["upi_api","gateway","direct_upi"].find(x=>available.includes(x));
+            if(rail) selected={rail,ruleId:null,feeMode:"merchant_absorbs"};
+          }
+          if(!selected) return json({error:"No live payment rail is configured for this merchant. Add an approved provider connection or merchant UPI ID."},409,origin);
+          const id=makeId();
+          const provider=(connections.results||[]).find(x=>x.rail_type===selected.rail)?.provider_code || null;
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO payment_attempts (id,merchant_id,order_id,rail_type,provider_code,status,amount_minor,currency,idempotency_key) VALUES (?,?,?,?,?,'created',?,?,?)").bind(id,merchantId,orderId,selected.rail,provider,order.amount_minor,order.currency,idem),
+            env.DB.prepare("UPDATE orders SET status='awaiting_payment',updated_at=datetime('now') WHERE id=? AND merchant_id=?").bind(orderId,merchantId),
+            env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'payment_attempt',?,?)").bind(makeId(),merchantId,"payment_attempt.created",id,JSON.stringify({rail:selected.rail,provider}))
+          ]);
+          return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:"created",amount_minor:order.amount_minor,currency:order.currency},routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Attempt created only. Do not mark payment successful until signed provider status or authoritative bank evidence confirms it."},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
+          const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+          return json({attempts:rows.results || []},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/reconciliation/rows") {
+          if (!Array.isArray(body.rows) || body.rows.length<1 || body.rows.length>500) return json({error:"rows must contain 1-500 statement rows"},400,origin);
+          const id=makeId();
+          await env.DB.prepare("INSERT INTO reconciliation_batches (id,merchant_id,source_type,file_name,status,total_rows) VALUES (?,?,'manual',?,'processing',?)").bind(id,merchantId,String(body.file_name||"manual-import.csv").slice(0,160),body.rows.length).run();
+          let matched=0, unmatched=0;
+          for (const row of body.rows) {
+            const ref=String(row.external_reference||"").slice(0,160);
+            const amount=Number(row.amount_minor);
+            const currency=String(row.currency||"INR").toUpperCase();
+            const candidates=ref ? await env.DB.prepare("SELECT id,provider_reference,amount_minor,currency FROM transactions WHERE merchant_id=? AND provider_reference=?").bind(merchantId,ref).all() : {results:[]};
+            const exact=(candidates.results||[]).filter(tx=>Number(tx.amount_minor)===amount&&tx.currency===currency);
+            const status=exact.length===1?"matched":exact.length>1?"duplicate":(candidates.results||[]).length?"amount_mismatch":"unmatched";
+            if(status==="matched") matched++; else unmatched++;
+            await env.DB.prepare("INSERT INTO reconciliation_items (id,batch_id,merchant_id,transaction_id,external_reference,amount_minor,currency,item_status,row_data_json) VALUES (?,?,?,?,?,?,?,?,?)")
+              .bind(makeId(),id,merchantId,status==="matched"?exact[0].id:null,ref||null,Number.isSafeInteger(amount)&&amount>0?amount:null,currency,status,JSON.stringify({posted_at:String(row.posted_at||"").slice(0,40)})).run();
+          }
+          await env.DB.prepare("UPDATE reconciliation_batches SET status=?,matched_rows=?,unmatched_rows=?,completed_at=datetime('now') WHERE id=? AND merchant_id=?").bind(unmatched?"needs_review":"completed",matched,unmatched,id,merchantId).run();
+          return json({batch_id:id,total_rows:body.rows.length,matched_rows:matched,unmatched_rows:unmatched,status:unmatched?"needs_review":"completed",note:"Only existing transaction provider references are matched. Customer-entered UTR alone never verifies a payment."},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/saas/billing") {
+          const profile=await env.DB.prepare("SELECT billing_mode,fee_basis_points,grace_days,own_business_exempt FROM saas_billing_profiles WHERE merchant_id=?").bind(merchantId).first();
+          const invoices=await env.DB.prepare("SELECT id,invoice_number,period_start,period_end,currency,subtotal_minor,tax_minor,total_minor,status,due_at,issued_at,paid_at FROM saas_invoices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50").bind(merchantId).all();
+          return json({profile:profile||{billing_mode:"transaction_fee",fee_basis_points:100,grace_days:7,own_business_exempt:0},invoices:invoices.results||[],note:"SaaS invoices are separate from merchant payment settlement."},200,origin);
+        }
+      }
       return json({ error: "Not found" }, 404, origin);
     } catch {
       return json({ error: "Internal server error", request_id: makeId() }, 500, origin);

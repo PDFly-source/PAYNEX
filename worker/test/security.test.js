@@ -388,3 +388,12 @@ test("legacy public checkout cannot initiate Direct UPI for personal or unverifi
   assert.match(route,/Number\(row\.upi_ownership_verified\) !== 1/);
   assert.match(route,/Direct UPI public checkout is disabled until the merchant's business UPI account ownership has been approved/);
 });
+
+test("public checkout Direct UPI is restricted to approved business-owned UPI profiles", () => {
+  const start=source.indexOf('url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate")');
+  const route=source.slice(start,start+6000);
+  assert.match(route,/m\.upi_account_type,m\.upi_ownership_verified/);
+  assert.match(route,/row\.upi_account_type !== "business"/);
+  assert.match(route,/Number\(row\.upi_ownership_verified\) !== 1/);
+  assert.match(route,/Direct UPI public checkout is disabled until the merchant's business UPI account ownership has been approved/);
+});

@@ -14,7 +14,7 @@
     "db:migrate:auth": "wrangler d1 execute paynex-db --remote --file=./migrations/0010_better_auth_core.sql"
   },
   "dependencies": {
-    "better-auth": "^1.5.0"
+    "better-auth": "^1.4.0"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

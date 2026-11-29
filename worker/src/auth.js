@@ -1,10 +1,8 @@
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { drizzle } from "drizzle-orm/d1";
 
 /**
- * Request-scoped Better Auth instance for Cloudflare Workers + D1.
- * Worker bindings are request-scoped and must not be captured at module load.
+ * Request-scoped Better Auth configuration for Cloudflare Workers + native D1.
+ * Better Auth v1.5+ supports a D1 binding directly.
  */
 export function createPaynexAuth(env) {
   const required = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
@@ -16,28 +14,26 @@ export function createPaynexAuth(env) {
 
   return betterAuth({
     appName: "PAYNEX",
-    database: drizzleAdapter(drizzle(env.DB), { provider: "sqlite" }),
+    database: env.DB,
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins,
     emailAndPassword: {
       enabled: true,
-      // Enable only after a transactional email sender is configured and tested.
+      // Enable after a transactional email sender is configured and tested.
       requireEmailVerification: false
     },
     socialProviders: {
       google: {
         clientId: env.GOOGLE_CLIENT_ID,
         clientSecret: env.GOOGLE_CLIENT_SECRET,
-        scope: ["openid", "email", "profile"],
-        requireEmailVerification: true
+        scope: ["openid", "email", "profile"]
       }
     },
     account: {
       accountLinking: {
         enabled: true,
-        trustedProviders: ["google"],
-        allowDifferentEmails: false
+        trustedProviders: ["google"]
       }
     },
     advanced: { useSecureCookies: true }

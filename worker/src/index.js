@@ -839,6 +839,20 @@ export default {
         }
         return json(responseBody, 201, origin);
       }
+      if (request.method === "GET" && url.pathname === "/api/v1/merchant/upi") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
+        const profile = await env.DB.prepare(
+          "SELECT upi_id,upi_account_type FROM merchants WHERE id=? AND status='active'"
+        ).bind(merchantId).first();
+        if (!profile) return json({ error: "Active merchant profile not found" }, 404, origin);
+        return json({
+          upi_id: profile.upi_id || "",
+          account_type: profile.upi_account_type || "personal",
+          ownership_verified: false,
+          collection_mode: "upi_intent_unverified"
+        }, 200, origin);
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/merchant/upi") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
@@ -848,8 +862,8 @@ export default {
         catch (error) { return json({ error: error.message }, 400, origin); }
         const accountType = body.account_type === "business" ? "business" : "personal";
         const changed = await env.DB.prepare(
-          "UPDATE merchants SET upi_id=? WHERE id=? AND status='active'"
-        ).bind(upiId, merchantId).run();
+          "UPDATE merchants SET upi_id=?,upi_account_type=? WHERE id=? AND status='active'"
+        ).bind(upiId, accountType, merchantId).run();
         if (!changed.meta?.changes) return json({ error: "Active merchant profile not found" }, 404, origin);
         await env.DB.prepare(
           "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant',?,?)"

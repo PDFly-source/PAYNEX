@@ -2,6 +2,7 @@ import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackField
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
+import { calculateSaasFee } from "./payments-core.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -282,6 +283,35 @@ async function runVerificationMonitor(env) {
   return { stale_pending_detected: stale.results?.length || 0 };
 }
 
+async function runSaasBillingInvoiceCycle(env, scheduledTime) {
+  const now = new Date(scheduledTime || Date.now());
+  if (now.getUTCDate() !== 1) return { skipped: true };
+  const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0,10);
+  const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0,10);
+  const profiles = await env.DB.prepare("SELECT merchant_id,billing_mode,fee_basis_points,grace_days,own_business_exempt FROM saas_billing_profiles WHERE billing_mode='transaction_fee' AND own_business_exempt=0").all();
+  let created = 0;
+  for (const profile of profiles.results || []) {
+    const transactions = await env.DB.prepare("SELECT id,amount_minor,currency FROM transactions WHERE merchant_id=? AND status='verified' AND currency='INR' AND date(created_at)>=date(?) AND date(created_at)<date(?) ORDER BY created_at ASC").bind(profile.merchant_id,periodStart,periodEnd).all();
+    const eligible = transactions.results || [];
+    const lines = eligible.map(tx => ({ tx, fee: calculateSaasFee(Number(tx.amount_minor),Number(profile.fee_basis_points)) })).filter(x => x.fee > 0);
+    if (!lines.length) continue;
+    const subtotal = lines.reduce((sum,line)=>sum+line.fee,0);
+    if (!Number.isSafeInteger(subtotal)) continue;
+    const invoiceId=makeId();
+    const merchantSuffix=String(profile.merchant_id).replaceAll("-","").slice(0,8).toUpperCase();
+    const invoiceNumber="PNX-"+periodStart.replaceAll("-","")+"-"+merchantSuffix;
+    const dueAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1+Number(profile.grace_days||7))).toISOString();
+    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO saas_invoices (id,merchant_id,invoice_number,period_start,period_end,currency,subtotal_minor,tax_minor,total_minor,status,due_at,issued_at) VALUES (?,?,?,?,?,'INR',?,0,?,'issued',?,datetime('now'))")
+      .bind(invoiceId,profile.merchant_id,invoiceNumber,periodStart,periodEnd,subtotal,subtotal,dueAt).run();
+    if (!inserted.meta?.changes) continue;
+    const statements=lines.map(line=>env.DB.prepare("INSERT INTO saas_invoice_lines (id,invoice_id,source_transaction_id,description,quantity,unit_amount_minor,line_total_minor) VALUES (?,?,?, ?,1,?,?)")
+      .bind(makeId(),invoiceId,line.tx.id,"PAYNEX transaction SaaS fee ("+profile.fee_basis_points+" bps)",line.fee,line.fee));
+    if (statements.length) await env.DB.batch(statements);
+    created++;
+  }
+  return { period_start:periodStart,period_end:periodEnd,invoices_created:created };
+}
+
 function corsOrigin(request, env) {
   const origin = request.headers.get("origin") || "*";
   const configured = (env.CORS_ORIGIN || "").split(",").map(x => x.trim()).filter(Boolean);
@@ -382,6 +412,22 @@ export default {
           await env.DB.prepare("INSERT INTO merchants (id,business_name,email,upi_id,currency,status) VALUES (?,?,?,?,'INR','pending')").bind(merchantId,businessName,email,upiId).run();
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.created','merchant',?,?)").bind(makeId(),merchantId,merchantId,JSON.stringify({source:"admin_dashboard"})).run();
           return json({merchant_id:merchantId,business_name:businessName,email,status:"pending",next_step:"Admin approval is required before an API key is issued."},201,origin);
+        }
+        const merchantBillingRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/saas-billing$/i);
+        if (request.method === "POST" && merchantBillingRoute) {
+          const body = await request.json().catch(() => ({}));
+          const mode=String(body.billing_mode || "transaction_fee");
+          const fee=Number(body.fee_basis_points ?? 100);
+          const grace=Number(body.grace_days ?? 7);
+          const exempt=body.own_business_exempt===true?1:0;
+          if(!["transaction_fee","subscription","free"].includes(mode) || !Number.isInteger(fee) || fee<0 || fee>200 || !Number.isInteger(grace) || grace<0 || grace>60) return json({error:"Invalid SaaS billing profile; fee must be 0-200 bps and grace_days 0-60"},400,origin);
+          const merchant=await env.DB.prepare("SELECT id FROM merchants WHERE id=?").bind(merchantBillingRoute[1]).first();
+          if(!merchant) return json({error:"Merchant not found"},404,origin);
+          await env.DB.prepare("INSERT INTO saas_billing_profiles (merchant_id,billing_mode,fee_basis_points,grace_days,own_business_exempt) VALUES (?,?,?,?,?) ON CONFLICT(merchant_id) DO UPDATE SET billing_mode=excluded.billing_mode,fee_basis_points=excluded.fee_basis_points,grace_days=excluded.grace_days,own_business_exempt=excluded.own_business_exempt,updated_at=datetime('now')")
+            .bind(merchant.id,mode,fee,grace,exempt).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','saas_billing_profile.updated','merchant',?,?)")
+            .bind(makeId(),merchant.id,merchant.id,JSON.stringify({billing_mode:mode,fee_basis_points:fee,grace_days:grace,own_business_exempt:!!exempt})).run();
+          return json({merchant_id:merchant.id,billing_mode:mode,fee_basis_points:fee,grace_days:grace,own_business_exempt:!!exempt},200,origin);
         }
         const merchantReviewRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/reviews$/i);
         if (request.method === "GET" && merchantReviewRoute) {
@@ -1280,6 +1326,6 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env)]));
+    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env), runSaasBillingInvoiceCycle(env, controller.scheduledTime)]));
   }
 };

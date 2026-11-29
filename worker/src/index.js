@@ -361,15 +361,15 @@ async function reverseCommissionAccrual(env, transactionId) {
     return {reversed:false,requires_manual_credit_note:true};
   }
   if(ledger.status==="invoiced"){
-    const item=await env.DB.prepare("SELECT x.id,x.invoice_id,x.status AS item_status,i.status AS invoice_status,i.subtotal_minor FROM billing_invoice_items x JOIN billing_invoices i ON i.id=x.invoice_id WHERE x.commission_ledger_id=?").bind(ledger.id).first();
+    const item=await env.DB.prepare("SELECT x.id,x.invoice_id,CASE WHEN c.invoice_item_id IS NULL THEN 'active' ELSE 'credited' END AS item_status,i.status AS invoice_status,i.subtotal_minor FROM billing_invoice_items x JOIN billing_invoices i ON i.id=x.invoice_id LEFT JOIN billing_invoice_item_credits c ON c.invoice_item_id=x.id WHERE x.commission_ledger_id=?").bind(ledger.id).first();
     if(item?.invoice_status==="paid"){
       await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'provider','billing.refund_after_invoice_paid_review','commission',?,?)").bind(makeId(),ledger.merchant_id,ledger.id,JSON.stringify({transaction_id:transactionId,commission_amount_minor:ledger.commission_amount_minor,invoice_id:item.invoice_id,requires_manual_credit_note:true})).run();
       return {reversed:false,requires_manual_credit_note:true};
     }
     if(item?.invoice_status==="open" && item.item_status==="active"){
       const adjusted=await env.DB.batch([
-        env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=CASE WHEN subtotal_minor-?<=0 THEN subtotal_minor ELSE subtotal_minor-? END,status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open' AND EXISTS (SELECT 1 FROM billing_invoice_items WHERE id=? AND status='active')").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id,item.id),
-        env.DB.prepare("UPDATE billing_invoice_items SET status='credited' WHERE id=? AND status='active'").bind(item.id)
+        env.DB.prepare("UPDATE billing_invoices SET subtotal_minor=CASE WHEN subtotal_minor-?<=0 THEN subtotal_minor ELSE subtotal_minor-? END,status=CASE WHEN subtotal_minor-?<=0 THEN 'void' ELSE status END,updated_at=datetime('now') WHERE id=? AND status='open' AND EXISTS (SELECT 1 FROM billing_invoice_items x WHERE x.id=? AND NOT EXISTS (SELECT 1 FROM billing_invoice_item_credits c WHERE c.invoice_item_id=x.id))").bind(ledger.commission_amount_minor,ledger.commission_amount_minor,ledger.commission_amount_minor,item.invoice_id,item.id),
+        env.DB.prepare("INSERT OR IGNORE INTO billing_invoice_item_credits (invoice_item_id,reason) VALUES (?,'provider_confirmed_full_refund')").bind(item.id)
       ]);
       if(adjusted[0]?.meta?.changes!==1) return {reversed:false,requires_manual_credit_note:true};
     }

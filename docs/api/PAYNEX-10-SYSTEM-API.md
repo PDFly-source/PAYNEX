@@ -188,3 +188,7 @@ Saving or changing the UPI ID resets bank-ownership approval. A personal UPI pro
 When hosted checkout creates a Direct UPI intent, it now renders that exact intent as a dynamic QR using a locally vendored QRCode.js library. The QR payload is generated in the browser from the Worker's UPI intent; no third-party QR API or CDN receives payment details. Scanning or opening the intent still does not confirm payment; the customer must authorise inside their UPI app and payment remains pending until trusted evidence or merchant bank-statement review.
 
 The Merchant Dashboard also renders a **static UPI QR** (no preset amount) only after the business UPI profile is ownership-approved. Merchants can download the PNG for display/printing. The hosted checkout separately renders a transaction-specific dynamic QR containing the exact amount and reference.
+
+## Provider adapter readiness
+
+Provider connection records are onboarding/configuration metadata. The orchestrator only considers a provider connection if the server has a registered adapter for that exact provider code and rail. A complete adapter must implement create-payment, fetch-status, webhook verification and refund methods. The current V2 registry is intentionally empty; external UPI API/gateway rails remain unavailable until an approved, tested adapter is added. Do not mark a connection active as a substitute for adapter implementation.

@@ -398,6 +398,10 @@ export default {
           const id=makeId();
           await env.DB.prepare("INSERT INTO merchant_review_records (id,merchant_id,review_type,status,reviewer_id,evidence_ref,notes,reviewed_at) VALUES (?,?,?,?,?,?,?,CASE WHEN ? IN ('approved','rejected','expired') THEN datetime('now') ELSE NULL END)")
             .bind(id,merchant.id,reviewType,reviewStatus,"admin",String(body.evidence_ref||"").slice(0,500)||null,String(body.notes||"").slice(0,1000)||null,reviewStatus).run();
+          if (reviewType === "bank_ownership") {
+            await env.DB.prepare("UPDATE merchants SET upi_ownership_verified=CASE WHEN upi_account_type='business' AND upi_id IS NOT NULL AND ?='approved' THEN 1 ELSE 0 END WHERE id=?")
+              .bind(reviewStatus,merchant.id).run();
+          }
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'merchant_review',?,?)")
             .bind(makeId(),merchant.id,"merchant_review."+reviewStatus,id,JSON.stringify({review_type:reviewType})).run();
           return json({id,merchant_id:merchant.id,review_type:reviewType,status:reviewStatus},201,origin);
@@ -672,8 +676,8 @@ export default {
         catch (error) { return json({ error: error.message }, 400, origin); }
         const accountType = body.account_type === "business" ? "business" : "personal";
         const changed = await env.DB.prepare(
-          "UPDATE merchants SET upi_id=? WHERE id=? AND status='active'"
-        ).bind(upiId, merchantId).run();
+          "UPDATE merchants SET upi_id=?,upi_account_type=?,upi_ownership_verified=0 WHERE id=? AND status='active'"
+        ).bind(upiId, accountType, merchantId).run();
         if (!changed.meta?.changes) return json({ error: "Active merchant profile not found" }, 404, origin);
         await env.DB.prepare(
           "INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant',?,?)"
@@ -1178,9 +1182,9 @@ export default {
           const active=await env.DB.prepare("SELECT id,status FROM payment_attempts WHERE merchant_id=? AND order_id=? AND status IN ('created','pending','unknown') ORDER BY created_at DESC LIMIT 1").bind(merchantId,orderId).first();
           if (active) return json({error:"An earlier attempt is unresolved; resolve it before trying another rail",active_attempt:active},409,origin);
           const connections=await env.DB.prepare("SELECT rail_type,provider_code FROM merchant_provider_connections WHERE merchant_id=? AND status='active' AND environment='live'").bind(merchantId).all();
-          const merchant=await env.DB.prepare("SELECT upi_id FROM merchants WHERE id=?").bind(merchantId).first();
+          const merchant=await env.DB.prepare("SELECT upi_id,upi_account_type,upi_ownership_verified FROM merchants WHERE id=?").bind(merchantId).first();
           const available=[...new Set((connections.results||[]).map(x=>x.rail_type))];
-          if (merchant?.upi_id) available.push("direct_upi");
+          if (merchant?.upi_id && merchant.upi_account_type === "business" && Number(merchant.upi_ownership_verified) === 1) available.push("direct_upi");
           const ruleRows=await env.DB.prepare("SELECT id,priority,enabled,min_amount_minor,max_amount_minor,currency,allowed_rails_json,fee_mode FROM payment_routing_rules WHERE merchant_id=? AND enabled=1 ORDER BY priority ASC").bind(merchantId).all();
           let selected=null;
           for (const rule of ruleRows.results||[]) {

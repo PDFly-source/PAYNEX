@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feat/provider-contract-hardening]
+    branches: [main, feat/provider-contract-hardening, feature/pay-nex-10-system-foundation]
 
 jobs:
   worker-tests:

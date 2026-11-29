@@ -23,7 +23,7 @@ jobs:
         run: node --check src/index.js
       - name: Check merchant dashboard JavaScript syntax
         run: |
-          node --input-type=module -e 'import fs from "node:fs"; import vm from "node:vm"; const html=fs.readFileSync("../dashboard/index.html","utf8"); const start=html.indexOf("<script>"); const end=html.indexOf("</script>",start+8); if(start<0||end<0) throw new Error("Dashboard script not found"); new vm.Script(html.slice(start+8,end),{filename:"dashboard/index.html"}); console.log("Dashboard JavaScript syntax OK");'
+          node --input-type=module -e 'import fs from "node:fs"; import vm from "node:vm"; for (const file of ["../dashboard/index.html","../dashboard/admin.html"]) { const html=fs.readFileSync(file,"utf8"); const start=html.indexOf("<script>"); const end=html.indexOf("</script>",start+8); if(start<0||end<0) throw new Error("Script not found: "+file); new vm.Script(html.slice(start+8,end),{filename:file}); console.log(file+" JavaScript syntax OK"); }'
       - name: Run worker tests
         run: npm test
       - name: Validate clean D1 schema migration locally

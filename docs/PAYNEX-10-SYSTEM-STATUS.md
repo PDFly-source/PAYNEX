@@ -1,25 +1,46 @@
 # PAYNEX 10-System Foundation — Implementation Status
 
-## Branch
-feature/pay-nex-10-system-foundation
+## Branch and pull request
+- Branch: feature/pay-nex-10-system-foundation
+- Draft PR: https://github.com/PDFly-source/PAYNEX/pull/15
 
-## Completed in this branch
-- Added the authoritative 10-system architecture document.
-- Added additive D1 migration 0009 for merchant provider connections, routing rules, orders, payment attempts, reconciliation, SaaS invoices, disputes and merchant review records.
-- Added migration contract tests for additive safety, encrypted-secret field naming, payment-attempt idempotency and the SaaS fee cap.
+## Implemented in this branch
+- Authoritative 10-system architecture and product boundary.
+- Additive D1 migrations 0009 and 0010.
+- Merchant-scoped APIs for orders, payment attempts, provider connection metadata, routing rules, statement-row reconciliation and SaaS billing read views.
+- Provider credential encryption at rest; read APIs do not return credential material.
+- Idempotency-key enforcement and unresolved-attempt duplicate-payment guard.
+- Routing only considers active live provider connections; provider onboarding remains pending until manually reviewed and an adapter is implemented.
+- Direct UPI intent generation is available only for a business UPI account after an administrator approves bank ownership. Personal UPI IDs cannot be routed into public merchant checkout.
+- Direct UPI intent never marks an order paid. A bank statement match/manual merchant review or an authorised provider confirmation is still required.
+- Admin review-record API for identity, business and bank ownership; merchant live approval and live API-key issuance require all three reviews approved.
+- Payment fee calculation, rule selection and exact-reference reconciliation pure functions with unit tests.
+- API reference documentation and explicit migration commands.
+- CI checks Worker JavaScript syntax, runs Node tests, and applies both new migrations to a disposable local D1 database.
+
+## Validation
+- Earlier worker test run and local D1 migration checks passed on the preceding implementation commit.
+- Latest CI run for the current branch is in progress; check PR #15 / Actions for final result.
+- GitHub Pages validation/build passed for prior commits; the PR build does not deploy the public Pages site.
 
 ## Not yet completed / not verified
-- The migration has not been applied to any D1 database.
-- No live provider account or API credential has been activated.
-- No real UPI/card payment has been processed by these changes.
-- New API routes, dashboard screens, SDKs, reconciliation import processor, invoice PDF renderer and refund/dispute provider workflows are not implemented by this foundation commit.
-- GitHub Actions worker test suite: **passed** on PR #15.
-- GitHub Pages source-validation/build job: **passed**; PR builds do not deploy the site.
+- Migrations have NOT been applied to production D1.
+- No real bank feed integration.
+- No live SMEPay, Razorpay, Cashfree or other merchant-owned provider adapter has been activated by this branch.
+- Provider connection records remain pending review; creating a connection does not establish payment acceptance.
+- No successful end-to-end live payment or live refund was performed.
+- Provider-confirmed refund execution, chargeback submission, GST PDF renderer, Tally-specific export certification, mobile SDKs and full storefront UI remain to be implemented.
 - No production deployment has been triggered by this branch.
 
-## Required next steps
-1. Run worker tests and migration contract tests.
-2. Apply migration 0009 to a disposable/test D1 database and verify all constraints and foreign keys.
-3. Implement API services with merchant tenant isolation and the payment state machine.
-4. Add sandbox adapter contract tests before enabling any provider.
-5. Review and merge the pull request only after CI and security review.
+## Production blockers
+1. Apply migrations 0009 and 0010 to production D1 only after reviewing the migration output and backup/restore readiness.
+2. Configure and verify Worker secrets (WEBHOOK_ENCRYPTION_KEY, ADMIN_API_TOKEN) and exact CORS origins.
+3. Add and contract-test an authorised provider adapter using merchant-owned provider accounts and official docs.
+4. Complete merchant/provider onboarding, webhook signature validation, status fetch and refund contract testing.
+5. Run tenant-isolation, replay, rate-limit, backup/restore and live sandbox tests before production enablement.
+
+## Explicit exclusions
+- No Email Listener.
+- No App Notification Listener.
+- No customer-fund custody, pooling, wallet or settlement.
+- No payment success from a customer screenshot, client redirect or typed UTR alone.

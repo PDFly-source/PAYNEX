@@ -10,7 +10,11 @@
     "test": "node --test",
     "db:migrate:bookings": "wrangler d1 execute paynex-db --remote --file=./migrations/0006_booking_and_provider_reference.sql",
     "db:migrate:refunds": "wrangler d1 execute paynex-db --remote --file=./migrations/0007_refund_requests.sql",
-    "db:migrate:verification": "wrangler d1 execute paynex-db --remote --file=./migrations/0008_verification_monitor.sql"
+    "db:migrate:verification": "wrangler d1 execute paynex-db --remote --file=./migrations/0008_verification_monitor.sql",
+    "db:migrate:auth": "wrangler d1 execute paynex-db --remote --file=./migrations/0010_better_auth_core.sql"
+  },
+  "dependencies": {
+    "better-auth": "^1.3.0"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

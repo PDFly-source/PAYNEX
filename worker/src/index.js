@@ -4,6 +4,7 @@ import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
 import { calculateSaasFee } from "./payments-core.js";
 import { redactPublicConfig } from "./public-config.js";
+import { buildMerchantCollectionJournal, isBalancedJournal } from "./ledger.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -137,6 +138,49 @@ async function fulfillVerifiedTransaction(env, transactionId) {
  if(claimed) await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'transaction',?,?)").bind(makeId(),row.merchant_id,"purchase.fulfilled",transactionId,JSON.stringify({offer_id:row.offer_id,kind:row.kind})).run();
  return {fulfilled:!needsReview,requires_review:needsReview,already_fulfilled:!claimed,kind:row.kind,offer_id:row.offer_id};
 }
+
+async function postMerchantCollectionLedger(env, transactionId, evidenceType, evidenceReferenceHash) {
+  const tx = await env.DB.prepare("SELECT id,merchant_id,amount_minor,currency,status FROM transactions WHERE id=?").bind(transactionId).first();
+  if (!tx || tx.status !== "verified") throw new Error("Only verified merchant transactions can be posted to the ledger");
+  const journal = buildMerchantCollectionJournal({
+    transactionId: tx.id, merchantId: tx.merchant_id, amountMinor: Number(tx.amount_minor),
+    currency: tx.currency, evidenceType, evidenceReferenceHash
+  });
+  const existing = await env.DB.prepare("SELECT id,total_minor,currency,merchant_id FROM ledger_journals WHERE transaction_id=?").bind(tx.id).first();
+  const journalId = existing?.id || makeId();
+  if (existing && (existing.merchant_id !== tx.merchant_id || Number(existing.total_minor) !== Number(tx.amount_minor) || existing.currency !== tx.currency)) {
+    throw new Error("Existing ledger journal does not match the verified transaction");
+  }
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_accounts (merchant_id,account_code,account_name,account_type,currency) VALUES (?, 'merchant_bank_cash','Merchant bank / UPI account (external)', 'asset', ?)").bind(tx.merchant_id,tx.currency),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_accounts (merchant_id,account_code,account_name,account_type,currency) VALUES (?, 'merchant_collection_clearing','Merchant collection clearing','liability',?)").bind(tx.merchant_id,tx.currency),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_journals (id,merchant_id,transaction_id,source,evidence_type,evidence_reference_hash,currency,total_minor) VALUES (?,?,?,?,?,?,?,?)").bind(journalId,tx.merchant_id,tx.id,journal.source,journal.evidenceType,journal.evidenceReferenceHash,journal.currency,journal.amountMinor)
+  ]);
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_entries (id,journal_id,merchant_id,account_code,currency,side,amount_minor) VALUES (?,?,?,'merchant_bank_cash',?,'debit',?)").bind(makeId(),journalId,tx.merchant_id,tx.currency,tx.amount_minor),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_entries (id,journal_id,merchant_id,account_code,currency,side,amount_minor) VALUES (?,?,?,'merchant_collection_clearing',?,'credit',?)").bind(makeId(),journalId,tx.merchant_id,tx.currency,tx.amount_minor)
+  ]);
+  const rows = await env.DB.prepare("SELECT account_code,side,amount_minor FROM ledger_entries WHERE journal_id=? AND merchant_id=? ORDER BY account_code").bind(journalId,tx.merchant_id).all();
+  if (!isBalancedJournal(rows.results || []) || (rows.results || []).length !== 2 || (rows.results || []).some(row => Number(row.amount_minor) !== Number(tx.amount_minor))) {
+    throw new Error("Ledger journal is incomplete or unbalanced");
+  }
+  return { journal_id: journalId, posted: true, already_posted: Boolean(existing), total_minor: Number(tx.amount_minor), currency: tx.currency };
+}
+
+async function runLedgerRepair(env) {
+  const rows = await env.DB.prepare("SELECT t.id,t.verification_source,v.evidence_hash FROM transactions t JOIN verification_attempts v ON v.transaction_id=t.id AND v.outcome='verified' AND v.evidence_hash IS NOT NULL WHERE t.status='verified' AND NOT EXISTS (SELECT 1 FROM ledger_journals j WHERE j.transaction_id=t.id) ORDER BY t.verified_at ASC LIMIT 50").all();
+  let posted = 0, failed = 0;
+  for (const row of rows.results || []) {
+    try { await postMerchantCollectionLedger(env,row.id,row.verification_source || "verified_provider_evidence",row.evidence_hash); posted++; }
+    catch (error) {
+      failed++;
+      await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,merchant_id,'system','ledger.posting_retry_failed','transaction',?,? FROM transactions WHERE id=?")
+        .bind(makeId(),row.id,JSON.stringify({reason:String(error?.message || "ledger_post_failed").slice(0,180)}),row.id).run();
+    }
+  }
+  return { checked: rows.results?.length || 0, posted, failed };
+}
+
 async function deliverWebhookBatch(env) {
   const maxAttempts = 8;
   const batch = await env.DB.prepare(
@@ -226,6 +270,7 @@ async function applyPaytmStatus(env, tx) {
       await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) VALUES (?,?,'paytm','status_api','verified',?,?,?)").bind(makeId(), tx.id, result.providerTransactionId, evidenceHash, 'paytm_txn_success_amount_order_mid_checksum_verified').run();
       await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('status:' + tx.provider_order_id + ':' + result.providerTransactionId, tx.id).run();
       await resolvePaytmReconciliation(env, tx.id, "Automatically resolved after Paytm confirmed successful payment.");
+      await postMerchantCollectionLedger(env, tx.id, "paytm_v3_order_status", evidenceHash);
       const fulfillment = await fulfillVerifiedTransaction(env, tx.id);
       await enqueueVerifiedTransactionEvent(env, tx.id, "payment.succeeded");
       await env.DB.prepare("UPDATE provider_health SET last_success_at=datetime('now'),consecutive_errors=0,updated_at=datetime('now') WHERE provider='paytm'").run();
@@ -572,10 +617,13 @@ export default {
         if(tx.status!=="pending" || tx.provider_reference && tx.provider_reference!==providerReference) return json({error:"Transaction is not eligible for verification"},409,origin);
         const updated=await env.DB.prepare("UPDATE transactions SET status='verified',method='upi_partner',provider_reference=?,verification_source='authorised_upi_partner_webhook',verified_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending' AND amount_minor=? AND currency=?").bind(providerReference,transactionId,payment.amount_minor,payment.currency).run();
         if(!updated.meta?.changes) return json({error:"Transaction changed during verification"},409,origin);
+        const evidenceHash=await sha256(rawBody);
+        await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) VALUES (?,?,'upi_partner','webhook','verified',?,?,?)").bind(makeId(),transactionId,providerReference,evidenceHash,"signed_settled_bank_partner_event").run();
+        const ledger=await postMerchantCollectionLedger(env,transactionId,"authorised_upi_partner_webhook",evidenceHash);
         const fulfillment=await fulfillVerifiedTransaction(env,transactionId);
         await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('upi_partner',?,?)").bind(eventId,transactionId).run();
         await enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded");
-        return json({received:true,transaction_id:transactionId,status:"verified",fulfillment},200,origin);
+        return json({received:true,transaction_id:transactionId,status:"verified",ledger,fulfillment},200,origin);
       }
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "PAYNEX API", mode: "collection-only", payment_status_policy: "pending_until_authorised_verification" }, 200, origin);
@@ -1154,11 +1202,11 @@ export default {
       // PAYNEX 10-system API foundation (merchant-scoped; no customer-fund custody).
       const foundationExactRoutes = [
         "/api/v1/orders","/api/v1/payment-attempts","/api/v1/provider-connections",
-        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/rows","/api/v1/saas/billing"
+        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/rows","/api/v1/saas/billing","/api/v1/ledger/journals"
       ];
       const foundationNestedRoute =
         /^\/api\/v1\/payment-attempts\/[0-9a-f-]{36}\/confirm-direct-upi$/i.test(url.pathname) ||
-        /^\/api\/v1\/reconciliation\/[0-9a-f-]{36}$/i.test(url.pathname);
+        /^\/api\/v1\/reconciliation\/[0-9a-f-]{36}$/i.test(url.pathname) || /^\/api\/v1\/ledger\/journals\/[0-9a-f-]{36}$/i.test(url.pathname);
       if (url.pathname.startsWith("/api/v1/") && (foundationExactRoutes.includes(url.pathname) || foundationNestedRoute)) {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
@@ -1298,15 +1346,28 @@ export default {
           } catch { return json({error:"Could not record bank-statement review; verify the reference is unique and retry"},409,origin); }
           const postVerification=await Promise.allSettled([
             enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded"),
-            fulfillVerifiedTransaction(env,transactionId)
+            fulfillVerifiedTransaction(env,transactionId),
+            postMerchantCollectionLedger(env,transactionId,"merchant_manual_bank_review",evidenceHash)
           ]);
           const webhookQueued=postVerification[0].status==="fulfilled";
           const fulfillment=postVerification[1].status==="fulfilled"?postVerification[1].value:{pending:true};
-          if(!webhookQueued || postVerification[1].status!=="fulfilled") {
+          const ledger=postVerification[2].status==="fulfilled"?postVerification[2].value:{pending:true};
+          if(!webhookQueued || postVerification[1].status!=="fulfilled" || postVerification[2].status!=="fulfilled") {
             await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'system','payment.post_verification_processing_failed','transaction',?,?)")
-              .bind(makeId(),merchantId,transactionId,JSON.stringify({webhook_queued:webhookQueued,fulfillment_pending:postVerification[1].status!=="fulfilled"})).run();
+              .bind(makeId(),merchantId,transactionId,JSON.stringify({webhook_queued:webhookQueued,fulfillment_pending:postVerification[1].status!=="fulfilled",ledger_pending:postVerification[2].status!=="fulfilled"})).run();
           }
-          return json({attempt_id:attemptId,transaction_id:transactionId,status:"verified",verification_source:"merchant_manual_bank_review",webhook_queued:webhookQueued,fulfillment,post_verification_processing_pending:!webhookQueued || postVerification[1].status!=="fulfilled",note:"Merchant attestation recorded. PAYNEX did not independently access or verify the bank account."},201,origin);
+          return json({attempt_id:attemptId,transaction_id:transactionId,status:"verified",verification_source:"merchant_manual_bank_review",webhook_queued:webhookQueued,fulfillment,ledger,post_verification_processing_pending:!webhookQueued || postVerification[1].status!=="fulfilled" || postVerification[2].status!=="fulfilled",note:"Merchant attestation recorded. PAYNEX did not independently access or verify the bank account."},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/ledger/journals") {
+          const rows=await env.DB.prepare("SELECT id,transaction_id,source,evidence_type,currency,total_minor,status,posted_at FROM ledger_journals WHERE merchant_id=? ORDER BY posted_at DESC LIMIT 100").bind(merchantId).all();
+          return json({journals:rows.results||[],note:"Merchant accounting mirror only; these entries do not move or custody funds."},200,origin);
+        }
+        const ledgerDetail=url.pathname.match(/^\/api\/v1\/ledger\/journals\/([0-9a-f-]{36})$/i);
+        if (request.method === "GET" && ledgerDetail) {
+          const journal=await env.DB.prepare("SELECT id,transaction_id,source,evidence_type,evidence_reference_hash,currency,total_minor,status,posted_at FROM ledger_journals WHERE id=? AND merchant_id=?").bind(ledgerDetail[1],merchantId).first();
+          if(!journal) return json({error:"Ledger journal not found"},404,origin);
+          const entries=await env.DB.prepare("SELECT e.account_code,a.account_name,a.account_type,e.side,e.amount_minor,e.currency FROM ledger_entries e JOIN ledger_accounts a ON a.merchant_id=e.merchant_id AND a.account_code=e.account_code AND a.currency=e.currency WHERE e.journal_id=? AND e.merchant_id=? ORDER BY e.side DESC").bind(journal.id,merchantId).all();
+          return json({journal,entries:entries.results||[]},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
           const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
@@ -1354,6 +1415,6 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env), runSaasBillingInvoiceCycle(env, controller.scheduledTime)]));
+    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env), runSaasBillingInvoiceCycle(env, controller.scheduledTime), runLedgerRepair(env)]));
   }
 };

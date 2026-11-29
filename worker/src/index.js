@@ -8,7 +8,7 @@ const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(d
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key,x-localproof-timestamp,x-localproof-signature",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -21,8 +21,8 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "payment-initiate" ? 20 : 120;
+  const routeClass = url.pathname.startsWith("/api/localproof/devices/") && url.pathname.endsWith("/nonce") ? "localproof-nonce" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "localproof-nonce" ? 30 : routeClass === "payment-initiate" ? 20 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
@@ -287,6 +287,21 @@ function corsOrigin(request, env) {
   const configured = (env.CORS_ORIGIN || "").split(",").map(x => x.trim()).filter(Boolean);
   return origin && configured.includes(origin) ? origin : "null";
 }
+
+function base64UrlToBytes(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length > 512) throw new Error("Invalid base64url value");
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+async function verifyLocalProofSignature(jwk, payload, signature) {
+  try {
+    if (!jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y || jwk.d) return false;
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, base64UrlToBytes(signature), new TextEncoder().encode(payload));
+  } catch { return false; }
+}
+
 export default {
   async fetch(request, env) {
     const origin = corsOrigin(request, env);
@@ -296,7 +311,7 @@ export default {
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key,x-localproof-signature,x-localproof-timestamp",
           "access-control-max-age": "600",
           "vary": "Origin"
         }
@@ -323,6 +338,114 @@ export default {
       }
     }
     try {
+
+      // LocalProof routes are advisory-only. They never mutate transactions or fulfilment.
+      if (request.method === "POST" && url.pathname === "/api/localproof/devices/enroll") {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({ error: "Valid active merchant API key required" }, 401, origin);
+        const body = await request.json().catch(() => null);
+        const jwk = body?.public_key_jwk;
+        const label = String(body?.label || "Android device").trim().slice(0,80) || "Android device";
+        if (!jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" || typeof jwk.x !== "string" || typeof jwk.y !== "string" || jwk.d) return json({ error: "A public P-256 JWK is required; private key material is forbidden" }, 400, origin);
+        try { await crypto.subtle.importKey("jwk", jwk, { name:"ECDSA", namedCurve:"P-256" }, false, ["verify"]); } catch { return json({error:"Invalid P-256 public key"},400,origin); }
+        const canonicalJwk = { kty:"EC", crv:"P-256", x:jwk.x, y:jwk.y, ext:true, key_ops:["verify"] };
+        const thumbprint = await sha256(JSON.stringify({crv:"P-256",kty:"EC",x:jwk.x,y:jwk.y}));
+        const deviceId = makeId();
+        await env.DB.prepare("INSERT INTO localproof_devices (id,merchant_id,label,public_key_jwk,key_thumbprint,status,enrolled_at) VALUES (?,?,?,?,?,'active',datetime('now'))")
+          .bind(deviceId,merchantId,label,JSON.stringify(canonicalJwk),thumbprint).run();
+        await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,metadata_json) VALUES (?,?,?,'device_enrolled',?)")
+          .bind(makeId(),merchantId,deviceId,JSON.stringify({label,key_thumbprint:thumbprint})).run();
+        return json({device_id:deviceId,status:"active",signature_algorithm:"ECDSA-P256-SHA256",nonce_endpoint:"/api/localproof/devices/"+deviceId+"/nonce",observation_endpoint:"/api/localproof/devices/"+deviceId+"/observations",warning:"Notification observations are not bank confirmation and cannot activate paid entitlements."},201,origin);
+      }
+      const localProofNonce = url.pathname.match(/^\/api\/localproof\/devices\/([0-9a-f-]{36})\/nonce$/i);
+      if (request.method === "POST" && localProofNonce) {
+        const merchantId = await authenticate(request, env);
+        if (!merchantId) return json({error:"Valid active merchant API key required"},401,origin);
+        const deviceId = localProofNonce[1];
+        const device = await env.DB.prepare("SELECT id,status FROM localproof_devices WHERE id=? AND merchant_id=?").bind(deviceId,merchantId).first();
+        if (!device || device.status !== "active") return json({error:"Active device not found for this merchant"},404,origin);
+        const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");
+        const nonceHash = await sha256(nonce);
+        await env.DB.prepare("DELETE FROM localproof_nonces WHERE expires_at < unixepoch() OR (used_at IS NOT NULL AND used_at < datetime('now','-1 day'))").run();
+        await env.DB.prepare("INSERT INTO localproof_nonces (device_id,nonce_hash,expires_at) VALUES (?,?,unixepoch()+300)").bind(deviceId,nonceHash).run();
+        return json({nonce,expires_in_seconds:300},200,origin);
+      }
+      const localProofEvents = url.pathname.match(/^\/api\/localproof\/devices\/([0-9a-f-]{36})\/observations$/i);
+      if (request.method === "POST" && localProofEvents) {
+        const deviceId = localProofEvents[1];
+        const raw = await request.text();
+        if (raw.length > 8192) return json({error:"Observation payload too large"},413,origin);
+        let body;
+        try { body = JSON.parse(raw); } catch { return json({error:"Invalid JSON"},400,origin); }
+        const device = await env.DB.prepare("SELECT id,merchant_id,public_key_jwk,status FROM localproof_devices WHERE id=?").bind(deviceId).first();
+        if (!device || device.status !== "active") return json({error:"Active device not found"},404,origin);
+        const timestamp = String(request.headers.get("x-localproof-timestamp") || "");
+        const signature = request.headers.get("x-localproof-signature") || "";
+        if (!/^\d{10}$/.test(timestamp) || Math.abs(Math.floor(Date.now()/1000)-Number(timestamp)) > 300) return json({error:"Expired or invalid timestamp"},401,origin);
+        const eventUuid = String(body.event_uuid || "");
+        const nonce = String(body.nonce || "");
+        const sourcePackage = String(body.source_package || "");
+        const parserVersion = String(body.parser_version || "");
+        const observedAt = String(body.observed_at || "");
+        const amountMinor = body.amount_minor === null ? null : Number(body.amount_minor);
+        const utr = body.utr ? String(body.utr).replace(/\s/g,"").slice(0,80) : "";
+        if (!/^[0-9a-f-]{36}$/i.test(eventUuid) || !/^[a-f0-9]{64}$/i.test(nonce) || !/^[A-Za-z0-9_.]+$/.test(sourcePackage) || sourcePackage.length>180 || !/^\d+\.\d+$/.test(parserVersion) || !Number.isFinite(Date.parse(observedAt)) || Math.abs(Date.now()-Date.parse(observedAt))>86400000 || !(amountMinor===null || Number.isSafeInteger(amountMinor)&&amountMinor>0&&amountMinor<=1000000000) || body.currency!=="INR" || (utr && !/^[A-Za-z0-9-]{6,80}$/.test(utr))) return json({error:"Invalid observation fields"},400,origin);
+        const canonical = {event_uuid:eventUuid,nonce,source:"android_notification_observation",source_package:sourcePackage,parser_version:parserVersion,amount_minor:amountMinor,currency:"INR",observed_at:new Date(observedAt).toISOString(),utr:utr||null};
+        const payloadHash = await sha256(JSON.stringify(canonical));
+        const signedPayload = ["PAYNEX-LOCALPROOF-V1",deviceId,nonce,timestamp,eventUuid,payloadHash].join("\n");
+        if (!await verifyLocalProofSignature(JSON.parse(device.public_key_jwk),signedPayload,signature)) return json({error:"Invalid device signature"},401,origin);
+        const nonceHash = await sha256(nonce);
+        const consumed = await env.DB.prepare("UPDATE localproof_nonces SET used_at=datetime('now') WHERE device_id=? AND nonce_hash=? AND used_at IS NULL AND expires_at>=unixepoch()").bind(deviceId,nonceHash).run();
+        if (!consumed.meta?.changes) return json({error:"Nonce expired, missing, or already used"},409,origin);
+        const utrHash = utr ? await sha256(utr.toUpperCase()) : null;
+        try {
+          await env.DB.prepare("INSERT INTO localproof_observations (id,merchant_id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,canonical_payload_hash,match_state) VALUES (?,?,?,?,'android_notification_observation',?,?,?,?,?,?,?,'unmatched')")
+            .bind(makeId(),device.merchant_id,deviceId,eventUuid,sourcePackage,parserVersion,amountMinor,"INR",canonical.observed_at,utrHash,payloadHash).run();
+        } catch (error) {
+          const duplicate = await env.DB.prepare("SELECT id FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(deviceId,eventUuid).first();
+          if (duplicate) return json({received:true,duplicate:true,observation_id:duplicate.id,status:"DEVICE_OBSERVED",payment_verification:"not_verified"},200,origin);
+          throw error;
+        }
+        const observation = await env.DB.prepare("SELECT id FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(deviceId,eventUuid).first();
+        let possibleMatch = false;
+        if (amountMinor !== null) {
+          const candidates = await env.DB.prepare("SELECT id FROM transactions WHERE merchant_id=? AND status='pending' AND amount_minor=? AND currency='INR' AND created_at BETWEEN datetime(?,'-10 minutes') AND datetime(?,'+10 minutes') ORDER BY abs(unixepoch(created_at)-unixepoch(?)) ASC LIMIT 2")
+            .bind(device.merchant_id,amountMinor,canonical.observed_at,canonical.observed_at,canonical.observed_at).all();
+          if ((candidates.results || []).length === 1) {
+            const matched = await env.DB.prepare("UPDATE localproof_observations SET match_state='possible_match',matched_transaction_id=? WHERE id=? AND match_state='unmatched'")
+              .bind(candidates.results[0].id,observation.id).run();
+            possibleMatch = matched.meta?.changes === 1;
+            if (possibleMatch) await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'observation_matched',?,?)")
+              .bind(makeId(),device.merchant_id,deviceId,observation.id,JSON.stringify({transaction_id:candidates.results[0].id,match_type:"amount_and_time_hint"})).run();
+          }
+        }
+        await env.DB.prepare("UPDATE localproof_devices SET last_seen_at=datetime('now') WHERE id=?").bind(deviceId).run();
+        await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'observation_received',?,?)").bind(makeId(),device.merchant_id,deviceId,observation.id,JSON.stringify({source_package:sourcePackage,amount_minor:amountMinor,parser_version:parserVersion,possible_match:possibleMatch})).run();
+        return json({received:true,observation_id:observation.id,status:"DEVICE_OBSERVED",match_state:possibleMatch?"possible_match":"unmatched",payment_verification:"not_verified",fulfilment_triggered:false},201,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/localproof/devices") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Valid active merchant API key required"},401,origin);
+        const rows = await env.DB.prepare("SELECT id,label,status,enrolled_at,last_seen_at,revoked_at FROM localproof_devices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50").bind(merchantId).all();
+        return json({devices:rows.results||[]},200,origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/localproof/observations") {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Valid active merchant API key required"},401,origin);
+        const rows = await env.DB.prepare("SELECT id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,match_state,received_at FROM localproof_observations WHERE merchant_id=? ORDER BY received_at DESC LIMIT 100").bind(merchantId).all();
+        return json({observations:rows.results||[],warning:"Observations are not bank-confirmed payments."},200,origin);
+      }
+      const localProofRevoke = url.pathname.match(/^\/api\/localproof\/devices\/([0-9a-f-]{36})\/revoke$/i);
+      if (request.method === "POST" && localProofRevoke) {
+        const merchantId = await authenticate(request,env);
+        if (!merchantId) return json({error:"Valid active merchant API key required"},401,origin);
+        const deviceId=localProofRevoke[1];
+        const changed=await env.DB.prepare("UPDATE localproof_devices SET status='revoked',revoked_at=datetime('now') WHERE id=? AND merchant_id=? AND status='active'").bind(deviceId,merchantId).run();
+        if(!changed.meta?.changes) return json({error:"Active device not found for this merchant"},404,origin);
+        await env.DB.prepare("DELETE FROM localproof_nonces WHERE device_id=?").bind(deviceId).run();
+        await env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action) VALUES (?,?,?,'device_revoked')").bind(makeId(),merchantId,deviceId).run();
+        return json({device_id:deviceId,status:"revoked"},200,origin);
+      }
       if (url.pathname.startsWith("/api/admin/")) {
         if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
         if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);

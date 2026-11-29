@@ -561,7 +561,7 @@ export default {
             const monthlyVolume = String(item.monthlyVolume || item.monthly_volume || "Not provided").trim().slice(0, 80);
             const useCase = String(item.useCase || item.use_case || "Imported from the legacy AppDeploy report; detailed payment use case was not included in the export.").trim().slice(0, 2000);
             if (!legacyId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || businessName.length < 2) { rejected++; continue; }
-            const existing = await env.DB.prepare("SELECT id FROM gateway_applications WHERE legacy_source_id=?").bind(legacyId).first();
+            const existing = await env.DB.prepare("SELECT application_id FROM legacy_application_imports WHERE legacy_source_id=?").bind(legacyId).first();
             if (existing) { skipped++; continue; }
             const allowedStatuses = ["submitted","under_review","more_info_required","approved","rejected"];
             const candidateStatus = String(item.status || "submitted").toLowerCase();
@@ -579,8 +579,9 @@ export default {
             const applicantName = String(item.applicantName || item.applicant_name || "").trim().slice(0,100) || null;
             const reviewNote = String(item.reviewNote || item.review_note || "").trim().slice(0,500) || (status === "approved" ? "Imported as approved in legacy AppDeploy. Worker merchant access still requires separate manual approval." : null);
             const id = makeId();
-            await env.DB.prepare("INSERT INTO gateway_applications (id,legacy_source_id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-              .bind(id,legacyId,email,applicantName,businessName,businessType,website,country,monthlyVolume,useCase,status,gatewayStatus,reviewNote,merchantId).run();
+            await env.DB.prepare("INSERT INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+              .bind(id,email,applicantName,businessName,businessType,website,country,monthlyVolume,useCase,status,gatewayStatus,reviewNote,merchantId).run();
+            await env.DB.prepare("INSERT INTO legacy_application_imports (legacy_source_id,application_id) VALUES (?,?)").bind(legacyId,id).run();
             await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'legacy_application.imported','gateway_application',?,?)")
               .bind(makeId(),merchantId,adminAuth.email,id,JSON.stringify({legacy_source_id:legacyId,legacy_status:status,api_key_issued:false})).run();
             imported++;

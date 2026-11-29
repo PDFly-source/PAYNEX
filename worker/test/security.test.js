@@ -385,3 +385,21 @@ test("refund administration is admin-authenticated and auditable", () => {
   assert.match(source,/refund\."\+action/);
   assert.match(source,/actor,action,resource_type,resource_id,metadata_json/);
 });
+
+test("gateway application submission requires a verified session and records an audit event", () => {
+  assert.match(source, /url\.pathname === "\/api\/applications"/);
+  assert.match(source, /getVerifiedSession\(request, env\)/);
+  assert.match(source, /INSERT INTO gateway_applications/);
+  assert.match(source, /gateway_application\.submitted/);
+  assert.match(source, /url\.pathname === "\/api\/merchant\/applications"/);
+});
+test("gateway application admin queue is protected and decisions create only pending merchant access", async () => {
+  assert.match(source, /url\.pathname === "\/api\/admin\/applications"/);
+  assert.match(source, /gateway_application\."\+decision/);
+  assert.match(source, /merchant_access: decision === "approved" \? "pending_admin_approval" : null/);
+  assert.match(source, /api_key_issued: false/);
+  assert.match(source, /status IN \('submitted','under_review','more_info_required'\)/);
+  const migration = await readFile(new URL("../migrations/0009_gateway_applications.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS gateway_applications/);
+  assert.match(migration, /idx_gateway_applications_status/);
+});

@@ -61,7 +61,7 @@ async function secretMatches(candidate, configured) {
 async function signAdminKeySession(payload, secret) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload)));
-  return btoa(String.fromCharCode(...signature)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(String.fromCharCode(...signature)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 async function verifyAdminKeySession(request, env) {
   const secret = String(env.ADMIN_ACCESS_KEY || "");

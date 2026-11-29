@@ -61,5 +61,5 @@ test("merchant dashboard exposes ledger journals and entry detail view", async (
   assert.match(dashboard,/id="powerRefreshLedger"/);
   assert.match(dashboard,/id="powerLedger"/);
   assert.match(dashboard,/api\("\/api\/v1\/ledger\/journals"\)/);
-  assert.match(dashboard,/api\("\/api\/v1\/ledger\/journals\/"+encodeURIComponent/);
+  assert.ok(dashboard.includes('api("/api/v1/ledger/journals/"+encodeURIComponent'));
 });

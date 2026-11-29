@@ -1,3 +1,5 @@
+> **Architecture V2 authority:** The complete, unified target architecture is now `docs/PAYNEX-ARCHITECTURE-V2.md`. This older 10-system document is retained as the historical/system-level foundation and must be interpreted consistently with V2. Where wording differs, V2 governs.
+
 # PAYNEX 10-System Foundation — Implementation Status
 
 ## Branch and pull request

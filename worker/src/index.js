@@ -1197,13 +1197,13 @@ export default {
           }
           const id=makeId();
           try {
-            await env.DB.prepare("INSERT INTO merchant_provider_connections (id,merchant_id,provider_code,rail_type,environment,status,credential_ciphertext,credential_key_version,public_config_json) VALUES (?,?,?,?,?,'pending_review',?,?,?)")
+            await env.DB.prepare("INSERT INTO merchant_payment_provider_connections (id,merchant_id,provider_code,rail_type,environment,status,credential_ciphertext,credential_key_version,public_config_json) VALUES (?,?,?,?,?,'pending_review',?,?,?)")
               .bind(id,merchantId,provider,rail,environment,encrypted,encrypted ? "v1" : null,JSON.stringify(redactPublicConfig(body.public_config && typeof body.public_config === "object" && !Array.isArray(body.public_config) ? body.public_config : {})).slice(0,4000)).run();
           } catch { return json({error:"Provider connection already exists or could not be saved"},409,origin); }
           return json({id,provider_code:provider,rail_type:rail,environment,status:"pending_review",credentials_returned:false},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/provider-connections") {
-          const rows=await env.DB.prepare("SELECT id,provider_code,rail_type,environment,status,public_config_json,verified_at,created_at,updated_at,CASE WHEN credential_ciphertext IS NULL THEN 0 ELSE 1 END AS credentials_configured FROM merchant_provider_connections WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
+          const rows=await env.DB.prepare("SELECT id,provider_code,rail_type,environment,status,public_config_json,verified_at,created_at,updated_at,CASE WHEN credential_ciphertext IS NULL THEN 0 ELSE 1 END AS credentials_configured FROM merchant_payment_provider_connections WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantId).all();
           return json({connections:rows.results || []},200,origin);
         }
         if (request.method === "POST" && url.pathname === "/api/v1/routing-rules") {
@@ -1236,7 +1236,7 @@ export default {
           }
           const active=await env.DB.prepare("SELECT id,status FROM payment_attempts WHERE merchant_id=? AND order_id=? AND status IN ('created','pending','unknown') ORDER BY created_at DESC LIMIT 1").bind(merchantId,orderId).first();
           if (active) return json({error:"An earlier attempt is unresolved; resolve it before trying another rail",active_attempt:active},409,origin);
-          const connections=await env.DB.prepare("SELECT rail_type,provider_code FROM merchant_provider_connections WHERE merchant_id=? AND status='active' AND environment='live'").bind(merchantId).all();
+          const connections=await env.DB.prepare("SELECT rail_type,provider_code FROM merchant_payment_provider_connections WHERE merchant_id=? AND status='active' AND environment='live'").bind(merchantId).all();
           const merchant=await env.DB.prepare("SELECT upi_id,business_name,upi_account_type,upi_ownership_verified FROM merchants WHERE id=?").bind(merchantId).first();
           const available=[...new Set((connections.results||[]).map(x=>x.rail_type))];
           if (merchant?.upi_id && merchant.upi_account_type === "business" && Number(merchant.upi_ownership_verified) === 1) available.push("direct_upi");

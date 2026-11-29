@@ -35,3 +35,8 @@ test("Dashboard exposes Google, email sign-in and password reset", () => {
     assert.match(dashboard, new RegExp('id="' + id + '"'));
   }
 });
+
+test("email/password sign-up is disabled until a verified transactional sender is configured", () => {
+  assert.match(authSource, /enabled: Boolean\(env\.RESEND_FROM_EMAIL\)/);
+  assert.match(authSource, /sendOnSignUp: Boolean\(env\.RESEND_FROM_EMAIL\)/);
+});

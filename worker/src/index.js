@@ -558,7 +558,7 @@ export default {
         }
         if (request.method === "GET" && url.pathname === "/api/admin/health") {
           const result = await env.DB.prepare("SELECT COUNT(*) AS merchants FROM merchants").first();
-          return json({ status: "ok", environment: String(env.APP_ENV || "unknown"), database: "connected", merchant_records: Number(result?.merchants || 0), payment_provider: String(env.PAYTM_ENABLED || "false") === "true" ? "configured_flag_enabled" : "not_enabled", checked_at: new Date().toISOString() }, 200, origin);
+          return json({ status: "ok", environment: String(env.APP_ENV || "unknown"), database: "connected", merchant_records: Number(result?.merchants || 0), payment_provider: String(env.PAYTM_ENABLED || "false") === "true" ? "configured_flag_enabled" : "not_enabled", google_auth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), email_auth: Boolean(env.RESEND_FROM_EMAIL), checked_at: new Date().toISOString() }, 200, origin);
         }
         if (request.method === "GET" && url.pathname === "/api/admin/audit") {
           const rows = await env.DB.prepare("SELECT a.id,a.merchant_id,a.actor,a.action,a.resource_type,a.resource_id,a.metadata_json,a.created_at,COALESCE(m.business_name,'PAYNEX Platform') AS business_name FROM audit_logs a LEFT JOIN merchants m ON m.id=a.merchant_id ORDER BY a.created_at DESC LIMIT 100").all();

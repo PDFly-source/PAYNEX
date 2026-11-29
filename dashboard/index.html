@@ -130,7 +130,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
      <div class="error" id="powerOrderError"></div><div id="powerOrderResult" class="notice hidden"></div>
     </article>
     <article class="card">
-     <div class="metric-label">Payment attempts</div><div id="powerAttempts"><div class="empty">Connect to load attempts.</div></div>
+     <div class="metric-label">Recent orders · click to start a payment attempt</div><div id="powerOrders"><div class="empty">Connect to load orders.</div></div><div class="metric-label" style="margin-top:18px">Payment attempts</div><div id="powerAttempts"><div class="empty">Connect to load attempts.</div></div>
     </article>
    </div>
    <div class="analytics-grid">
@@ -346,9 +346,14 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  }
  async function refreshPowerSuite(){
   const tasks=await Promise.allSettled([
-   api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing")
+   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing")
   ]);
-  const [attempts,providers,rules,recon,billing]=tasks;
+  const [orders,attempts,providers,rules,recon,billing]=tasks;
+  if(orders.status==="fulfilled"){
+   const rows=orders.value.orders||[];
+   $("powerOrders").innerHTML=rows.length?rows.slice(0,12).map(o=>'<div class="currency-row"><div><strong>'+esc(o.order_number)+'</strong><br><small class="muted">'+money(o.amount_minor,o.currency)+' · '+esc(o.status)+'</small></div>'+(["created","awaiting_payment"].includes(o.status)?'<button class="btn" data-start-order="'+esc(o.id)+'">Start payment</button>':'')+'</div>').join(""):'<div class="empty">No orders yet.</div>';
+   $("powerOrders").querySelectorAll("[data-start-order]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{const result=await api("/api/v1/payment-attempts",{method:"POST",headers:{"idempotency-key":"dash-"+crypto.randomUUID()},body:JSON.stringify({order_id:b.dataset.startOrder})});if(result.upi_intent){const go=confirm("Direct UPI payment intent is ready. Open a UPI app now? This does not confirm payment.");if(go)location.href=result.upi_intent;}else alert("Payment attempt created: "+result.attempt.status+". Live provider checkout is available only after the merchant provider adapter is approved and enabled.");await refreshPowerSuite();}catch(e){alert(e.message);b.disabled=false;}}));
+  } else $("powerOrders").innerHTML='<div class="empty">'+esc(orders.reason.message)+'</div>';
   if(attempts.status==="fulfilled")$("powerAttempts").innerHTML=(attempts.value.attempts||[]).length?(attempts.value.attempts||[]).map(a=>'<div class="currency-row"><div><strong>'+esc(a.rail_type)+' · '+esc(a.status)+'</strong><br><small class="muted">'+esc(a.id)+' · '+money(a.amount_minor,a.currency)+'</small></div><span class="status '+esc(a.status)+'">'+esc(a.status)+'</span></div>').join(""):'<div class="empty">No payment attempts yet.</div>';
   else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
   if(providers.status==="fulfilled")$("powerProviders").innerHTML=(providers.value.connections||[]).map(p=>'<div class="currency-row"><div><strong>'+esc(p.provider_code)+' · '+esc(p.rail_type)+'</strong><br><small class="muted">'+esc(p.environment)+' · credentials '+(p.credentials_configured?'saved':'not saved')+'</small></div><span class="status">'+esc(p.status)+'</span></div>').join("")||'<div class="empty">No provider connections.</div>';

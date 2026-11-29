@@ -309,6 +309,27 @@ async function resolvePaytmReconciliation(env, transactionId, note) {
   }
 }
 
+async function appendBillingJournal(env, eventKey, merchantId, currency, lines, metadata = {}) {
+  const prior = await env.DB.prepare("SELECT entry_hash FROM billing_journal_entries WHERE event_key=?").bind(eventKey).first();
+  if (prior) return { appended:false, duplicate:true, entry_hash:prior.entry_hash };
+  const debit = lines.reduce((n,x)=>n+Number(x.debit_minor||0),0);
+  const credit = lines.reduce((n,x)=>n+Number(x.credit_minor||0),0);
+  if (!Number.isSafeInteger(debit) || debit<1 || debit!==credit || !lines.length) throw new Error("Billing journal must balance exactly");
+  const state = await env.DB.prepare("SELECT last_hash FROM billing_journal_state WHERE id=1").first();
+  if (!state?.last_hash) throw new Error("Billing journal chain state is unavailable");
+  const payload = {event_key:eventKey,merchant_id:merchantId,currency,metadata,lines};
+  const payloadJson = JSON.stringify(payload);
+  const entryHash = await sha256(state.last_hash + "." + payloadJson);
+  const entryId = makeId();
+  const statements = [
+    env.DB.prepare("INSERT INTO billing_journal_entries (id,event_key,previous_hash,entry_hash,payload_json) VALUES (?,?,?,?,?)").bind(entryId,eventKey,state.last_hash,entryHash,payloadJson),
+    ...lines.map(line=>env.DB.prepare("INSERT INTO billing_journal_lines (id,entry_id,merchant_id,account_code,debit_minor,credit_minor,currency) VALUES (?,?,?,?,?,?,?)").bind(makeId(),entryId,merchantId,line.account_code,Number(line.debit_minor||0),Number(line.credit_minor||0),currency)),
+    env.DB.prepare("UPDATE billing_journal_state SET last_hash=? WHERE id=1 AND last_hash=?").bind(entryHash,state.last_hash)
+  ];
+  await env.DB.batch(statements);
+  return {appended:true,entry_hash:entryHash};
+}
+
 async function recordCommissionAccrual(env, transactionId) {
   // Separate-invoice accrual only. Provider split remains unavailable until Phase 3.
   const settings = await env.DB.prepare("SELECT commission_basis_points,commission_collection_mode FROM platform_commercial_settings WHERE id=1").first();
@@ -320,6 +341,10 @@ async function recordCommissionAccrual(env, transactionId) {
   if (!Number.isSafeInteger(feeMinor) || feeMinor < 1) return { accrued:false, reason:"fee_below_one_minor_unit" };
   const result = await env.DB.prepare("INSERT OR IGNORE INTO commission_ledger (id,merchant_id,transaction_id,gross_amount_minor,commission_basis_points,commission_amount_minor,currency,collection_mode,status) VALUES (?,?,?,?,?,?,?,'separate_invoice','pending')")
     .bind(makeId(),tx.merchant_id,tx.id,tx.amount_minor,rate,feeMinor,tx.currency).run();
+  await appendBillingJournal(env,"commission-accrual:"+tx.id,tx.merchant_id,tx.currency,[
+    {account_code:"commission_receivable",debit_minor:feeMinor,credit_minor:0},
+    {account_code:"fee_revenue",debit_minor:0,credit_minor:feeMinor}
+  ],{transaction_id:tx.id,gross_amount_minor:tx.amount_minor,commission_basis_points:rate});
   return { accrued:result.meta?.changes===1, duplicate:result.meta?.changes!==1, fee_amount_minor:feeMinor, currency:tx.currency };
 }
 
@@ -768,14 +793,19 @@ export default {
           const reference=String(body.payment_reference||"").trim().slice(0,160);
           const note=String(body.note||"").trim().slice(0,300);
           if(reference.length<4) return json({error:"A verifiable external payment reference (at least 4 characters) is required"},400,origin);
-          const invoice=await env.DB.prepare("SELECT id,merchant_id,subtotal_minor,currency,status FROM billing_invoices WHERE id=?").bind(invoiceId).first();
-          if(!invoice || invoice.status!=="open") return json({error:"Open invoice not found or already closed"},409,origin);
-          const changed=await env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId).run();
-          if(!changed.meta?.changes) return json({error:"Invoice status changed; refresh and retry"},409,origin);
-          await env.DB.batch([
-            env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId),
-            env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_marked_paid','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({payment_reference:reference,note:note||null,amount_minor:invoice.subtotal_minor,currency:invoice.currency,manual_admin_attestation:true}))
-          ]);
+          const invoice=await env.DB.prepare("SELECT id,merchant_id,subtotal_minor,currency,status,paid_reference FROM billing_invoices WHERE id=?").bind(invoiceId).first();
+          if(!invoice || !["open","paid"].includes(invoice.status)) return json({error:"Invoice not found or void"},409,origin);
+          if(invoice.status==="paid" && invoice.paid_reference!==reference) return json({error:"Invoice is already recorded as paid with a different reference"},409,origin);
+          if(invoice.status==="open"){
+            const changed=await env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId).run();
+            if(!changed.meta?.changes) return json({error:"Invoice status changed; refresh and retry"},409,origin);
+            await env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId).run();
+          }
+          await appendBillingJournal(env,"invoice-payment:"+invoiceId,invoice.merchant_id,invoice.currency,[
+            {account_code:"cash_clearing",debit_minor:invoice.subtotal_minor,credit_minor:0},
+            {account_code:"commission_receivable",debit_minor:0,credit_minor:invoice.subtotal_minor}
+          ],{invoice_id:invoiceId,payment_reference:reference,manual_admin_attestation:true});
+          await env.DB.prepare("INSERT OR IGNORE INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_marked_paid','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({payment_reference:reference,note:note||null,amount_minor:invoice.subtotal_minor,currency:invoice.currency,manual_admin_attestation:true})).run();
           return json({invoice_id:invoiceId,status:"paid",payment_reference:reference,verification_mode:"manual_admin_attestation",note:"This records an administrator-confirmed external payment; it is not bank/UPI auto-verification."},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings") {

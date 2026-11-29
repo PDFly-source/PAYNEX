@@ -166,3 +166,11 @@ Verified renewal purchases for the same merchant, offer and customer identity ex
 - A scheduled repair retries journal posting for verified transactions that have a persisted verified evidence hash but no journal yet.
 - The journal is an accounting mirror of money already credited to the merchant's own external account. It is not a wallet, custody account, pooled balance or settlement service.
 - The merchant dashboard shows journal history and debit/credit details after migration 0011 is applied.
+
+## Direct-to-Merchant UPI profile and QR
+
+- `GET /api/v1/merchant/upi` returns the authenticated merchant's UPI ID, account type and bank-ownership approval state.
+- `POST /api/v1/merchant/upi` saves the merchant-owned UPI ID and account type. Any change resets ownership approval to pending.
+- Public Direct UPI checkout requires a business UPI ID and administrator-approved bank ownership. Personal UPI is private-test-only and cannot be used for public checkout.
+- Hosted checkout renders the generated UPI intent as a dynamic QR with the locally vendored QRCode.js library at `dashboard/vendor/qrcode.min.js`; no external QR API/CDN is used. The library's MIT notice is included in `dashboard/vendor/QRCODE-LICENSE.txt`.
+- A QR scan or UPI app launch is not payment confirmation. Trusted bank/provider evidence or explicit merchant review after checking the bank statement remains required.

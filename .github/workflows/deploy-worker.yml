@@ -36,6 +36,8 @@ jobs:
       - name: Run Worker regression tests
         working-directory: worker
         run: npm test
+      - name: Confirm isolated staging target
+        run: echo "PAYNEX staging only; production Worker and database are not targeted."
       - name: Apply staging gateway application migration
         working-directory: worker
         run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0009_gateway_applications.sql --env staging

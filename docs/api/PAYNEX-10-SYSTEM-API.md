@@ -149,3 +149,21 @@ This route is restricted to an unresolved Direct UPI attempt and requires exact 
     }
 
 The scheduled monthly invoice cycle reads only verified INR transactions from the previous calendar month. It creates a separate PAYNEX SaaS invoice and per-transaction fee lines. It does not deduct fees from customer payments or merchant settlements. The merchant's own account can be exempted by an administrator. Tax is not calculated by this cycle; GST treatment and invoice tax configuration must be completed separately before issuing tax invoices.
+
+## PAYNEX V2 merchant ledger
+
+The merchant ledger is an immutable accounting mirror for verified merchant receipts. It does not move funds and must not be represented as a PAYNEX-held balance or settlement.
+
+    GET /api/v1/ledger/journals
+    x-api-key: pn_live_...
+
+Returns the authenticated merchant's latest journals, including transaction ID, evidence type, currency, amount and posting time.
+
+    GET /api/v1/ledger/journals/JOURNAL_UUID
+    x-api-key: pn_live_...
+
+Returns one merchant-owned journal and its debit/credit lines. The API returns 404 for journals belonging to another merchant.
+
+A journal is posted only for a transaction already in `verified` state and requires a SHA-256 evidence hash from the trusted provider event/status response or the merchant's explicit bank-statement review attestation. The current standard mirror posts a debit to the external merchant bank/UPI cash account and a credit to merchant collection clearing. This is bookkeeping for a receipt already made to the merchant; it does not initiate a transfer, hold customer money, or prove a settlement beyond the supplied verification evidence.
+
+Apply the additive migration `worker/migrations/0011_v2_double_entry_ledger.sql` to the target D1 database before enabling the new ledger endpoints. The Worker test workflow validates a clean local schema plus migrations 0009, 0010 and 0011.

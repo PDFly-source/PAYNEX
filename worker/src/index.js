@@ -383,6 +383,25 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.created','merchant',?,?)").bind(makeId(),merchantId,merchantId,JSON.stringify({source:"admin_dashboard"})).run();
           return json({merchant_id:merchantId,business_name:businessName,email,status:"pending",next_step:"Admin approval is required before an API key is issued."},201,origin);
         }
+        const merchantReviewRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/reviews$/i);
+        if (request.method === "GET" && merchantReviewRoute) {
+          const rows = await env.DB.prepare("SELECT id,review_type,status,reviewer_id,evidence_ref,notes,reviewed_at,created_at FROM merchant_review_records WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantReviewRoute[1]).all();
+          return json({reviews:rows.results || []},200,origin);
+        }
+        if (request.method === "POST" && merchantReviewRoute) {
+          const body = await request.json().catch(() => ({}));
+          const reviewType=String(body.review_type || "");
+          const reviewStatus=String(body.status || "pending");
+          if (!["identity","business","bank_ownership","risk"].includes(reviewType) || !["pending","approved","rejected","expired"].includes(reviewStatus)) return json({error:"Invalid review_type or status"},400,origin);
+          const merchant=await env.DB.prepare("SELECT id FROM merchants WHERE id=?").bind(merchantReviewRoute[1]).first();
+          if(!merchant) return json({error:"Merchant not found"},404,origin);
+          const id=makeId();
+          await env.DB.prepare("INSERT INTO merchant_review_records (id,merchant_id,review_type,status,reviewer_id,evidence_ref,notes,reviewed_at) VALUES (?,?,?,?,?,?,?,CASE WHEN ? IN ('approved','rejected','expired') THEN datetime('now') ELSE NULL END)")
+            .bind(id,merchant.id,reviewType,reviewStatus,"admin",String(body.evidence_ref||"").slice(0,500)||null,String(body.notes||"").slice(0,1000)||null,reviewStatus).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin',?,'merchant_review',?,?)")
+            .bind(makeId(),merchant.id,"merchant_review."+reviewStatus,id,JSON.stringify({review_type:reviewType})).run();
+          return json({id,merchant_id:merchant.id,review_type:reviewType,status:reviewStatus},201,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/merchants") {
           const status = url.searchParams.get("status") || "pending";
           if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);
@@ -394,6 +413,13 @@ export default {
         const match = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/(approve|suspend|reactivate)$/i);
         if (request.method === "POST" && match) {
           const [, merchantId, action] = match;
+          if (action === "approve") {
+            const reviews = await env.DB.prepare("SELECT review_type,status FROM merchant_review_records WHERE merchant_id=? AND review_type IN ('identity','business','bank_ownership')").bind(merchantId).all();
+            const approved = new Set((reviews.results || []).filter(x => x.status === "approved").map(x => x.review_type));
+            if (!["identity","business","bank_ownership"].every(x => approved.has(x))) {
+              return json({ error: "Merchant approval requires approved identity, business and bank ownership review records.", required_reviews: ["identity","business","bank_ownership"] }, 409, origin);
+            }
+          }
           const nextStatus = action === "approve" || action === "reactivate" ? "active" : "suspended";
           const expectedStatus = action === "approve" ? "pending" : action === "suspend" ? "active" : "suspended";
           const updated = await env.DB.prepare("UPDATE merchants SET status=? WHERE id=? AND status=?")
@@ -675,6 +701,11 @@ export default {
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
         const body = await request.json().catch(() => ({}));
         const label = String(body.label || "Rotated key").trim().slice(0, 80) || "Rotated key";
+        const reviews = await env.DB.prepare("SELECT review_type,status FROM merchant_review_records WHERE merchant_id=? AND review_type IN ('identity','business','bank_ownership')").bind(merchantId).all();
+        const approved = new Set((reviews.results || []).filter(x => x.status === "approved").map(x => x.review_type));
+        if (!["identity","business","bank_ownership"].every(x => approved.has(x))) {
+          return json({ error: "Live API key issuance is blocked until identity, business and bank ownership reviews are approved by an administrator.", required_reviews: ["identity","business","bank_ownership"] }, 403, origin);
+        }
         const bytes = crypto.getRandomValues(new Uint8Array(32));
         const apiKey = "pn_live_" + btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
         const keyId = makeId();

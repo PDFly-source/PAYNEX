@@ -1134,15 +1134,17 @@ export default {
           .bind(linkId).first();
         if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
         if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
-        if (row.currency !== "INR") return json({ error: "Unified checkout session currently supports direct UPI in INR; use the existing provider checkout for other currencies." }, 409, origin);
-        if (!row.upi_id) return json({ error: "Merchant has no direct UPI profile configured. Use an enabled official provider checkout." }, 409, origin);
+        const paytmEnabled = env.PAYTM_ENABLED === "true" && env.PAYTM_OWNER_MERCHANT_ID && env.PAYTM_OWNER_MERCHANT_ID === row.merchant_id;
+        if ((paytmEnabled || row.currency === "INR") && row.currency !== "INR") return json({ error: "This checkout provider currently supports INR only." }, 400, origin);
+        if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({ error: "Paytm is enabled but merchant credentials are not configured." }, 503, origin);
+        if (!paytmEnabled && !row.upi_id) return json({ error: "Merchant has no direct UPI profile configured. Use an enabled official provider checkout." }, 409, origin);
         const customerRef = String(body.customer_ref || "").trim().slice(0,120) || null;
         const customerEmail = String(body.customer_email || "").trim().slice(0,254) || null;
         if (customerEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
         const transactionId = makeId();
         const preferences = await env.DB.prepare("SELECT unique_paise_enabled,max_offset_paise FROM merchant_checkout_preferences WHERE merchant_id=?").bind(row.merchant_id).first();
         let offset = 0;
-        if (preferences?.unique_paise_enabled === 1) {
+        if (!paytmEnabled && preferences?.unique_paise_enabled === 1) {
           await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE datetime(expires_at)<=datetime('now')").run();
           const occupiedRows = await env.DB.prepare("SELECT offset_paise FROM merchant_unique_paise_slots WHERE merchant_id=? AND base_amount_minor=? AND datetime(expires_at)>datetime('now')").bind(row.merchant_id,row.amount_minor).all();
           offset = chooseUniquePaiseOffset({ occupiedOffsets:(occupiedRows.results||[]).map(x=>x.offset_paise),maxOffsetPaise:Number(preferences.max_offset_paise||3) });
@@ -1155,19 +1157,24 @@ export default {
         }
         const payableAmount = Number(row.amount_minor) + offset;
         if (!Number.isSafeInteger(payableAmount) || payableAmount > 100000000) return json({ error:"Payable amount exceeds supported UPI limit" },400,origin);
-        let upiIntent;
-        try { upiIntent = buildUpiIntent({ upiId:row.upi_id,payeeName:row.business_name,amountMinor:payableAmount,currency:row.currency,transactionId }); }
-        catch {
-          if (offset) await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
-          return json({ error:"Merchant UPI details are invalid; contact the merchant." },503,origin);
+        let upiIntent = null;
+        if (!paytmEnabled) {
+          try { upiIntent = buildUpiIntent({ upiId:row.upi_id,payeeName:row.business_name,amountMinor:payableAmount,currency:row.currency,transactionId }); }
+          catch {
+            if (offset) await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
+            return json({ error:"Merchant UPI details are invalid; contact the merchant." },503,origin);
+          }
         }
+        const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-","").toUpperCase() : null;
+        const paymentMethod = paytmEnabled ? "paytm_pg" : "upi_intent";
+        const verificationSource = paytmEnabled ? "paytm_pg" : "unverified";
         const sessionId = makeId();
         const sessionToken = createCheckoutSessionToken();
         const tokenHash = await sha256(sessionToken);
         const expiresAt = new Date(Date.now()+30*60*1000).toISOString();
         const statements = [
           env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'checkout_session',?,?)").bind(makeId(),row.merchant_id,"checkout_session.created",sessionId,JSON.stringify({transaction_id:transactionId,base_amount_minor:row.amount_minor,amount_minor:payableAmount,unique_paise_offset_minor:offset})),
-          env.DB.prepare("INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,base_amount_minor,unique_paise_offset_minor) VALUES (?,?,?,?,?,'pending','upi_intent','unverified',?,?)").bind(transactionId,row.merchant_id,row.id,payableAmount,row.currency,row.amount_minor,offset),
+          env.DB.prepare("INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,provider_code,provider_order_id,base_amount_minor,unique_paise_offset_minor) VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?)").bind(transactionId,row.merchant_id,row.id,payableAmount,row.currency,paymentMethod,verificationSource,paytmEnabled?"paytm":null,providerOrderId,row.amount_minor,offset),
           env.DB.prepare("INSERT INTO checkout_sessions (id,transaction_id,merchant_id,token_hash,expires_at) VALUES (?,?,?,?,?)").bind(sessionId,transactionId,row.merchant_id,tokenHash,expiresAt)
         ];
         if (row.offer_id) statements.push(env.DB.prepare("INSERT OR IGNORE INTO payment_fulfillments (transaction_id,merchant_id,offer_id,customer_ref,customer_email,status) VALUES (?,?,?,?,?,'pending')").bind(transactionId,row.merchant_id,row.offer_id,customerRef,customerEmail));
@@ -1176,9 +1183,20 @@ export default {
           await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
           return json({ error:"Could not create checkout session. No payment was initiated." },503,origin);
         }
+        const checkoutSession = {id:sessionId,token:sessionToken,expires_at:expiresAt,events_url:"/api/checkout-sessions/"+sessionId+"/events"};
+        if (paytmEnabled) {
+          try {
+            const config = getPaytmConfig(env);
+            const checkout = await initiatePaytmPayment({ ...config,orderId:providerOrderId,amountMinor:payableAmount,customerId:customerRef||transactionId,customerEmail,callbackUrl:new URL("/api/providers/paytm/callback",request.url).toString() });
+            return json({transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:0,currency:row.currency,payment_provider:"paytm",paytm:{mid:config.mid,order_id:checkout.orderId,txn_token:checkout.txnToken,amount:checkout.amount,checkout_host:config.environment==="production"?"secure.paytmpayments.com":"securestage.paytmpayments.com"},checkout_session:checkoutSession,message:"Paytm checkout is initiated; PAYNEX confirms payment only after signed server-to-server status verification."},201,origin);
+          } catch (error) {
+            await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,reason_code) VALUES (?,?,'paytm','status_api','error',?)").bind(makeId(),transactionId,String(error?.message||"paytm_initiate_error").slice(0,180)).run();
+            return json({error:"Paytm checkout could not be initiated; transaction remains pending for reconciliation.",transaction_id:transactionId},502,origin);
+          }
+        }
         return json({
-          transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:offset,currency:row.currency,upi_intent:upiIntent,
-          checkout_session:{id:sessionId,token:sessionToken,expires_at:expiresAt,events_url:"/api/checkout-sessions/"+sessionId+"/events"},
+          transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:offset,currency:row.currency,upi_intent:upiIntent,payment_provider:"direct_upi",
+          checkout_session:checkoutSession,
           message:"UPI intent is not payment confirmation. Status remains pending until an authorised bank/provider confirms the transaction."
         },201,origin);
       }
@@ -1205,7 +1223,7 @@ export default {
                   const payload = buildCheckoutStatusPayload(row);
                   const signature = JSON.stringify(payload);
                   if (signature !== last) { send("status",payload); last = signature; }
-                  if (TERMINAL_CHECKOUT_STATES.includes(row.status)) break;
+                  if (["failed","expired","refunded"].includes(row.status) || row.status === "verified" && (!row.fulfillment_status || ["fulfilled","review"].includes(row.fulfillment_status))) break;
                   heartbeat();
                   await new Promise(resolve => setTimeout(resolve,2000));
                 }

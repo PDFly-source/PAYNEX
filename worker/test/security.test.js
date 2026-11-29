@@ -86,7 +86,9 @@ test("API routes enforce IP-based rate limits with stricter payment initiation l
   assert.match(source, /async function enforceRateLimit/);
   assert.match(source, /cf-connecting-ip/);
   assert.match(source, /payment-initiate/);
-  assert.match(source, /limit === 20|\? 20 : 120/);
+  assert.ok(source.includes('routeClass === "payment-initiate" ? 20'));
+  assert.ok(source.includes('routeClass === "checkout-session" ? 12'));
+  assert.ok(source.includes('routeClass === "checkout-events" ? 60'));
   assert.match(source, /INSERT INTO rate_limits/);
   assert.match(source, /status: 429/);
   assert.match(source, /"retry-after"/);

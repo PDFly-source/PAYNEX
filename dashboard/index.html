@@ -200,6 +200,14 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
      <div class="error" id="merchantUpiError"></div><div class="notice hidden" id="merchantUpiResult" role="status" aria-live="polite"></div>
     </article>
     <article class="card">
+     <div class="metric-label">Optional UPI matching adjustment</div>
+      <p class="muted" style="font-size:13px">When enabled, PAYNEX adds a unique 1–9 paise offset to the checkout amount for easier reconciliation. It is not proof of payment and remains disabled by default.</p>
+      <label class="metric-label" for="uniquePaiseEnabled">Unique-paise adjustment</label>
+      <select class="field" id="uniquePaiseEnabled" style="width:100%;margin:7px 0 12px"><option value="false">Disabled (recommended default)</option><option value="true">Enabled for Direct UPI</option></select>
+      <label class="metric-label" for="uniquePaiseMax">Maximum offset</label>
+      <select class="field" id="uniquePaiseMax" style="width:100%;margin:7px 0 12px"><option value="1">1 paise</option><option value="2">2 paise</option><option value="3" selected>3 paise</option><option value="4">4 paise</option><option value="5">5 paise</option><option value="6">6 paise</option><option value="7">7 paise</option><option value="8">8 paise</option><option value="9">9 paise</option></select>
+      <button class="btn primary" id="saveCheckoutPreferences" type="button">Save checkout preference</button>
+      <div class="error" id="checkoutPreferenceError"></div><div class="notice hidden" id="checkoutPreferenceResult" role="status" aria-live="polite"></div>
      <div class="metric-label">Payment safety</div>
      <p class="muted" style="font-size:13px">Personal UPI is for permitted manual testing only. Do not use it for public commercial collections unless your bank and applicable rules allow it.</p>
      <p class="muted" style="font-size:13px">UPI intent, app return, screenshot or customer claim never marks a payment verified. Only authorised provider-side confirmation can do that.</p>
@@ -406,6 +414,24 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ async function loadCheckoutPreferences(){
+  try{
+   const p=await api("/api/v1/merchant/checkout-preferences");
+   $("uniquePaiseEnabled").value=p.unique_paise_enabled?"true":"false";
+   $("uniquePaiseMax").value=String(p.max_offset_paise||3);
+  }catch(e){error("checkoutPreferenceError",e.message)}
+ }
+ async function saveCheckoutPreferences(){
+  error("checkoutPreferenceError","");
+  const enabled=$("uniquePaiseEnabled").value==="true",max=Number($("uniquePaiseMax").value);
+  $("saveCheckoutPreferences").disabled=true;
+  try{
+   const p=await api("/api/v1/merchant/checkout-preferences",{method:"POST",body:JSON.stringify({unique_paise_enabled:enabled,max_offset_paise:max})});
+   $("checkoutPreferenceResult").classList.remove("hidden");
+   $("checkoutPreferenceResult").textContent=p.unique_paise_enabled?"Unique-paise adjustment enabled for new Direct UPI checkout sessions.":"Unique-paise adjustment disabled.";
+  }catch(e){error("checkoutPreferenceError",e.message)}
+  finally{$("saveCheckoutPreferences").disabled=false}
+ }
  async function loadMerchantUpiProfile(){
   try{
    const profile=await api("/api/v1/merchant/upi");
@@ -417,6 +443,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   $("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;
   await load();
   await loadMerchantUpiProfile();
+   await loadCheckoutPreferences();
  }
  async function connect(){
   apiKey=$("apiKey").value.trim();
@@ -565,7 +592,18 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }catch(e){error("merchantUpiError",e.message)}
   finally{button.disabled=false}
  });
- $("refreshAudit").addEventListener("click",load);
+  $("saveCheckoutPreferences").addEventListener("click",async()=>{
+   error("checkoutPreferenceError","");
+   const enabled=$("uniquePaiseEnabled").value==="true",max=Number($("uniquePaiseMax").value);
+   const button=$("saveCheckoutPreferences");button.disabled=true;
+   try{
+    const result=await api("/api/v1/merchant/checkout-preferences",{method:"POST",body:JSON.stringify({unique_paise_enabled:enabled,max_offset_paise:max})});
+    $("checkoutPreferenceResult").textContent=result.unique_paise_enabled?"Unique-paise adjustment enabled for new Direct UPI checkout sessions.":"Unique-paise adjustment disabled.";
+    $("checkoutPreferenceResult").classList.remove("hidden");
+   }catch(e){error("checkoutPreferenceError",e.message)}
+   finally{button.disabled=false}
+  });
+  $("refreshAudit").addEventListener("click",load);
  $("refreshWebhooks").addEventListener("click",refreshWebhooks);
  $("refreshDeliveries").addEventListener("click",refreshDeliveries);
  $("createWebhook").addEventListener("click",createWebhook);

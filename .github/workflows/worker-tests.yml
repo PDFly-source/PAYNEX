@@ -2,9 +2,9 @@ name: PAYNEX worker tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/hybrid-settlement-commission-ready-20261129]
   push:
-    branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email]
+    branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129]
 
 jobs:
   worker-tests:

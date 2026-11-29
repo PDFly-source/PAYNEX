@@ -560,7 +560,7 @@ export default {
             const country = String(item.country || "India").trim().slice(0, 60);
             const monthlyVolume = String(item.monthlyVolume || item.monthly_volume || "Not provided").trim().slice(0, 80);
             const useCase = String(item.useCase || item.use_case || "Imported from the legacy AppDeploy report; detailed payment use case was not included in the export.").trim().slice(0, 2000);
-            if (!legacyId || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || businessName.length < 2) { rejected++; continue; }
+            if (!legacyId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || businessName.length < 2) { rejected++; continue; }
             const existing = await env.DB.prepare("SELECT id FROM gateway_applications WHERE legacy_source_id=?").bind(legacyId).first();
             if (existing) { skipped++; continue; }
             const allowedStatuses = ["submitted","under_review","more_info_required","approved","rejected"];

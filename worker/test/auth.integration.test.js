@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import worker from "../src/index.js";
 
 const migration = await readFile(new URL("../migrations/0010_better_auth_core.sql", import.meta.url), "utf8");
 const auth = await readFile(new URL("../src/auth.js", import.meta.url), "utf8");
@@ -39,4 +40,74 @@ test("Dashboard exposes Google, email sign-in and password reset", () => {
 test("email/password sign-up is disabled until a verified transactional sender is configured", () => {
   assert.match(auth, /enabled: Boolean\(env\.RESEND_FROM_EMAIL\)/);
   assert.match(auth, /sendOnSignUp: Boolean\(env\.RESEND_FROM_EMAIL\)/);
+});
+
+
+function adminAuthEnv(secret = "a".repeat(40)) {
+  const DB = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() {
+          if (sql.includes("INSERT INTO rate_limits")) return { request_count: 1 };
+          return null;
+        },
+        async run() { return { meta: { changes: 1 } }; },
+        async all() { return { results: [] }; }
+      };
+      return statement;
+    }
+  };
+  return { DB, ADMIN_ACCESS_KEY: secret, APP_ENV: "staging", CORS_ORIGIN: "https://paynex-api-v2-staging.sbn50088.workers.dev" };
+}
+
+test("admin secret key login issues an HttpOnly Secure SameSite=Strict session accepted by admin routes", async () => {
+  const secret = "PAYNEX-test-admin-secret-key-0123456789";
+  const env = adminAuthEnv(secret);
+  const login = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
+    method: "POST",
+    headers: { origin: "https://paynex-api-v2-staging.sbn50088.workers.dev", "content-type": "application/json" },
+    body: JSON.stringify({ key: secret })
+  }), env, {});
+  assert.equal(login.status, 200);
+  const result = await login.json();
+  assert.equal(result.authenticated, true);
+  assert.equal(result.auth_method, "secret_key");
+  const cookieHeader = login.headers.get("set-cookie");
+  assert.match(cookieHeader, /HttpOnly/);
+  assert.match(cookieHeader, /Secure/);
+  assert.match(cookieHeader, /SameSite=Strict/);
+  assert.doesNotMatch(cookieHeader, new RegExp(secret));
+  const cookie = cookieHeader.split(";")[0];
+  const session = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/session", {
+    headers: { cookie }
+  }), env, {});
+  assert.equal(session.status, 200);
+  assert.equal((await session.json()).auth_method, "secret_key");
+});
+
+test("admin secret key login rejects wrong keys and cross-origin requests", async () => {
+  const env = adminAuthEnv("PAYNEX-test-admin-secret-key-0123456789");
+  const wrong = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
+    method: "POST",
+    headers: { origin: "https://paynex-api-v2-staging.sbn50088.workers.dev", "content-type": "application/json" },
+    body: JSON.stringify({ key: "wrong-key-that-is-long-enough-to-pass-minimum" })
+  }), env, {});
+  assert.equal(wrong.status, 401);
+  const crossOrigin = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
+    method: "POST",
+    headers: { origin: "https://attacker.example", "content-type": "application/json" },
+    body: JSON.stringify({ key: "PAYNEX-test-admin-secret-key-0123456789" })
+  }), env, {});
+  assert.equal(crossOrigin.status, 403);
+});
+
+test("admin secret-key session is cleared by the same-origin logout endpoint", async () => {
+  const env = adminAuthEnv("PAYNEX-test-admin-secret-key-0123456789");
+  const logout = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-logout", {
+    method: "POST",
+    headers: { origin: "https://paynex-api-v2-staging.sbn50088.workers.dev" }
+  }), env, {});
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
 });

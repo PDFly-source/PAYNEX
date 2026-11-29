@@ -354,7 +354,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
  }
  async function refreshPowerSuite(){
   const tasks=await Promise.allSettled([
-   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing"),api("/api/v1/ledger/journals").catch(()=>({journals:[]}))
+   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing"),api("/api/v1/ledger/journals")
   ]);
   const [orders,attempts,providers,rules,recon,billing,ledger]=tasks;
   if(orders.status==="fulfilled"){

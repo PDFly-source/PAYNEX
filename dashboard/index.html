@@ -38,6 +38,22 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   <button class="btn" id="connect" type="button" style="width:100%;margin-top:10px">Connect with API key</button>
  </details>
 </section>
+<section id="onboarding" class="login hidden" style="max-width:760px;margin:30px auto">
+ <div class="eyebrow">MERCHANT ONBOARDING</div><h2>Your gateway application</h2>
+ <p>Submit your business profile and track PAYNEX review. Gateway approval and Worker merchant activation are separate steps; payment processing still requires an approved provider.</p>
+ <form id="gatewayApplicationForm" class="card" style="padding:20px">
+  <label for="applicationBusiness">Business / trading name</label><input class="field" id="applicationBusiness" maxlength="100" required placeholder="Your business name">
+  <label for="applicationType">Business type</label><select class="field" id="applicationType"><option>Individual / Freelancer</option><option>Proprietorship</option><option>Partnership</option><option>LLP</option><option>Private Limited</option><option>Other</option></select>
+  <label for="applicationWebsite">Website or app URL (optional)</label><input class="field" id="applicationWebsite" maxlength="500" type="url" placeholder="https://example.com">
+  <label for="applicationCountry">Country</label><input class="field" id="applicationCountry" maxlength="60" value="India" required>
+  <label for="applicationVolume">Expected monthly volume</label><select class="field" id="applicationVolume"><option>Below ₹1 lakh</option><option>₹1–5 lakh</option><option>₹5–25 lakh</option><option>₹25 lakh–₹1 crore</option><option>Above ₹1 crore</option></select>
+  <label for="applicationUseCase">Payment use case</label><textarea class="field" id="applicationUseCase" maxlength="2000" rows="4" required placeholder="Describe what you sell, how customers pay, and how you fulfil orders (at least 10 characters)."></textarea>
+  <button class="btn primary" id="submitGatewayApplication" type="submit">Submit gateway application</button>
+  <div class="error" id="applicationSubmitError"></div>
+ </form>
+ <div class="section" style="padding:20px 0"><div class="section-head"><h2>Your applications</h2><button class="btn" id="refreshApplications" type="button">↻ Refresh</button></div><div id="myApplications"><p class="muted">Loading applications…</p></div></div>
+ <button class="btn" id="onboardingLogout" type="button">Sign out</button>
+</section>
 <div id="app" class="layout hidden">
  <aside class="side">
   <div class="nav active"><span>▦</span>Overview</div><div class="nav"><span>↔</span>Transactions</div><div class="nav"><span>⌁</span>Analytics</div><div class="nav"><span>⌘</span>Payment links</div>
@@ -347,6 +363,29 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
   }catch(e){error("loginError",e.message)}
   finally{$("forgotPassword").disabled=false}
  }
+ async function loadMyApplications(){
+  const box=$("myApplications");box.innerHTML='<p class="muted">Loading applications…</p>';
+  try{
+   const response=await fetch("/api/merchant/applications",{credentials:"same-origin",cache:"no-store"});
+   const data=await response.json().catch(()=>({error:"Invalid response"}));
+   if(!response.ok)throw new Error(data.error||"Could not load applications");
+   const rows=data.applications||[];
+   box.innerHTML=rows.length?rows.map(a=>'<article class="currency-row"><div><strong>'+esc(a.business_name)+'</strong><br><small class="muted">'+esc(a.business_type)+' · '+esc(a.country)+' · '+esc(a.created_at)+'</small><p class="muted">Review: '+esc(a.status.replaceAll("_"," "))+' · Gateway: '+esc(a.gateway_status.replaceAll("_"," "))+'</p>'+(a.review_note?'<p class="muted">Admin note: '+esc(a.review_note)+'</p>':'')+'</div></article>').join(""):'<div class="empty">No applications yet. Submit your business profile above.</div>';
+  }catch(e){box.innerHTML='<p class="error">'+esc(e.message)+'</p>'}
+ }
+ async function submitGatewayApplication(event){
+  event.preventDefault();error("applicationSubmitError","");
+  const button=$("submitGatewayApplication");button.disabled=true;
+  const payload={business_name:$("applicationBusiness").value.trim(),business_type:$("applicationType").value,website:$("applicationWebsite").value.trim(),country:$("applicationCountry").value.trim(),monthly_volume:$("applicationVolume").value,use_case:$("applicationUseCase").value.trim()};
+  try{
+   const response=await fetch("/api/applications",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(payload)});
+   const data=await response.json().catch(()=>({error:"Invalid response"}));
+   if(!response.ok)throw new Error(data.error||"Application could not be submitted");
+   $("gatewayApplicationForm").reset();$("applicationCountry").value="India";
+   await loadMyApplications();alert("Gateway application submitted. Track its review status below.");
+  }catch(e){error("applicationSubmitError",e.message)}
+  finally{button.disabled=false}
+ }
  async function checkExistingSession(){
   try{
    const response=await fetch("/api/auth/get-session",{credentials:"same-origin",cache:"no-store"});
@@ -359,7 +398,8 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
     }catch(authError){
      const message=String(authError?.message||"");
      if(/unauthori[sz]ed|401/i.test(message)){
-      error("loginError","Google sign-in succeeded for "+session.user.email+", but this email does not have an active PAYNEX merchant account yet. Your login is safe; merchant onboarding/activation is required before the dashboard can open.");
+      $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");
+      await loadMyApplications();
      }else{
       error("loginError","Google sign-in succeeded, but the merchant dashboard could not load: "+(message||"Please try again."));
      }
@@ -369,6 +409,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    error("loginError","Could not verify your PAYNEX session. Please refresh and try again.");
   }
  }
+ $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("connect").addEventListener("click",connect);
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
  $("emailAuth").addEventListener("click",emailAuth);

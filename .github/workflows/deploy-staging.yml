@@ -8,6 +8,13 @@ on:
       - "worker/**"
       - "dashboard/**"
       - ".github/workflows/deploy-staging.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "worker/**"
+      - "dashboard/**"
+      - ".github/workflows/deploy-staging.yml"
   workflow_dispatch:
 
 concurrency:

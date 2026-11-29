@@ -180,11 +180,13 @@ test("dashboard renders merchant security activity history", async () => {
   assert.match(dashboard, /function renderAudit/);
 });
 
-test("admin API is disabled without a configured token and requires token authentication", () => {
-  assert.match(source, /if \(!env\.ADMIN_API_TOKEN\) return json\(\{ error: "Admin access is not configured" \}, 503/);
-  assert.match(source, /authenticateAdmin\(request, env\)/);
-  assert.match(source, /x-admin-token/);
-  assert.match(source, /const \[a, b\] = await Promise\.all\(\[sha256\(supplied\), sha256\(expected\)\]\)/);
+test("admin API requires a verified session and exact configured email allowlist", () => {
+  assert.match(source, /const allowedEmail = String\(env\.ADMIN_EMAIL \|\| ""\)\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(source, /auth\.api\.getSession\(\{ headers: request\.headers \}\)/);
+  assert.match(source, /session\?\.user\?\.emailVerified !== true/);
+  assert.match(source, /email !== allowedEmail/);
+  assert.match(source, /adminAuth\.ok/);
+  assert.doesNotMatch(source, /x-admin-token/);
 });
 
 test("admin merchant actions validate status transitions and audit changes", () => {
@@ -196,14 +198,17 @@ test("admin merchant actions validate status transitions and audit changes", () 
   assert.match(source, /await sha256\(issuedKey\)/);
 });
 
-test("admin dashboard keeps admin token in memory and supports merchant review", async () => {
+test("admin dashboard uses Google sign-in and supports merchant review", async () => {
   const dashboard = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
-  assert.match(dashboard, /x-admin-token/);
+  assert.match(dashboard, /id="googleAdminSignIn"/);
+  assert.match(dashboard, /sign-in\/social/);
+  assert.match(dashboard, /callbackURL:location\.origin\+"\/admin"/);
+  assert.match(dashboard, /verifyAdminSession\(\)/);
   assert.match(dashboard, /Approve \+ issue key/);
   assert.match(dashboard, /Suspend/);
   assert.match(dashboard, /Reactivate/);
-  assert.match(dashboard, /adminToken=""/);
   assert.match(dashboard, /One-time merchant API key/);
+  assert.doesNotMatch(dashboard, /x-admin-token|id="token"/);
 });
 
 test("webhook delivery history is authenticated, merchant-scoped and paginated", () => {

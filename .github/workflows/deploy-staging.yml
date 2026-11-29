@@ -1,0 +1,40 @@
+name: Deploy PAYNEX staging Worker
+
+on:
+  push:
+    branches:
+      - feat/better-auth-google-email
+    paths:
+      - "worker/**"
+      - "dashboard/**"
+      - ".github/workflows/deploy-staging.yml"
+  workflow_dispatch:
+
+# Privileged staging deployment is intentionally limited to the trusted
+# auth feature branch and manual dispatch. Pull requests must use CI-only
+# workflows and must never receive the Cloudflare deployment credential.
+concurrency:
+  group: paynex-worker-staging-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker syntax
+        run: node --check worker/src/index.js
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Run Worker regression tests
+        working-directory: worker
+        run: npm test
+      - name: Deploy staging Worker only
+        working-directory: worker
+        run: npx wrangler deploy --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

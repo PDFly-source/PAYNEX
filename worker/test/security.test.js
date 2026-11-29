@@ -180,11 +180,14 @@ test("dashboard renders merchant security activity history", async () => {
   assert.match(dashboard, /function renderAudit/);
 });
 
-test("admin API is disabled without a configured token and requires token authentication", () => {
-  assert.match(source, /if \(!env\.ADMIN_API_TOKEN\) return json\(\{ error: "Admin access is not configured" \}, 503/);
-  assert.match(source, /authenticateAdmin\(request, env\)/);
-  assert.match(source, /x-admin-token/);
-  assert.match(source, /const \[a, b\] = await Promise\.all\(\[sha256\(supplied\), sha256\(expected\)\]\)/);
+test("admin API requires a verified session and exact configured email allowlist", () => {
+  assert.match(source, /const allowedEmail = String\(env\.ADMIN_EMAIL \|\| ""\)\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(source, /auth\.api\.getSession\(\{ headers: request\.headers \}\)/);
+  assert.match(source, /session\?\.user\?\.emailVerified !== true/);
+  assert.match(source, /email !== allowedEmail/);
+  assert.match(source, /adminAuth\.ok/);
+  assert.match(source, /providerId='google'/);
+  assert.doesNotMatch(source, /ADMIN_API_TOKEN/);
 });
 
 test("admin merchant actions validate status transitions and audit changes", () => {
@@ -196,14 +199,17 @@ test("admin merchant actions validate status transitions and audit changes", () 
   assert.match(source, /await sha256\(issuedKey\)/);
 });
 
-test("admin dashboard keeps admin token in memory and supports merchant review", async () => {
+test("admin dashboard uses Google sign-in and supports merchant review", async () => {
   const dashboard = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
-  assert.match(dashboard, /x-admin-token/);
+  assert.match(dashboard, /id="googleAdminSignIn"/);
+  assert.match(dashboard, /sign-in\/social/);
+  assert.match(dashboard, /callbackURL:location\.origin\+"\/admin"/);
+  assert.match(dashboard, /verifyAdminSession\(\)/);
   assert.match(dashboard, /Approve \+ issue key/);
   assert.match(dashboard, /Suspend/);
   assert.match(dashboard, /Reactivate/);
-  assert.match(dashboard, /adminToken=""/);
   assert.match(dashboard, /One-time merchant API key/);
+  assert.doesNotMatch(dashboard, /x-admin-token|id="token"/);
 });
 
 test("webhook delivery history is authenticated, merchant-scoped and paginated", () => {
@@ -378,4 +384,22 @@ test("refund administration is admin-authenticated and auditable", () => {
   assert.match(source,/url\.pathname === "\/api\/admin\/refunds"/);
   assert.match(source,/refund\."\+action/);
   assert.match(source,/actor,action,resource_type,resource_id,metadata_json/);
+});
+
+test("gateway application submission requires a verified session and records an audit event", () => {
+  assert.match(source, /url\.pathname === "\/api\/applications"/);
+  assert.match(source, /getVerifiedSession\(request, env\)/);
+  assert.match(source, /INSERT INTO gateway_applications/);
+  assert.match(source, /gateway_application\.submitted/);
+  assert.match(source, /url\.pathname === "\/api\/merchant\/applications"/);
+});
+test("gateway application admin queue is protected and decisions create only pending merchant access", async () => {
+  assert.match(source, /url\.pathname === "\/api\/admin\/applications"/);
+  assert.match(source, /gateway_application\."\+decision/);
+  assert.match(source, /merchant_access: decision === "approved" \? "pending_admin_approval" : null/);
+  assert.match(source, /api_key_issued: false/);
+  assert.match(source, /status IN \('submitted','under_review','more_info_required'\)/);
+  const migration = await readFile(new URL("../migrations/0009_gateway_applications.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS gateway_applications/);
+  assert.match(migration, /idx_gateway_applications_status/);
 });

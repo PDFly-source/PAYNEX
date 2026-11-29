@@ -2,13 +2,14 @@ import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackField
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
 import { validateMerchantUpiId } from "./merchant-upi.js";
+import { createPaynexAuth } from "./auth.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -36,27 +37,68 @@ async function enforceRateLimit(env, request, url) {
   }
 }
 async function authenticateAdmin(request, env) {
-  const supplied = request.headers.get("x-admin-token") || "";
-  const expected = env.ADMIN_API_TOKEN || "";
-  if (!expected || !supplied || supplied.length > 512) return false;
-  const [a, b] = await Promise.all([sha256(supplied), sha256(expected)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+  if (!allowedEmail) return { ok: false, status: 503, error: "Admin email allowlist is not configured" };
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    const email = String(session?.user?.email || "").trim().toLowerCase();
+    if (!email || session?.user?.emailVerified !== true) {
+      return { ok: false, status: 401, error: "A verified Google/email session is required" };
+    }
+    if (email !== allowedEmail) {
+      return { ok: false, status: 403, error: "This account is not authorised for the PAYNEX Admin Portal" };
+    }
+    const googleAccount = await env.DB.prepare(
+      "SELECT id FROM account WHERE userId=? AND providerId='google' LIMIT 1"
+    ).bind(session.user.id).first();
+    if (!googleAccount) {
+      return { ok: false, status: 403, error: "Link and sign in with the authorised Google account to access the Admin Portal" };
+    }
+    return { ok: true, email };
+  } catch {
+    return { ok: false, status: 401, error: "Admin session could not be verified" };
+  }
+}
+async function getVerifiedSession(request, env) {
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    const email = String(session?.user?.email || "").trim().toLowerCase();
+    if (!email || session?.user?.emailVerified !== true) return null;
+    return { email, name: String(session.user.name || "").slice(0, 100) };
+  } catch {
+    return null;
+  }
 }
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
   if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
-  if (!key) return null;
-  const keyHash = await sha256(key);
-  const row = await env.DB.prepare(
-    "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
-  ).bind(keyHash).first();
-  if (row) {
-    await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
-      .bind(keyHash).run();
+  if (key) {
+    const keyHash = await sha256(key);
+    const row = await env.DB.prepare(
+      "SELECT k.merchant_id FROM api_keys k JOIN merchants m ON m.id=k.merchant_id WHERE k.key_hash = ? AND k.revoked_at IS NULL AND m.status = 'active'"
+    ).bind(keyHash).first();
+    if (row) {
+      await env.DB.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?")
+        .bind(keyHash).run();
+      return row.merchant_id;
+    }
   }
-  return row?.merchant_id || null;
+
+  // Browser dashboard authentication: require a valid Better Auth session
+  // and a verified email that exactly matches an active merchant record.
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user?.email || session.user.emailVerified !== true) return null;
+    const merchant = await env.DB.prepare(
+      "SELECT id FROM merchants WHERE lower(email)=lower(?) AND status='active' LIMIT 1"
+    ).bind(session.user.email).first();
+    return merchant?.id || null;
+  } catch {
+    return null;
+  }
 }
 async function encryptSecret(value, masterKey) {
   if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");
@@ -289,6 +331,16 @@ function corsOrigin(request, env) {
 }
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/auth/")) {
+      try {
+        const auth = createPaynexAuth(env);
+        return await auth.handler(request);
+      } catch (error) {
+        // Do not expose secrets or provider configuration values in responses.
+        return json({ error: "Authentication service is not configured", detail: String(error?.message || "auth_unavailable").slice(0, 180) }, 503);
+      }
+    }
     const origin = corsOrigin(request, env);
     if (request.method === "OPTIONS") {
       return new Response(null, {
@@ -296,13 +348,16 @@ export default {
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,x-admin-token,idempotency-key",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
           "access-control-max-age": "600",
           "vary": "Origin"
         }
       });
     }
-    const url = new URL(request.url);
+    if (request.method === "GET" && ["/admin", "/admin/", "/admin.html"].includes(url.pathname) && env.ASSETS) {
+      const assetUrl = new URL("/admin.html", request.url);
+      return env.ASSETS.fetch(new Request(assetUrl, request));
+    }
     if (request.method === "GET" && ["/", "/dashboard", "/dashboard/"].includes(url.pathname) && env.ASSETS) {
       const assetUrl = new URL("/index.html", request.url);
       return env.ASSETS.fetch(new Request(assetUrl, request));
@@ -323,9 +378,84 @@ export default {
       }
     }
     try {
+      if (request.method === "POST" && url.pathname === "/api/applications") {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        const body = await request.json().catch(() => ({}));
+        const businessName = String(body.business_name || "").trim().slice(0, 100);
+        const businessType = String(body.business_type || "").trim().slice(0, 80);
+        const website = String(body.website || "").trim().slice(0, 500) || null;
+        const country = String(body.country || "India").trim().slice(0, 60);
+        const monthlyVolume = String(body.monthly_volume || "Below ₹1 lakh").trim().slice(0, 80);
+        const useCase = String(body.use_case || "").trim().slice(0, 2000);
+        if (businessName.length < 2 || businessType.length < 2 || useCase.length < 10) {
+          return json({ error: "Business name, business type and a payment use case of at least 10 characters are required" }, 400, origin);
+        }
+        if (website && (!/^https:\/\//i.test(website) || website.length > 500)) {
+          return json({ error: "Website must be a valid HTTPS URL" }, 400, origin);
+        }
+        const existing = await env.DB.prepare(
+          "SELECT id,status FROM gateway_applications WHERE lower(applicant_email)=? AND status IN ('submitted','under_review','more_info_required') ORDER BY created_at DESC LIMIT 1"
+        ).bind(applicant.email).first();
+        if (existing) return json({ error: "You already have an application awaiting review", application_id: existing.id, status: existing.status }, 409, origin);
+        const id = makeId();
+        await env.DB.prepare(
+          "INSERT INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status) VALUES (?,?,?,?,?,?,?,?,?,'submitted')"
+        ).bind(id, applicant.email, applicant.name, businessName, businessType, website, country, monthlyVolume, useCase).run();
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,NULL,?,'gateway_application.submitted','gateway_application',?,?)"
+        ).bind(makeId(), applicant.email, id, JSON.stringify({ business_name: businessName })).run();
+        return json({ application: { id, status: "submitted", business_name: businessName, created_at: new Date().toISOString() } }, 201, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/api/merchant/applications") {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        const rows = await env.DB.prepare(
+          "SELECT id,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,created_at,updated_at FROM gateway_applications WHERE lower(applicant_email)=? ORDER BY created_at DESC LIMIT 50"
+        ).bind(applicant.email).all();
+        return json({ applications: rows.results || [] }, 200, origin);
+      }
       if (url.pathname.startsWith("/api/admin/")) {
-        if (!env.ADMIN_API_TOKEN) return json({ error: "Admin access is not configured" }, 503, origin);
-        if (!await authenticateAdmin(request, env)) return json({ error: "Unauthorised" }, 401, origin);
+        const adminAuth = await authenticateAdmin(request, env);
+        if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/applications") {
+          const status = url.searchParams.get("status") || "submitted";
+          const allowed = ["submitted","under_review","more_info_required","approved","rejected","all"];
+          if (!allowed.includes(status)) return json({ error: "Invalid application status" }, 400, origin);
+          const query = "SELECT id,applicant_email,applicant_name,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,merchant_id,created_at,updated_at FROM gateway_applications " + (status === "all" ? "" : "WHERE status=? ") + "ORDER BY created_at DESC LIMIT 100";
+          const rows = status === "all" ? await env.DB.prepare(query).all() : await env.DB.prepare(query).bind(status).all();
+          return json({ applications: rows.results || [] }, 200, origin);
+        }
+        const applicationDecision = url.pathname.match(/^\/api\/admin\/applications\/([0-9a-f-]{36})\/decision$/i);
+        if (request.method === "POST" && applicationDecision) {
+          const [, applicationId] = applicationDecision;
+          const body = await request.json().catch(() => ({}));
+          const decision = String(body.decision || "");
+          const note = String(body.note || "").trim().slice(0, 500);
+          if (!["approved","rejected","more_info_required","under_review"].includes(decision)) {
+            return json({ error: "Invalid application decision" }, 400, origin);
+          }
+          const application = await env.DB.prepare("SELECT * FROM gateway_applications WHERE id=?").bind(applicationId).first();
+          if (!application) return json({ error: "Gateway application not found" }, 404, origin);
+          if (["approved","rejected"].includes(application.status)) return json({ error: "Application has already received a final decision" }, 409, origin);
+          let merchantId = application.merchant_id || null;
+          if (decision === "approved") {
+            const existingMerchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(application.applicant_email).first();
+            merchantId = existingMerchant?.id || makeId();
+            if (!existingMerchant) {
+              await env.DB.prepare("INSERT INTO merchants (id,business_name,email,currency,status) VALUES (?,?,?,'INR','pending')")
+                .bind(merchantId, application.business_name, application.applicant_email).run();
+            }
+          }
+          const nextGatewayStatus = decision === "approved" ? "provider_pending" : application.gateway_status;
+          await env.DB.prepare(
+            "UPDATE gateway_applications SET status=?,gateway_status=?,review_note=?,reviewed_by=?,merchant_id=?,updated_at=datetime('now') WHERE id=?"
+          ).bind(decision, nextGatewayStatus, note || null, adminAuth.email, merchantId, applicationId).run();
+          await env.DB.prepare(
+            "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,? ,?,'gateway_application',?,?)"
+          ).bind(makeId(), merchantId, adminAuth.email, "gateway_application."+decision, applicationId, JSON.stringify({ note: note || null })).run();
+          return json({ application_id: applicationId, status: decision, gateway_status: nextGatewayStatus, merchant_id: merchantId, merchant_access: decision === "approved" ? "pending_admin_approval" : null, api_key_issued: false }, 200, origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/reconciliation") {
           const status = url.searchParams.get("status") || "open";
           if (!["open","investigating","resolved","ignored"].includes(status)) return json({error:"Invalid case status"},400,origin);

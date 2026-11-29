@@ -354,7 +354,24 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1440px;m
    $("powerOrders").innerHTML=rows.length?rows.slice(0,12).map(o=>'<div class="currency-row"><div><strong>'+esc(o.order_number)+'</strong><br><small class="muted">'+money(o.amount_minor,o.currency)+' · '+esc(o.status)+'</small></div>'+(["created","awaiting_payment"].includes(o.status)?'<button class="btn" data-start-order="'+esc(o.id)+'">Start payment</button>':'')+'</div>').join(""):'<div class="empty">No orders yet.</div>';
    $("powerOrders").querySelectorAll("[data-start-order]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{const result=await api("/api/v1/payment-attempts",{method:"POST",headers:{"idempotency-key":"dash-"+crypto.randomUUID()},body:JSON.stringify({order_id:b.dataset.startOrder})});if(result.upi_intent){const go=confirm("Direct UPI payment intent is ready. Open a UPI app now? This does not confirm payment.");if(go)location.href=result.upi_intent;}else alert("Payment attempt created: "+result.attempt.status+". Live provider checkout is available only after the merchant provider adapter is approved and enabled.");await refreshPowerSuite();}catch(e){alert(e.message);b.disabled=false;}}));
   } else $("powerOrders").innerHTML='<div class="empty">'+esc(orders.reason.message)+'</div>';
-  if(attempts.status==="fulfilled")$("powerAttempts").innerHTML=(attempts.value.attempts||[]).length?(attempts.value.attempts||[]).map(a=>'<div class="currency-row"><div><strong>'+esc(a.rail_type)+' · '+esc(a.status)+'</strong><br><small class="muted">'+esc(a.id)+' · '+money(a.amount_minor,a.currency)+'</small></div><span class="status '+esc(a.status)+'">'+esc(a.status)+'</span></div>').join(""):'<div class="empty">No payment attempts yet.</div>';
+  if(attempts.status==="fulfilled"){
+   const rows=attempts.value.attempts||[];
+   $("powerAttempts").innerHTML=rows.length?rows.map(a=>'<div class="currency-row"><div><strong>'+esc(a.rail_type)+' · '+esc(a.status)+'</strong><br><small class="muted">'+esc(a.id)+' · '+money(a.amount_minor,a.currency)+'</small></div><div><span class="status '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.rail_type==="direct_upi"&&["created","pending","unknown"].includes(a.status)?' <button class="btn" data-confirm-direct="'+esc(a.id)+'">Confirm bank credit</button>':'')+'</div></div>').join(""):'<div class="empty">No payment attempts yet.</div>';
+   $("powerAttempts").querySelectorAll("[data-confirm-direct]").forEach(b=>b.addEventListener("click",async()=>{
+    const a=rows.find(x=>x.id===b.dataset.confirmDirect);if(!a)return;
+    if(!confirm("Confirm only if you have checked your own bank statement and the exact customer credit is visible. Customer screenshots or typed UTRs are not proof."))return;
+    const reference=prompt("Enter the bank statement UTR / reference:");
+    if(!reference||reference.trim().length<4)return;
+    const posted=prompt("Enter bank posting time (ISO 8601, e.g. 2026-11-29T17:00:00+05:30):",new Date().toISOString());
+    if(!posted)return;
+    const rupees=prompt("Confirm exact credited amount in rupees:",(Number(a.amount_minor)/100).toFixed(2));
+    const amount=Number(rupees);
+    if(!Number.isFinite(amount)||Math.round(amount*100)!==Number(a.amount_minor)){alert("Amount must exactly match "+money(a.amount_minor,a.currency));return;}
+    b.disabled=true;
+    try{await api("/api/v1/payment-attempts/"+encodeURIComponent(a.id)+"/confirm-direct-upi",{method:"POST",body:JSON.stringify({merchant_confirmed_in_bank_statement:true,bank_reference:reference.trim(),bank_posted_at:posted.trim(),bank_amount_minor:Math.round(amount*100),currency:a.currency})});alert("Merchant bank-statement confirmation recorded. Check the transaction list for the audit trail.");await refreshPowerSuite();}
+    catch(e){alert(e.message);b.disabled=false;}
+   }));
+  }else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
   else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
   if(providers.status==="fulfilled")$("powerProviders").innerHTML=(providers.value.connections||[]).map(p=>'<div class="currency-row"><div><strong>'+esc(p.provider_code)+' · '+esc(p.rail_type)+'</strong><br><small class="muted">'+esc(p.environment)+' · credentials '+(p.credentials_configured?'saved':'not saved')+'</small></div><span class="status">'+esc(p.status)+'</span></div>').join("")||'<div class="empty">No provider connections.</div>';
   else $("powerProviders").innerHTML='<div class="empty">'+esc(providers.reason.message)+'</div>';

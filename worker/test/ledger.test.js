@@ -47,3 +47,11 @@ test("ledger read APIs are authenticated and merchant-scoped", async () => {
   assert.match(source,/WHERE id=\? AND merchant_id=\?/);
   assert.match(source,/Merchant accounting mirror only/);
 });
+
+test("Direct UPI evidence hash remains in scope for ledger posting after verification batch", async () => {
+  const source=await readFile(new URL("../src/index.js",import.meta.url),"utf8");
+  const start=source.indexOf("const transactionId=makeId();",source.indexOf("confirm-direct-upi"));
+  const route=source.slice(start,start+5200);
+  assert.match(route,/const evidenceHash=await sha256\([\s\S]*?\);\s*try\s*\{/);
+  assert.match(route,/postMerchantCollectionLedger\(env,transactionId,"merchant_manual_bank_review",evidenceHash\)/);
+});

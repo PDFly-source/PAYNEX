@@ -39,3 +39,4 @@ All settings changes are audited. No merchant or customer-facing payment amount 
 
 - Monthly invoices are generated automatically on the first day of each month (02:00 UTC) for the previous month. Period uniqueness prevents duplicate invoices; generation is batched atomically per merchant/currency.
 - Admins can run a read-only integrity check over the SHA-256 journal chain; database triggers reject update/delete attempts against journal entries and lines.
+- Merchants can view their own invoice history through the authenticated merchant API and workspace. The endpoint is merchant-scoped and does not expose other merchants' invoices.

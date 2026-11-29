@@ -1140,7 +1140,7 @@ export default {
         if (!paytmEnabled && !row.upi_id) return json({ error: "Merchant has no direct UPI profile configured. Use an enabled official provider checkout." }, 409, origin);
         const customerRef = String(body.customer_ref || "").trim().slice(0,120) || null;
         const customerEmail = String(body.customer_email || "").trim().slice(0,254) || null;
-        if (customerEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
+        if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
         const transactionId = makeId();
         const preferences = await env.DB.prepare("SELECT unique_paise_enabled,max_offset_paise FROM merchant_checkout_preferences WHERE merchant_id=?").bind(row.merchant_id).first();
         let offset = 0;

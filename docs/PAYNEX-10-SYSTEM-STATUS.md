@@ -45,3 +45,13 @@
 - No App Notification Listener.
 - No customer-fund custody, pooling, wallet or settlement.
 - No payment success from a customer screenshot, client redirect or typed UTR alone.
+
+
+## Latest staging verification (2026-11-29)
+- Inspected Cloudflare staging Worker `paynex-api-v2-staging` and D1 `paynex-v2-staging`; no production resources were changed.
+- Verified the existing staging D1 schema already contains the 0006–0010 tables, columns and indexes. Recorded versions 0006–0010 in `schema_migrations` as verified pre-existing schema rather than rerunning non-idempotent ALTER statements.
+- Added a new random `WEBHOOK_ENCRYPTION_KEY` secret to the staging Worker. No secret value was exposed in tool output. The staging webhook endpoint table had zero configured endpoints before this addition.
+- Fixed admin authentication to accept the actual Cloudflare secret binding `ADMIN_ACCESS_KEY` as well as `ADMIN_API_TOKEN`.
+- Direct UPI manual bank-statement confirmation now records a verification-attempt evidence hash, checks the order amount/currency/state in the transaction insert, and attempts post-verification webhook delivery queueing and fulfillment; failures are audit-logged for retry/review.
+- Latest GitHub Actions validation on commit `41a7dd9c`: Worker syntax, merchant/admin dashboard JavaScript syntax, 87/87 Node tests, and clean local D1 schema plus migrations 0009/0010 all passed.
+- The source PR remains draft and the updated Worker code has not yet been deployed to Cloudflare staging. Existing staging D1 schema is prepared, but the current running Worker may not expose the new APIs until a new Worker bundle is deployed.

@@ -867,18 +867,16 @@ export default {
           if(duplicateReference) return json({error:"This external payment reference is already assigned to another invoice"},409,origin);
           if(!invoice || !["open","paid"].includes(invoice.status)) return json({error:"Invoice not found or void"},409,origin);
           if(invoice.status==="paid" && invoice.paid_reference!==reference) return json({error:"Invoice is already recorded as paid with a different reference"},409,origin);
-          if(invoice.status==="open"){
-            const changed=await env.DB.batch([
-              env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId),
-              env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId)
-            ]);
-            if(changed[0]?.meta?.changes!==1) return json({error:"Invoice status changed; refresh and retry"},409,origin);
-          }
-          await appendBillingJournal(env,"invoice-payment:"+invoiceId,invoice.merchant_id,invoice.currency,[
+          const extraStatements=invoice.status==="open"?[
+            env.DB.prepare("UPDATE billing_invoices SET status='paid',paid_at=datetime('now'),paid_reference=?,paid_note=?,updated_at=datetime('now') WHERE id=? AND status='open'").bind(reference,note||null,invoiceId),
+            env.DB.prepare("UPDATE commission_ledger SET status='collected',updated_at=datetime('now') WHERE id IN (SELECT commission_ledger_id FROM billing_invoice_items WHERE invoice_id=?) AND status='invoiced'").bind(invoiceId),
+            env.DB.prepare("INSERT OR IGNORE INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_marked_paid','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({payment_reference:reference,note:note||null,amount_minor:invoice.subtotal_minor,currency:invoice.currency,manual_admin_attestation:true}))
+          ]:[];
+          const journal=await appendBillingJournal(env,"invoice-payment:"+invoiceId,invoice.merchant_id,invoice.currency,[
             {account_code:"cash_clearing",debit_minor:invoice.subtotal_minor,credit_minor:0},
             {account_code:"commission_receivable",debit_minor:0,credit_minor:invoice.subtotal_minor}
-          ],{invoice_id:invoiceId,payment_reference:reference,manual_admin_attestation:true});
-          await env.DB.prepare("INSERT OR IGNORE INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_marked_paid','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({payment_reference:reference,note:note||null,amount_minor:invoice.subtotal_minor,currency:invoice.currency,manual_admin_attestation:true})).run();
+          ],{invoice_id:invoiceId,payment_reference:reference,manual_admin_attestation:true},extraStatements);
+          if(!journal.appended && !journal.duplicate) return json({error:"Could not atomically record invoice payment"},500,origin);
           return json({invoice_id:invoiceId,status:"paid",payment_reference:reference,verification_mode:"manual_admin_attestation",note:"This records an administrator-confirmed external payment; it is not bank/UPI auto-verification."},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/admin/commercial-settings") {

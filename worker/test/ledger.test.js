@@ -25,7 +25,7 @@ test("ledger balance validator rejects unbalanced and malformed entries", () => 
   assert.equal(isBalancedJournal([{side:"debit",amountMinor:0},{side:"credit",amountMinor:0}]),false);
 });
 test("V2 ledger migration is append-only and keyed to merchant transactions", async () => {
-  const sql=await readFile(new URL("../migrations/0011_v2_double_entry_ledger.sql",import.meta.url),"utf8");
+  const sql=await readFile(new URL("../migrations/0020_v2_double_entry_ledger.sql",import.meta.url),"utf8");
   assert.match(sql,/transaction_id TEXT NOT NULL UNIQUE REFERENCES transactions\(id\)/);
   assert.match(sql,/UNIQUE\(journal_id, account_code\)/);
   assert.match(sql,/ledger_journals_no_update/);

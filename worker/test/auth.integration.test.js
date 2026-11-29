@@ -43,7 +43,7 @@ test("email/password sign-up is disabled until a verified transactional sender i
 });
 
 
-function adminAuthEnv(secret = "a".repeat(40)) {
+function adminAuthEnv(secret = "12345678901234567890123456789012") {
   const DB = {
     prepare(sql) {
       const statement = {
@@ -62,7 +62,7 @@ function adminAuthEnv(secret = "a".repeat(40)) {
 }
 
 test("admin secret key login issues an HttpOnly Secure SameSite=Strict session accepted by admin routes", async () => {
-  const secret = "PAYNEX-test-admin-secret-key-0123456789";
+  const secret = "12345678901234567890123456789012";
   const env = adminAuthEnv(secret);
   const login = await workerApp.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
     method: "POST",
@@ -87,11 +87,11 @@ test("admin secret key login issues an HttpOnly Secure SameSite=Strict session a
 });
 
 test("admin secret key login rejects wrong keys and cross-origin requests", async () => {
-  const env = adminAuthEnv("PAYNEX-test-admin-secret-key-0123456789");
+  const env = adminAuthEnv("12345678901234567890123456789012");
   const wrong = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {
     method: "POST",
     headers: { origin: "https://paynex-api-v2-staging.sbn50088.workers.dev", "content-type": "application/json" },
-    body: JSON.stringify({ key: "wrong-key-that-is-long-enough-to-pass-minimum" })
+    body: JSON.stringify({ key: "99999999999999999999999999999999" })
   }), env, {});
   assert.equal(wrong.status, 401);
   const crossOrigin = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/admin/key-login", {

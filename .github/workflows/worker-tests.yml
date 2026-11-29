@@ -20,7 +20,11 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Check Worker JavaScript syntax
-        run: node --check src/index.js
+        run: |
+          node --check src/index.js
+          node --check src/ledger.js
+          node --check src/provider-adapters.js
+          node --check ../dashboard/vendor/qrcode.min.js
       - name: Check merchant dashboard JavaScript syntax
         run: |
           node --input-type=module -e 'import fs from "node:fs"; import vm from "node:vm"; for (const file of ["../dashboard/index.html","../dashboard/admin.html"]) { const html=fs.readFileSync(file,"utf8"); const start=html.indexOf("<script>"); const end=html.indexOf("</script>",start+8); if(start<0||end<0) throw new Error("Script not found: "+file); new vm.Script(html.slice(start+8,end),{filename:file}); console.log(file+" JavaScript syntax OK"); }'

@@ -349,6 +349,26 @@ async function recordCommissionAccrual(env, transactionId) {
   return { accrued:!existing, duplicate:Boolean(existing), fee_amount_minor:feeMinor, currency:tx.currency };
 }
 
+async function generateCommissionInvoices(env, periodStart, periodEnd, dueDays = 7) {
+  const groups = await env.DB.prepare("SELECT merchant_id,currency,SUM(commission_amount_minor) AS total FROM commission_ledger WHERE status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) GROUP BY merchant_id,currency HAVING total>0").bind(periodStart,periodEnd).all();
+  const generated=[];
+  for (const group of groups.results||[]) {
+    const invoiceId=makeId();
+    const dueAt=new Date(Date.now()+dueDays*86400000).toISOString().slice(0,10);
+    const inserted=await env.DB.prepare("INSERT OR IGNORE INTO billing_invoices (id,merchant_id,period_start,period_end,subtotal_minor,currency,status,due_at) VALUES (?,?,?,?,?,?,'open',?)").bind(invoiceId,group.merchant_id,periodStart,periodEnd,group.total,group.currency,dueAt).run();
+    if(inserted.meta?.changes!==1) continue;
+    const rows=await env.DB.prepare("SELECT id,commission_amount_minor FROM commission_ledger WHERE merchant_id=? AND currency=? AND status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) ORDER BY created_at,id").bind(group.merchant_id,group.currency,periodStart,periodEnd).all();
+    const statements=[];
+    for(const item of rows.results||[]){
+      statements.push(env.DB.prepare("INSERT OR IGNORE INTO billing_invoice_items (id,invoice_id,commission_ledger_id,amount_minor) VALUES (?,?,?,?)").bind(makeId(),invoiceId,item.id,item.commission_amount_minor));
+      statements.push(env.DB.prepare("UPDATE commission_ledger SET status='invoiced',updated_at=datetime('now') WHERE id=? AND status='pending'").bind(item.id));
+    }
+    if(statements.length) await env.DB.batch(statements);
+    generated.push({invoice_id:invoiceId,merchant_id:group.merchant_id,amount_minor:group.total,currency:group.currency});
+  }
+  return generated;
+}
+
 async function applyPaytmStatus(env, tx) {
   const config = getPaytmConfig(env);
   const result = await fetchPaytmPaymentStatus({ ...config, orderId: tx.provider_order_id, expectedAmountMinor: Number(tx.amount_minor) });
@@ -768,23 +788,7 @@ export default {
           const end = String(body.period_end||"");
           const dueDays = Number(body.due_days ?? 7);
           if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(start) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(end) || start>end || !Number.isInteger(dueDays) || dueDays<1 || dueDays>60) return json({error:"Provide valid YYYY-MM-DD period dates and due_days from 1 to 60"},400,origin);
-          const groups = await env.DB.prepare("SELECT merchant_id,currency,SUM(commission_amount_minor) AS total FROM commission_ledger WHERE status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) GROUP BY merchant_id,currency HAVING total>0").bind(start,end).all();
-          const generated=[];
-          for (const group of groups.results||[]) {
-            const invoiceId=makeId();
-            const dueAt = new Date(Date.now()+dueDays*86400000).toISOString().slice(0,10);
-            const inserted=await env.DB.prepare("INSERT OR IGNORE INTO billing_invoices (id,merchant_id,period_start,period_end,subtotal_minor,currency,status,due_at) VALUES (?,?,?,?,?,?,'open',?)").bind(invoiceId,group.merchant_id,start,end,group.total,group.currency,dueAt).run();
-            if (inserted.meta?.changes!==1) continue;
-            const rows=await env.DB.prepare("SELECT id,commission_amount_minor FROM commission_ledger WHERE merchant_id=? AND currency=? AND status='pending' AND date(created_at)>=date(?) AND date(created_at)<=date(?) ORDER BY created_at,id").bind(group.merchant_id,group.currency,start,end).all();
-            const statements=[];
-            for(const item of rows.results||[]){
-              statements.push(env.DB.prepare("INSERT OR IGNORE INTO billing_invoice_items (id,invoice_id,commission_ledger_id,amount_minor) VALUES (?,?,?,?)").bind(makeId(),invoiceId,item.id,item.commission_amount_minor));
-              statements.push(env.DB.prepare("UPDATE commission_ledger SET status='invoiced',updated_at=datetime('now') WHERE id=? AND status='pending'").bind(item.id));
-            }
-            if(statements.length) await env.DB.batch(statements);
-            await env.DB.prepare("INSERT INTO audit_logs (id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'billing.invoice_generated','billing_invoice',?,?)").bind(makeId(),adminAuth.email,invoiceId,JSON.stringify({merchant_id:group.merchant_id,period_start:start,period_end:end,subtotal_minor:group.total,currency:group.currency})).run();
-            generated.push({invoice_id:invoiceId,merchant_id:group.merchant_id,amount_minor:group.total,currency:group.currency});
-          }
+          const generated=await generateCommissionInvoices(env,start,end,dueDays);
           return json({generated:generated.length,invoices:generated,note:"Invoices record PAYNEX software fees separately; no customer payment or merchant settlement was altered."},200,origin);
         }
         const invoicePaidMatch=url.pathname.match(/^\/api\/admin\/billing\/invoices\/([0-9a-f-]{36})\/mark-paid$/i);
@@ -1502,6 +1506,14 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(Promise.allSettled([deliverWebhookBatch(env), runVerificationMonitor(env)]));
+    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env)];
+    if(controller.cron==="0 2 1 * *"){
+      const now=new Date();
+      const firstThisMonth=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+      const lastPreviousMonth=new Date(firstThisMonth.getTime()-86400000);
+      const firstPreviousMonth=new Date(Date.UTC(lastPreviousMonth.getUTCFullYear(),lastPreviousMonth.getUTCMonth(),1));
+      jobs.push(generateCommissionInvoices(env,firstPreviousMonth.toISOString().slice(0,10),lastPreviousMonth.toISOString().slice(0,10),7));
+    }
+    ctx.waitUntil(Promise.allSettled(jobs));
   }
 };

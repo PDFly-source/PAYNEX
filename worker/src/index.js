@@ -1333,8 +1333,8 @@ export default {
           if(existing) return json({error:"This bank reference has already been used for another transaction"},409,origin);
           if(attempt.order_status!=="awaiting_payment") return json({error:"Order is not awaiting payment"},409,origin);
           const transactionId=makeId();
+          const evidenceHash=await sha256(JSON.stringify({bankReference,bankPostedAt,bankAmount,currency:bankCurrency,source:"merchant_manual_bank_review"}));
           try {
-            const evidenceHash=await sha256(JSON.stringify({bankReference,bankPostedAt,bankAmount,currency:bankCurrency,source:"merchant_manual_bank_review"}));
             const results=await env.DB.batch([
               env.DB.prepare("INSERT INTO transactions (id,merchant_id,amount_minor,currency,status,method,payer_reference,provider_reference,verification_source,verified_at) SELECT ?,p.merchant_id,p.amount_minor,p.currency,'verified','direct_upi',?,?, 'merchant_manual_bank_review',datetime('now') FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id AND o.status='awaiting_payment' AND o.amount_minor=p.amount_minor AND o.currency=p.currency WHERE p.id=? AND p.merchant_id=? AND p.status IN ('created','pending','unknown') AND p.transaction_id IS NULL").bind(transactionId,String(body.payer_reference||"").slice(0,120)||null,bankReference,attemptId,merchantId),
               env.DB.prepare("UPDATE payment_attempts SET transaction_id=?,provider_reference=?,status='verified',updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status IN ('created','pending','unknown') AND transaction_id IS NULL").bind(transactionId,bankReference,attemptId,merchantId),

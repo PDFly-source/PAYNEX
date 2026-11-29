@@ -123,6 +123,8 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <a class="nav" href="#merchantSubscriptions" data-merchant-nav="merchantSubscriptions"><span>↻</span>Subscriptions</a>
   <a class="nav" href="#merchantReports" data-merchant-nav="merchantReports"><span>⌁</span>Reports & analytics</a>
   <a class="nav" href="#merchantSettings" data-merchant-nav="merchantSettings"><span>⚙</span>Settings & security</a>
+  <a class="nav" href="#merchantWebhooks" data-merchant-nav="merchantWebhooks"><span>↗</span>Webhooks</a>
+  <a class="nav" href="#merchantAudit" data-merchant-nav="merchantAudit"><span>≡</span>Activity log</a>
   <div class="side-note">PAYNEX · Merchant workspace<br>Payments stay pending until verified by an authorised provider.</div><div class="merchant-sidebar-foot"><span>♢ Secure merchant session</span><button class="btn" id="merchantSideSignOut" type="button">Sign out</button></div>
  </aside>
  <main class="main">
@@ -184,9 +186,25 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
     </article>
     <article class="card"><div class="metric-label">Active API keys</div><div id="apiKeys"><div class="empty">Loading keys…</div></div></article>
    </div>
+   <div class="analytics-grid" style="margin-top:14px">
+    <article class="card">
+     <div class="metric-label">UPI collection profile</div>
+     <p class="muted" style="font-size:13px">Save the UPI ID used to build a UPI intent. This does not verify ownership or confirm a payment.</p>
+     <label class="metric-label" for="merchantUpiId">Merchant UPI ID / VPA</label>
+     <input class="field" id="merchantUpiId" maxlength="256" autocomplete="off" placeholder="yourname@bank" style="width:100%;margin:7px 0 12px">
+     <label class="metric-label" for="merchantUpiType">Account type</label>
+     <select class="field" id="merchantUpiType" style="width:100%;margin:7px 0 12px"><option value="personal">Personal — testing only</option><option value="business">Business</option></select>
+     <button class="btn primary" id="saveMerchantUpi" type="button">Save UPI details</button>
+     <div class="error" id="merchantUpiError"></div><div class="notice hidden" id="merchantUpiResult" role="status" aria-live="polite"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Payment safety</div>
+     <p class="muted" style="font-size:13px">Personal UPI is for permitted manual testing only. Do not use it for public commercial collections unless your bank and applicable rules allow it.</p>
+     <p class="muted" style="font-size:13px">UPI intent, app return, screenshot or customer claim never marks a payment verified. Only authorised provider-side confirmation can do that.</p>
+    </article>
+   </div>
   </section>
   <section class="section" id="merchantWebhooks">
-   <section class="section" id="merchantAudit">
    <div class="section-head"><h2>Webhook management</h2><button class="btn" id="refreshWebhooks">↻ Refresh webhooks</button></div>
    <div class="analytics-grid">
     <article class="card"><div class="metric-label">Register HTTPS endpoint</div>
@@ -198,7 +216,9 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    </div>
    <article class="card section"><div class="section-head"><h3>Recent deliveries</h3><button class="btn" id="refreshDeliveries">↻ Refresh deliveries</button></div><div id="webhookDeliveries"><div class="empty">Connect to load deliveries.</div></div></article>
   </section>
-  <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
+  </section>
+  <section class="section" id="merchantAudit">
+   <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
    <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
   </section>
   <section class="section" id="merchantReports">
@@ -512,6 +532,19 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  $("refresh").addEventListener("click",load);
  $("loadLinks").addEventListener("click",load);
  $("refreshKeys").addEventListener("click",load);
+ $("saveMerchantUpi").addEventListener("click",async()=>{
+  error("merchantUpiError","");
+  $("merchantUpiResult").classList.add("hidden");
+  const upi_id=$("merchantUpiId").value.trim();
+  if(!upi_id){error("merchantUpiError","Enter a valid UPI ID / VPA.");return}
+  const button=$("saveMerchantUpi");button.disabled=true;
+  try{
+   const result=await api("/api/v1/merchant/upi",{method:"POST",body:JSON.stringify({upi_id,account_type:$("merchantUpiType").value})});
+   $("merchantUpiResult").textContent=result.message||"UPI details saved. Payment confirmation still requires authorised provider verification.";
+   $("merchantUpiResult").classList.remove("hidden");
+  }catch(e){error("merchantUpiError",e.message)}
+  finally{button.disabled=false}
+ });
  $("refreshAudit").addEventListener("click",load);
  $("refreshWebhooks").addEventListener("click",refreshWebhooks);
  $("refreshDeliveries").addEventListener("click",refreshDeliveries);
@@ -533,8 +566,9 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  const app=document.getElementById("app"),side=app?.querySelector(".side"),menu=document.getElementById("merchantMobileMenu");
  if(!app||!side)return;
  const scrim=document.createElement("button");scrim.className="merchant-drawer-scrim";scrim.type="button";scrim.setAttribute("aria-label","Close merchant navigation");app.appendChild(scrim);
- const close=()=>{side.classList.remove("drawer-open");scrim.classList.remove("open");menu?.setAttribute("aria-expanded","false")};
- menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);menu.setAttribute("aria-expanded",String(open))});
+ const close=()=>{side.classList.remove("drawer-open");scrim.classList.remove("open");menu?.setAttribute("aria-expanded","false");document.body.classList.remove("merchant-drawer-open")};
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")close()});
+ menu?.addEventListener("click",()=>{const open=!side.classList.contains("drawer-open");side.classList.toggle("drawer-open",open);scrim.classList.toggle("open",open);document.body.classList.toggle("merchant-drawer-open",open);menu.setAttribute("aria-expanded",String(open))});
  scrim.addEventListener("click",close);
  document.querySelectorAll("[data-merchant-nav]").forEach(a=>a.addEventListener("click",e=>{e.preventDefault();document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===a));close();if(a.dataset.merchantNav==="merchantApplications"){app.classList.add("hidden");document.getElementById("onboarding")?.classList.remove("hidden");void loadMyApplications();return}const target=document.getElementById(a.dataset.merchantNav);target?.scrollIntoView({behavior:"smooth",block:"start"})}));
  document.getElementById("merchantSideSignOut")?.addEventListener("click",()=>document.getElementById("logout")?.click());

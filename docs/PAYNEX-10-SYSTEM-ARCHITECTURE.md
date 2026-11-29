@@ -1,3 +1,5 @@
+> **Architecture V2 authority:** The complete, unified target architecture is now `docs/PAYNEX-ARCHITECTURE-V2.md`. This older 10-system document is retained as the historical/system-level foundation and must be interpreted consistently with V2. Where wording differs, V2 governs.
+
 # PAYNEX — 10-System Architecture (Authoritative v2)
 
 **Status:** Product architecture and staged implementation contract. This document supersedes earlier provider-selection assumptions in older blueprints where they conflict with this version. It does not claim that any payment provider has approved PAYNEX or a merchant.

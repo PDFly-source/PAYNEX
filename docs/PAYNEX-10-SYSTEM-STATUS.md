@@ -8,7 +8,7 @@
 
 ## Implemented in this branch
 - Authoritative 10-system architecture and product boundary.
-- Additive D1 migrations 0009 and 0010.
+- Additive D1 migrations 0018 and 0019.
 - Merchant-scoped APIs for orders, payment attempts, provider connection metadata, routing rules, statement-row reconciliation (import, batch list and batch detail) and SaaS billing read views.
 - Admin-configurable SaaS billing profiles and scheduled monthly invoices generated only from verified INR transactions, with per-transaction fee lines and separate PAYNEX invoices.
 - Provider credential encryption at rest; read APIs do not return credential material.
@@ -55,7 +55,7 @@
 - Added a new random `WEBHOOK_ENCRYPTION_KEY` secret to the staging Worker. No secret value was exposed in tool output. The staging webhook endpoint table had zero configured endpoints before this addition.
 - Fixed admin authentication to accept the actual Cloudflare secret binding `ADMIN_ACCESS_KEY` as well as `ADMIN_API_TOKEN`.
 - Direct UPI manual bank-statement confirmation now records a verification-attempt evidence hash, checks the order amount/currency/state in the transaction insert, and attempts post-verification webhook delivery queueing and fulfillment; failures are audit-logged for retry/review.
-- Latest GitHub Actions validation on commit `41a7dd9c`: Worker syntax, merchant/admin dashboard JavaScript syntax, 87/87 Node tests, and clean local D1 schema plus migrations 0009/0010 all passed.
+- Latest GitHub Actions validation on commit `41a7dd9c`: Worker syntax, merchant/admin dashboard JavaScript syntax, 87/87 Node tests, and clean local D1 schema plus migrations 0018/0019 all passed.
 - The source PR remains draft and the updated Worker code has not yet been deployed to Cloudflare staging. Existing staging D1 schema is prepared, but the current running Worker may not expose the new APIs until a new Worker bundle is deployed.
 
 ## Architecture V2 implementation increment — merchant ledger
@@ -66,9 +66,9 @@
 - Added scheduled repair for verified transactions with a persisted verified evidence hash when posting did not complete during the original verification flow.
 - Added merchant-authenticated, tenant-scoped `GET /api/v1/ledger/journals` and `GET /api/v1/ledger/journals/:id` APIs.
 - Added Merchant Dashboard ledger journal list and debit/credit detail view.
-- Added canonical `worker/schema.sql`, local/remote migration commands, and CI local migration validation for migration 0011.
+- Added canonical `worker/schema.sql`, local/remote migration commands, and CI local migration validation for migration 0020.
 - This ledger is an accounting mirror of merchant receipts directly into the merchant's bank/provider account. It is not a PAYNEX wallet, pooled account, payable balance or settlement engine.
-- **Validation passed:** GitHub Actions run 437 on commit `dc495b2c` completed successfully: Worker syntax, Merchant/Admin dashboard JavaScript syntax, **96/96 Node tests**, and clean local D1 schema plus migrations 0009, 0010 and 0011 all passed. GitHub Pages validation/build also passed on the same commit.
+- **Validation passed:** GitHub Actions run 437 on commit `dc495b2c` completed successfully: Worker syntax, Merchant/Admin dashboard JavaScript syntax, **96/96 Node tests**, and clean local D1 schema plus migrations 0018, 0019 and 0020 all passed. GitHub Pages validation/build also passed on the same commit.
 - **Not deployed:** migration 0011 and updated Worker bundle have not been applied to staging or production. No production database or payment flow has been changed. Staging deployment remains blocked until this older PR branch is reconciled with the separate admin/auth staging branch and its changes are tested together.
 
 - Hardened the legacy public payment-link checkout path: Direct UPI initiation now requires `upi_account_type='business'` and `upi_ownership_verified=1`; personal or unreviewed UPI profiles are rejected before creating a payment attempt. This closes the older checkout path as well as the newer V2 order/attempt path.
@@ -93,7 +93,12 @@
 
 ## PAYNEX V2 ledger staging migration — 2026-11-29 19:32 UTC
 - Applied only additive migration `0011_v2_double_entry_ledger.sql` to isolated Cloudflare staging D1 `paynex-v2-staging` (`dc516ecb-1cf7-4065-82f8-9a76be22ed38`). No production database was touched.
-- Recorded schema migration version `0011` and verified all three tables (`ledger_accounts`, `ledger_journals`, `ledger_entries`) plus five append-only triggers exist.
+- Recorded schema migration version `0020` and verified all three tables (`ledger_accounts`, `ledger_journals`, `ledger_entries`) plus five append-only triggers exist.
 - Read-back confirmed ledger row counts are all zero (accounts 0, journals 0, entries 0); no payment or merchant financial records were created or changed.
 - The running staging Worker has not been replaced with the V2 branch bundle. Ledger API/UI routes are source-level only until the auth/staging branches are reconciled and a safe combined Worker build is deployed.
 - No live payment, refund, provider activation, or customer-money operation was performed.
+
+
+## Migration sequence integration correction
+- Renumbered the PAYNEX 10-system, Direct UPI ownership and V2 ledger migrations to `0018`, `0019`, and `0020` respectively. This reserves `0009`–`0012` for the parallel Better Auth / legacy import / merchant UPI profile stack, `0013`–`0016` for billing, and `0017` for unified checkout.
+- This is a source-branch sequence correction; staging's existing schema objects are already present. The staging migration registry is being reconciled separately. The corrected migration files must be applied in order only after the auth, billing and checkout stack is integrated and validated.

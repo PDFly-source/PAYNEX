@@ -738,6 +738,27 @@ export default {
       if (url.pathname.startsWith("/api/admin/")) {
         const adminAuth = await authenticateAdmin(request, env);
         if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/mode-onboarding") {
+          const rows=await env.DB.prepare("SELECT applicant_email,merchant_id,identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,submitted_at,reviewed_at,review_note,updated_at FROM merchant_mode_onboarding ORDER BY updated_at DESC LIMIT 200").all();
+          return json({onboarding:rows.results||[]},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/mode-onboarding/review") {
+          const body=await request.json().catch(()=>({}));
+          const email=String(body.applicant_email||"").trim().toLowerCase();
+          const type=String(body.review_type||"");
+          const status=String(body.status||"");
+          const note=String(body.note||"").trim().slice(0,1000);
+          const allowed={identity:["approved","rejected","more_info_required"],business:["approved","rejected","more_info_required"],mode_a:["approved_manual","rejected","more_info_required"],mode_b:["approved_manual","rejected","more_info_required"],mode_c:["approved","rejected","more_info_required"],upi:["approved","rejected","more_info_required"]};
+          if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!allowed[type]?.includes(status)) return json({error:"Valid applicant_email, review_type and status are required"},400,origin);
+          const row=await env.DB.prepare("SELECT merchant_id,upi_account_type,upi_id FROM merchant_mode_onboarding WHERE applicant_email=?").bind(email).first();
+          if(!row) return json({error:"Mode onboarding record not found"},404,origin);
+          if(type==="upi"&&status==="approved"&&(row.upi_account_type!=="business"||!row.upi_id)) return json({error:"UPI ownership approval requires a configured business UPI account and independent ownership evidence. Personal UPI cannot be marked as business-owned."},409,origin);
+          const column={identity:"identity_review_status",business:"business_review_status",mode_a:"mode_a_status",mode_b:"mode_b_status",mode_c:"mode_c_status",upi:"upi_review_status"}[type];
+          await env.DB.prepare("UPDATE merchant_mode_onboarding SET "+column+"=?,reviewed_at=datetime('now'),review_note=?,updated_at=datetime('now') WHERE applicant_email=?").bind(status,note||null,email).run();
+          if(type==="upi"&&row.merchant_id) await env.DB.prepare("UPDATE merchants SET upi_ownership_verified=CASE WHEN upi_account_type='business' AND upi_id IS NOT NULL AND ?='approved' THEN 1 ELSE 0 END WHERE id=?").bind(status,row.merchant_id).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,?,?,?)").bind(makeId(),row.merchant_id,adminAuth.email,"merchant.mode_onboarding."+type+".reviewed","merchant_mode_onboarding",email,JSON.stringify({status,note})).run();
+          return json({applicant_email:email,review_type:type,status,note:"Review decision recorded. This does not by itself activate live collection, issue API keys, or confirm payments."},200,origin);
+        }
         const limitedAccessRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/limited-access$/i);
         if (request.method === "POST" && limitedAccessRoute) {
           const merchantId = limitedAccessRoute[1];

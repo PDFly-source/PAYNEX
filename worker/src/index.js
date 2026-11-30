@@ -1325,6 +1325,7 @@ export default {
           account_type: profile.upi_account_type || "personal",
           ownership_verified: Number(profile.upi_ownership_verified) === 1,
           public_collection_eligible: Boolean(profile.upi_id && profile.upi_account_type === "business" && Number(profile.upi_ownership_verified) === 1),
+          collection_mode: "upi_intent_unverified",
           note: "Personal UPI profiles are for private testing only. Public Direct UPI checkout requires administrator-approved business UPI ownership."
         }, 200, origin);
       }

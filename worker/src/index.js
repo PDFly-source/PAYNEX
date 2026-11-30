@@ -1977,7 +1977,8 @@ export default {
           const items=await env.DB.prepare("SELECT id,transaction_id,external_reference,amount_minor,currency,item_status,created_at FROM reconciliation_items WHERE batch_id=? AND merchant_id=? ORDER BY created_at ASC LIMIT 500").bind(batch.id,merchantId).all();
           return json({batch,items:items.results || []},200,origin);
         }
-        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/rows" || url.pathname === "/api/v1/reconciliation/csv")) {
+        if (request.method === "POST" && url.pathname === "/api/v1/reconciliation/csv") return json({error:"File-based statement imports are disabled for this PAYNEX deployment. Use merchant-side confirmation without uploads."},410,origin);
+        if (request.method === "POST" && url.pathname === "/api/v1/reconciliation/rows") {
           const isCsv = url.pathname.endsWith("/csv");
           let rows = body.rows;
           if (isCsv) {

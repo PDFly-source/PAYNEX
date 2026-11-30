@@ -25,6 +25,16 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 | Net banking | Simulated sandbox | Requires approved PSP/acquirer |
 | Wallets | Simulated sandbox | Requires approved provider |
 
+## Mode-aware onboarding update (2026-11-30)
+
+- Shared Identity KYC and Business KYB review states are stored separately from independent Mode A, Mode B and Mode C eligibility states.
+- Verified applicants can save a UPI ID and choose personal/business account type before merchant activation. Updating or clearing the UPI ID resets ownership verification; personal UPI is never marked as business-owned.
+- Admin mode reviews require a reviewer note and shared Identity + Business approval before approving a mode or UPI ownership. Identity/business decisions are also mirrored into the existing merchant review queue used by merchant activation.
+- Mode A can be reviewed for manual UPI use, but UPI QR/Intent never confirms payment. Public live collection still requires the applicable merchant eligibility and independent ownership evidence.
+- Mode B statement ingestion is deliberately blocked: CSV import and bank-feed integrations are not configured for this deployment. Admin cannot mark Mode B approved until an authenticated source and reconciliation tests exist.
+- Mode C approval requires an active live provider connection for the selected provider; provider name entry alone is not approval.
+- Evidence fields currently accept reference IDs only. Secure document upload/storage, document inspection and statement ingestion are not implemented. Do not upload raw identity or bank data into the JSON reference field.
+
 ## Release gates still pending
 
 - CI worker tests and syntax checks passed on PR head `1f1f9d212437b44aeaa32befcbc5158cffd32d0c` (run #624); GitHub Pages validation also passed.

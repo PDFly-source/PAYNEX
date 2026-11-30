@@ -1285,15 +1285,16 @@ export default {
       if (request.method === "GET" && url.pathname === "/api/v1/merchant/upi") {
         const merchantId = await authenticate(request, env);
         if (!merchantId) return json({ error: "Unauthorised" }, 401, origin);
-        const profile = await env.DB.prepare(
-          "SELECT upi_id,upi_account_type FROM merchants WHERE id=? AND status='active'"
-        ).bind(merchantId).first();
+        const profile = await env.DB.prepare("SELECT upi_id,upi_account_type,upi_ownership_verified,business_name,currency FROM merchants WHERE id=? AND status='active'").bind(merchantId).first();
         if (!profile) return json({ error: "Active merchant profile not found" }, 404, origin);
         return json({
           upi_id: profile.upi_id || "",
+          business_name: profile.business_name || "",
+          currency: profile.currency || "INR",
           account_type: profile.upi_account_type || "personal",
-          ownership_verified: false,
-          collection_mode: "upi_intent_unverified"
+          ownership_verified: Number(profile.upi_ownership_verified) === 1,
+          public_collection_eligible: Boolean(profile.upi_id && profile.upi_account_type === "business" && Number(profile.upi_ownership_verified) === 1),
+          note: "Personal UPI profiles are for private testing only. Public Direct UPI checkout requires administrator-approved business UPI ownership."
         }, 200, origin);
       }
       if (request.method === "POST" && url.pathname === "/api/v1/merchant/upi") {
@@ -1305,7 +1306,7 @@ export default {
         catch (error) { return json({ error: error.message }, 400, origin); }
         const accountType = body.account_type === "business" ? "business" : "personal";
         const changed = await env.DB.prepare(
-          "UPDATE merchants SET upi_id=?,upi_account_type=? WHERE id=? AND status='active'"
+          "UPDATE merchants SET upi_id=?,upi_account_type=?,upi_ownership_verified=0 WHERE id=? AND status='active'"
         ).bind(upiId, accountType, merchantId).run();
         if (!changed.meta?.changes) return json({ error: "Active merchant profile not found" }, 404, origin);
         await env.DB.prepare(

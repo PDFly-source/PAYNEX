@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS merchant_kyc_documents (
   document_type TEXT NOT NULL CHECK(document_type IN ('identity','business','bank_ownership')),
   file_name TEXT NOT NULL,
   mime_type TEXT NOT NULL CHECK(mime_type IN ('application/pdf','image/jpeg','image/png')),
-  size_bytes INTEGER NOT NULL CHECK(size_bytes BETWEEN 1 AND 524288),
+  size_bytes INTEGER NOT NULL CHECK(size_bytes BETWEEN 1 AND 262144),
   sha256_hex TEXT NOT NULL,
   ciphertext_b64 TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('pending_review','approved','rejected','more_info_required')),

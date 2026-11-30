@@ -9,6 +9,7 @@ import { calculateSaasFee } from "./payments-core.js";
 import { redactPublicConfig } from "./public-config.js";
 import { buildMerchantCollectionJournal, isBalancedJournal } from "./ledger.js";
 import { PROVIDER_ADAPTERS } from "./provider-adapters.js";
+import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -542,7 +543,7 @@ export default {
     }
     const origin = corsOrigin(request, env);
     if (request.method === "GET" && url.pathname === "/api/config") {
-      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL) }, environment: String(env.APP_ENV || "unknown") }, 200, "*");
+      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL) }, environment: String(env.APP_ENV || "unknown"), capabilities: getPhaseCapabilitySnapshot() }, 200, "*");
     }
     if (request.method === "OPTIONS") {
       return new Response(null, {

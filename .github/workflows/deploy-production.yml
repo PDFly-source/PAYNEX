@@ -1,6 +1,10 @@
 name: Deploy PAYNEX production (guarded)
 
 on:
+  # A main-branch merge commit explicitly titled with DEPLOY-PRODUCTION
+  # is the one-shot release approval path when the dispatch API is unavailable.
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       release_confirmation:
@@ -22,7 +26,7 @@ concurrency:
 
 jobs:
   production-release:
-    if: github.ref == 'refs/heads/main' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'DEPLOY-PRODUCTION')))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment:

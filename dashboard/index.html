@@ -138,7 +138,13 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    <p class="muted">Personal UPI can be saved for configuration/testing and reviewed, but it is not proof of merchant ownership or automatic permission for commercial collections. Live collection remains gated by applicable bank/provider rules.</p>
    <label for="onboardingStatementSource">Mode B statement source</label><p class="muted">Mode B is in onboarding preview only. Statement ingestion and authenticated reconciliation are not enabled in this deployment.</p><select class="field" id="onboardingStatementSource"><option value="none">Not configured yet</option><option value="csv_upload" disabled>CSV statement import · not enabled yet</option><option value="bank_feed" disabled>Authorised bank feed · integration pending</option></select>
    <label for="onboardingProviderCode">Mode C provider code (optional)</label><input class="field" id="onboardingProviderCode" maxlength="60" placeholder="Your approved provider / PSP">
-   <label for="onboardingEvidenceRefs">Evidence reference IDs (JSON, optional)</label><textarea class="field" id="onboardingEvidenceRefs" rows="2" placeholder='{"identity":"secure-upload-reference","upi":"ownership-proof-reference"}'></textarea>
+   <label for="onboardingEvidenceRefs">Evidence reference IDs (legacy metadata only)</label><textarea class="field" id="onboardingEvidenceRefs" rows="2" placeholder='{"identity":"reference-id"}'></textarea>
+   <div class="notice" style="margin-top:10px"><strong>Private KYC document upload</strong><p class="muted">PDF/JPEG/PNG · maximum 512 KB each. Files are encrypted before storage and visible only to authorised reviewers.</p>
+    <label for="kycIdentityFile">Identity proof</label><input class="field" id="kycIdentityFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <label for="kycBusinessFile">Business proof</label><input class="field" id="kycBusinessFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <label for="kycOwnershipFile">Bank / UPI ownership proof</label><input class="field" id="kycOwnershipFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <button class="btn" id="uploadKycEvidence" type="button">Upload selected documents securely</button><div class="error" id="kycUploadError"></div><div id="kycDocuments" class="muted"></div>
+   </div>
    <p class="muted">Enter secure upload/reference IDs only. Do not paste Aadhaar/PAN numbers, bank account numbers, OTPs, passwords or document contents into this field.</p>
    <label><input type="checkbox" id="onboardingComplianceAck"> I confirm the information is accurate and will use each payment mode only where permitted by my bank, provider and applicable rules.</label>
    <button class="btn primary" id="saveModeOnboarding" type="button">Save A / B / C onboarding</button>
@@ -620,7 +626,8 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  }
  async function importPowerStatement(){
   powerError("powerReconError","");const file=$("powerStatementFile").files?.[0];if(!file){powerError("powerReconError","Choose a CSV statement file.");return;}
-  try{const rows=parseStatementCSV(await file.text());const result=await api("/api/v1/reconciliation/rows",{method:"POST",body:JSON.stringify({file_name:file.name,rows})});powerError("powerReconError","Imported "+result.total_rows+" rows · "+result.matched_rows+" exact matches · "+result.unmatched_rows+" need review.");$("powerStatementFile").value="";await refreshPowerSuite();}
+  if(file.size>262144){powerError("powerReconError","CSV exceeds the 256 KB import limit.");return;}
+  try{const result=await api("/api/v1/reconciliation/csv",{method:"POST",body:JSON.stringify({file_name:file.name,csv_text:await file.text()})});powerError("powerReconError","Imported "+result.total_rows+" rows · "+result.matched_rows+" exact matches · "+result.unmatched_rows+" need review. Source authenticated: no. Payments marked paid: 0.");$("powerStatementFile").value="";await refreshPowerSuite();}
   catch(e){powerError("powerReconError",e.message);}
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -730,6 +737,31 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }catch(e){error("applicationSubmitError",e.message)}
   finally{button.disabled=false}
  }
+ async function uploadKycEvidence(){
+  const errorBox=$("kycUploadError");errorBox.textContent="";
+  const files=[["identity","kycIdentityFile"],["business","kycBusinessFile"],["bank_ownership","kycOwnershipFile"]];
+  const selected=files.map(([type,id])=>({type,file:$(id).files?.[0],id})).filter(x=>x.file);
+  if(!selected.length){errorBox.textContent="Choose at least one evidence document.";return;}
+  const button=$("uploadKycEvidence");button.disabled=true;
+  try{
+   for(const item of selected){
+    const form=new FormData();form.append("document_type",item.type);form.append("file",item.file);
+    const response=await fetch("/api/merchant/kyc-documents",{method:"POST",credentials:"same-origin",body:form});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"Evidence upload failed");
+    $(item.id).value="";
+   }
+   errorBox.textContent="Evidence uploaded securely. Documents remain pending until an admin reviewer inspects them.";
+   await loadKycDocuments();
+  }catch(e){errorBox.textContent=e.message;}
+  finally{button.disabled=false;}
+ }
+ async function loadKycDocuments(){
+  const box=$("kycDocuments");if(!box)return;
+  try{const response=await fetch("/api/merchant/kyc-documents",{credentials:"same-origin",cache:"no-store"});const d=await response.json();if(!response.ok)throw new Error(d.error||"Could not load evidence");
+   box.innerHTML=(d.documents||[]).map(x=>'<div class="currency-row"><span>'+esc(x.document_type)+' · '+esc(x.file_name)+'<small class="muted"> · '+esc(x.uploaded_at)+'</small></span><strong>'+esc(x.status)+'</strong></div>').join("")||"No evidence documents uploaded.";
+  }catch(e){box.textContent=e.message;}
+ }
  async function saveModeOnboarding(){
   error("modeOnboardingError","");
   const selected_modes=["A","B","C"].filter((mode)=>$(mode==="A"?"modeA":mode==="B"?"modeB":"modeC").checked);
@@ -820,7 +852,9 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  }
  void loadAuthCapabilities();
  $("openFullOnboarding").addEventListener("click",async()=>{$("limitedWorkspace").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();}); $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
- $("saveModeOnboarding").addEventListener("click",saveModeOnboarding); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("saveModeOnboarding").addEventListener("click",saveModeOnboarding);
+ $("uploadKycEvidence")?.addEventListener("click",uploadKycEvidence);
+ loadKycDocuments(); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);

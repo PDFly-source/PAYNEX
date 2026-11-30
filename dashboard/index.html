@@ -126,6 +126,24 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <label for="applicationCountry">Country</label><input class="field" id="applicationCountry" maxlength="60" value="India" required>
   <label for="applicationVolume">Expected monthly volume</label><select class="field" id="applicationVolume"><option>Below ₹1 lakh</option><option>₹1–5 lakh</option><option>₹5–25 lakh</option><option>₹25 lakh–₹1 crore</option><option>Above ₹1 crore</option></select>
   <label for="applicationUseCase">Payment use case</label><textarea class="field" id="applicationUseCase" maxlength="2000" rows="4" required placeholder="Describe what you sell, how customers pay, and how you fulfil orders (at least 10 characters)."></textarea>
+  <div class="section card" style="padding:16px">
+   <h3 style="margin-top:0">Payment mode onboarding · A / B / C</h3>
+   <p class="muted">Select the modes you want to apply for. Shared identity/business review applies, with separate evidence checks for each mode.</p>
+   <label><input type="checkbox" id="modeA" checked> Mode A · Direct UPI / personal or business UPI profile</label>
+   <label><input type="checkbox" id="modeB" checked> Mode B · Bank statement reconciliation</label>
+   <label><input type="checkbox" id="modeC" checked> Mode C · Authorised payment provider</label>
+   <label for="onboardingIdentityType">Identity / business structure</label><select class="field" id="onboardingIdentityType"><option value="individual">Individual</option><option value="freelancer">Freelancer</option><option value="proprietorship">Proprietorship</option><option value="partnership">Partnership</option><option value="llp">LLP</option><option value="private_limited">Private Limited</option><option value="other">Other</option></select>
+   <label for="onboardingUpiId">Your UPI ID (optional)</label><input class="field" id="onboardingUpiId" maxlength="256" placeholder="name@bank">
+   <label for="onboardingUpiType">UPI account type</label><select class="field" id="onboardingUpiType"><option value="personal">Personal UPI</option><option value="business">Business / merchant UPI</option></select>
+   <p class="muted">Personal UPI can be saved for configuration/testing and reviewed, but it is not proof of merchant ownership or automatic permission for commercial collections. Live collection remains gated by applicable bank/provider rules.</p>
+   <label for="onboardingStatementSource">Mode B statement source</label><select class="field" id="onboardingStatementSource"><option value="none">Not configured yet</option><option value="csv_upload">Manual CSV statement upload</option><option value="bank_feed">Authorised bank feed (if available)</option></select>
+   <label for="onboardingProviderCode">Mode C provider code (optional)</label><input class="field" id="onboardingProviderCode" maxlength="60" placeholder="Your approved provider / PSP">
+   <label for="onboardingEvidenceRefs">Evidence reference IDs (JSON, optional)</label><textarea class="field" id="onboardingEvidenceRefs" rows="2" placeholder='{"identity":"secure-upload-reference","upi":"ownership-proof-reference"}'></textarea>
+   <p class="muted">Enter secure upload/reference IDs only. Do not paste Aadhaar/PAN numbers, bank account numbers, OTPs, passwords or document contents into this field.</p>
+   <label><input type="checkbox" id="onboardingComplianceAck"> I confirm the information is accurate and will use each payment mode only where permitted by my bank, provider and applicable rules.</label>
+   <button class="btn primary" id="saveModeOnboarding" type="button">Save A / B / C onboarding</button>
+   <div class="error" id="modeOnboardingError"></div><div id="modeOnboardingStatus" class="muted"></div>
+  </div>
   <button class="btn primary" id="submitGatewayApplication" type="submit">Submit gateway application</button>
   <div class="error" id="applicationSubmitError"></div>
  </form>
@@ -712,6 +730,33 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }catch(e){error("applicationSubmitError",e.message)}
   finally{button.disabled=false}
  }
+ async function saveModeOnboarding(){
+  error("modeOnboardingError","");
+  const selected_modes=["A","B","C"].filter((mode)=>$(mode==="A"?"modeA":mode==="B"?"modeB":"modeC").checked);
+  if(!selected_modes.length){error("modeOnboardingError","Select at least one payment mode.");return;}
+  let evidence_refs={};
+  try{const raw=$("onboardingEvidenceRefs").value.trim();if(raw)evidence_refs=JSON.parse(raw);if(!evidence_refs||typeof evidence_refs!=="object"||Array.isArray(evidence_refs))throw new Error("Evidence references must be a JSON object.");}
+  catch(e){error("modeOnboardingError",e.message);return;}
+  if(!$("onboardingComplianceAck").checked){error("modeOnboardingError","Please confirm the compliance acknowledgement.");return;}
+  const button=$("saveModeOnboarding");button.disabled=true;
+  try{
+   const response=await fetch("/api/merchant/mode-onboarding",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify({identity_type:$("onboardingIdentityType").value,selected_modes,upi_id:$("onboardingUpiId").value.trim(),upi_account_type:$("onboardingUpiType").value,statement_source:$("onboardingStatementSource").value,provider_code:$("onboardingProviderCode").value.trim(),evidence_refs,compliance_ack:true})});
+   const data=await response.json().catch(()=>({error:"Invalid response"}));if(!response.ok)throw new Error(data.error||"Could not save mode onboarding");
+   $("modeOnboardingStatus").textContent="Saved · Pending review · Selected modes: "+selected_modes.join(", ")+" · UPI configured: "+(data.upi_id_configured?"Yes":"No");
+   await loadModeOnboarding();
+  }catch(e){error("modeOnboardingError",e.message)}
+  finally{button.disabled=false}
+ }
+ async function loadModeOnboarding(){
+  try{
+   const response=await fetch("/api/merchant/mode-onboarding",{credentials:"same-origin",cache:"no-store"});
+   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Unavailable");
+   const p=data.profile;if(!p)return;
+   $("onboardingIdentityType").value=p.identity_type||"individual";$("onboardingUpiId").value=p.upi_id||"";$("onboardingUpiType").value=p.upi_account_type||"personal";$("onboardingStatementSource").value=p.statement_source||"none";$("onboardingProviderCode").value=p.provider_code||"";
+   const modes=p.selected_modes||["A","B","C"];$("modeA").checked=modes.includes("A");$("modeB").checked=modes.includes("B");$("modeC").checked=modes.includes("C");
+   $("modeOnboardingStatus").textContent="Identity: "+p.identity_review_status+" · Business: "+p.business_review_status+" · A: "+p.mode_a_status+" · B: "+p.mode_b_status+" · C: "+p.mode_c_status+" · UPI: "+p.upi_review_status;
+  }catch(e){$("modeOnboardingStatus").textContent="Mode onboarding status: "+e.message}
+ }
  async function loadAuthCapabilities(){
   try{
    const response=await fetch("/api/config",{credentials:"same-origin",cache:"no-store"});
@@ -775,7 +820,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  }
  void loadAuthCapabilities();
  $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
- $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("saveModeOnboarding").addEventListener("click",saveModeOnboarding); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);

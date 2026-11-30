@@ -114,7 +114,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <div class="filters" style="margin-top:9px"><select class="field" id="sandboxMethod"><option value="upi_qr">UPI QR</option><option value="upi_intent">UPI Intent</option><option value="card">Card</option><option value="netbanking">Net Banking</option><option value="wallet">Wallet</option></select><select class="field" id="sandboxOutcome"><option value="pending">Pending</option><option value="success_simulated">Simulate success</option><option value="failed_simulated">Simulate failure</option></select><button class="btn primary" id="createSandboxCheckout" type="button">Create test checkout</button></div>
   <div class="notice">SANDBOX ONLY — no customer money is requested or moved. A simulated success is not a bank-confirmed payment.</div><div class="error" id="sandboxError"></div><div id="sandboxRows" style="margin-top:14px"></div>
  </div>
- <button class="btn" id="limitedLogout" type="button">Sign out</button>
+ <button class="btn" id="openFullOnboarding" type="button">Complete A / B / C merchant onboarding</button><button class="btn" id="limitedLogout" type="button">Sign out</button>
 </section>
 <section id="onboarding" class="login hidden" style="max-width:760px;margin:30px auto">
  <div class="eyebrow">MERCHANT ONBOARDING</div><h2>Your gateway application</h2>
@@ -808,7 +808,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
      const message=String(authError?.message||"");
      if(/unauthori[sz]ed|401/i.test(message)){
       try{const limited=await api("/api/v1/limited/profile");await enterLimitedWorkspace(limited);}
-      catch{ $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications(); }
+      catch{ $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding(); }
      }else{
       error("loginError","Google sign-in succeeded, but the merchant dashboard could not load: "+(message||"Please try again."));
      }
@@ -819,7 +819,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }
  }
  void loadAuthCapabilities();
- $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("openFullOnboarding").addEventListener("click",async()=>{$("limitedWorkspace").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();}); $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
  $("saveModeOnboarding").addEventListener("click",saveModeOnboarding); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);

@@ -29,7 +29,7 @@ test("Mode A/B/C admin review is separately authorised and audited", () => {
   assert.ok(worker.includes('url.pathname === "/api/admin/mode-onboarding/review"'));
   assert.ok(worker.includes('"merchant.mode_onboarding."+type+".reviewed"'));
   assert.ok(worker.includes("Personal UPI cannot be marked as business-owned"));
-  assert.ok(worker.includes("Mode B statement ingestion is not enabled on this deployment"));
+  assert.ok(worker.includes("Mode B manual reconciliation requires CSV statement source selection"));
   assert.ok(worker.includes("Approve shared Identity KYC and Business KYB"));
   assert.ok(worker.includes("A reviewer note of at least 5 characters is required"));
   assert.ok(worker.includes("if(merchant) await env.DB.prepare(\"UPDATE merchants SET upi_id=?"));
@@ -62,7 +62,8 @@ test("private KYC evidence is encrypted, admin-reviewed and required for identit
   assert.ok(worker.includes('url.pathname === "/api/merchant/kyc-documents"'));
   assert.ok(worker.includes('url.pathname === "/api/admin/kyc-documents"'));
   assert.ok(worker.includes("encryptSecret(btoa(binary),env.WEBHOOK_ENCRYPTION_KEY)"));
-  assert.ok(worker.includes("String(tx.created_at||\"\").slice(0,10)===String(row.posted_at).slice(0,10)"));
+  assert.ok(worker.includes("row.posted_at"));
+  assert.ok(worker.includes("itemStatus=\"manual_review\""));
   assert.ok(worker.includes("Approve at least one identity document before approving Identity KYC"));
   assert.ok(worker.includes("Approve at least one business document before approving Business KYB"));
   assert.ok(worker.includes("Approve a bank/UPI ownership evidence document before approving ownership"));

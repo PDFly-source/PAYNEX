@@ -686,10 +686,28 @@ export default {
         if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
         if (request.method === "GET") {
           const profile = await env.DB.prepare("SELECT identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,submitted_at,reviewed_at,review_note,updated_at FROM merchant_mode_onboarding WHERE applicant_email=?").bind(applicant.email).first();
+          // Existing merchant UPI profiles pre-date the A/B/C onboarding table.
+          // Prefill the verified applicant's own merchant record without granting approval.
+          const merchant = await env.DB.prepare("SELECT id,upi_id,upi_account_type FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(applicant.email).first();
           let selectedModes=["A","B","C"], evidenceRefs={};
           try { if(profile?.selected_modes_json) selectedModes=JSON.parse(profile.selected_modes_json); } catch {}
           try { if(profile?.kyc_evidence_refs_json) evidenceRefs=JSON.parse(profile.kyc_evidence_refs_json); } catch {}
-          return json({profile:profile?{...profile,selected_modes:selectedModes,evidence_refs:evidenceRefs}:null,available_modes:["A","B","C"]},200,origin);
+          const mergedProfile = profile || merchant ? {
+            ...(profile || {}),
+            merchant_id: profile?.merchant_id || merchant?.id || null,
+            identity_type: profile?.identity_type || "individual",
+            identity_review_status: profile?.identity_review_status || "pending_review",
+            business_review_status: profile?.business_review_status || "pending_review",
+            mode_a_status: profile?.mode_a_status || "pending_review",
+            mode_b_status: profile?.mode_b_status || "pending_review",
+            mode_c_status: profile?.mode_c_status || "pending_review",
+            upi_id: profile?.upi_id || merchant?.upi_id || null,
+            upi_account_type: profile?.upi_account_type || merchant?.upi_account_type || "personal",
+            upi_review_status: profile?.upi_review_status || "not_submitted",
+            statement_source: profile?.statement_source || "none",
+            provider_code: profile?.provider_code || null
+          } : null;
+          return json({profile:mergedProfile?{...mergedProfile,selected_modes:selectedModes,evidence_refs:evidenceRefs}:null,available_modes:["A","B","C"]},200,origin);
         }
         const body=await request.json().catch(()=>({}));
         const identityType=String(body.identity_type||"individual");

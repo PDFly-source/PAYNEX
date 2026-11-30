@@ -39,6 +39,9 @@ test("Mode A/B/C admin review is separately authorised and audited", () => {
   assert.ok(worker.includes("excluded.provider_code IS merchant_mode_onboarding.provider_code"));
   assert.ok(worker.includes("const latest = new Map()"));
   assert.ok(worker.includes("excluded.identity_type=merchant_mode_onboarding.identity_type"));
+  assert.ok(worker.includes("excluded.kyc_evidence_refs_json=merchant_mode_onboarding.kyc_evidence_refs_json"));
+  assert.ok(worker.includes("excluded.upi_id IS merchant_mode_onboarding.upi_id"));
+  assert.ok(worker.includes("excluded.provider_code IS merchant_mode_onboarding.provider_code"));
   assert.ok(worker.includes("Mode C cannot be approved until the selected provider connection is approved and active"));
 });
 

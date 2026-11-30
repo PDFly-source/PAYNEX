@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS merchants (
   business_name TEXT NOT NULL,
   email TEXT,
   upi_id TEXT,
+  upi_account_type TEXT NOT NULL DEFAULT 'personal' CHECK(upi_account_type IN ('personal','business')),
   currency TEXT NOT NULL DEFAULT 'INR',
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','suspended')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   merchant_id TEXT NOT NULL REFERENCES merchants(id),
   payment_link_id TEXT REFERENCES payment_links(id),
   amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+  base_amount_minor INTEGER,
+  unique_paise_offset_minor INTEGER NOT NULL DEFAULT 0 CHECK(unique_paise_offset_minor BETWEEN 0 AND 9),
   currency TEXT NOT NULL DEFAULT 'INR',
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','failed','expired','refunded')),
   method TEXT NOT NULL DEFAULT 'upi_intent',
@@ -64,6 +67,33 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
   next_attempt_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS gateway_applications (
+  id TEXT PRIMARY KEY,
+  applicant_email TEXT NOT NULL,
+  applicant_name TEXT,
+  business_name TEXT NOT NULL,
+  business_type TEXT NOT NULL,
+  website TEXT,
+  country TEXT NOT NULL DEFAULT 'India',
+  monthly_volume TEXT NOT NULL DEFAULT 'Below ₹1 lakh',
+  use_case TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('submitted','under_review','more_info_required','approved','rejected')),
+  gateway_status TEXT NOT NULL DEFAULT 'not_configured' CHECK(gateway_status IN ('not_configured','provider_pending','connected')),
+  review_note TEXT,
+  reviewed_by TEXT,
+  merchant_id TEXT REFERENCES merchants(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_applications_email ON gateway_applications(lower(applicant_email),created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gateway_applications_status ON gateway_applications(status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS legacy_application_imports (
+  legacy_source_id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL UNIQUE REFERENCES gateway_applications(id) ON DELETE CASCADE,
+  imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
   merchant_id TEXT REFERENCES merchants(id),
@@ -148,3 +178,159 @@ CREATE TABLE IF NOT EXISTS refund_requests (
  settled_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_refunds_merchant_status ON refund_requests(merchant_id,status,created_at DESC);
+
+-- Hybrid settlement and provider-approved commission readiness.
+CREATE TABLE IF NOT EXISTS platform_commercial_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  settlement_model TEXT NOT NULL DEFAULT 'direct_merchant' CHECK (settlement_model IN ('direct_merchant','platform_managed')),
+  commission_basis_points INTEGER NOT NULL DEFAULT 0 CHECK (commission_basis_points IN (0,100,200)),
+  commission_collection_mode TEXT NOT NULL DEFAULT 'disabled' CHECK (commission_collection_mode IN ('disabled','provider_split','separate_invoice')),
+  provider_split_approved INTEGER NOT NULL DEFAULT 0 CHECK (provider_split_approved IN (0,1)),
+  provider_name TEXT,
+  provider_approval_reference TEXT,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (commission_collection_mode <> 'provider_split' OR (provider_split_approved = 1 AND provider_name IS NOT NULL AND length(trim(provider_name)) > 0 AND provider_approval_reference IS NOT NULL AND length(trim(provider_approval_reference)) > 0))
+);
+INSERT OR IGNORE INTO platform_commercial_settings (id) VALUES (1);
+CREATE TABLE IF NOT EXISTS commission_ledger (
+  id TEXT PRIMARY KEY,
+  merchant_id TEXT NOT NULL REFERENCES merchants(id),
+  transaction_id TEXT NOT NULL UNIQUE REFERENCES transactions(id),
+  gross_amount_minor INTEGER NOT NULL CHECK (gross_amount_minor > 0),
+  commission_basis_points INTEGER NOT NULL CHECK (commission_basis_points IN (100,200)),
+  commission_amount_minor INTEGER NOT NULL CHECK (commission_amount_minor > 0),
+  currency TEXT NOT NULL DEFAULT 'INR',
+  collection_mode TEXT NOT NULL CHECK (collection_mode IN ('provider_split','separate_invoice')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','collected','invoiced','waived','failed')),
+  provider_fee_reference TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_commission_ledger_merchant_status ON commission_ledger(merchant_id,status,created_at DESC);
+
+
+-- Phase 2 billing and double-entry journal schema.
+-- Phase 2: separate merchant invoicing and immutable double-entry billing journal.
+CREATE TABLE IF NOT EXISTS billing_invoices (
+  id TEXT PRIMARY KEY,
+  merchant_id TEXT NOT NULL REFERENCES merchants(id),
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  subtotal_minor INTEGER NOT NULL CHECK(subtotal_minor > 0),
+  currency TEXT NOT NULL DEFAULT 'INR',
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','paid','void')),
+  due_at TEXT NOT NULL,
+  paid_at TEXT,
+  paid_reference TEXT,
+  paid_note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(merchant_id,period_start,period_end,currency),
+  CHECK(period_start <= period_end)
+);
+CREATE INDEX IF NOT EXISTS idx_billing_invoices_status_due ON billing_invoices(status,due_at);
+CREATE INDEX IF NOT EXISTS idx_billing_invoices_merchant ON billing_invoices(merchant_id,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS billing_invoice_items (
+  id TEXT PRIMARY KEY,
+  invoice_id TEXT NOT NULL REFERENCES billing_invoices(id),
+  commission_ledger_id TEXT NOT NULL UNIQUE REFERENCES commission_ledger(id),
+  amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_billing_invoice_items_invoice ON billing_invoice_items(invoice_id);
+
+CREATE TABLE IF NOT EXISTS billing_journal_state (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  last_hash TEXT NOT NULL
+);
+INSERT OR IGNORE INTO billing_journal_state(id,last_hash) VALUES (1,'0000000000000000000000000000000000000000000000000000000000000000');
+
+CREATE TABLE IF NOT EXISTS billing_journal_entries (
+  id TEXT PRIMARY KEY,
+  event_key TEXT NOT NULL UNIQUE,
+  previous_hash TEXT NOT NULL UNIQUE,
+  entry_hash TEXT NOT NULL UNIQUE,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS billing_journal_lines (
+  id TEXT PRIMARY KEY,
+  entry_id TEXT NOT NULL REFERENCES billing_journal_entries(id),
+  merchant_id TEXT NOT NULL REFERENCES merchants(id),
+  account_code TEXT NOT NULL CHECK(account_code IN ('commission_receivable','fee_revenue','cash_clearing')),
+  debit_minor INTEGER NOT NULL DEFAULT 0 CHECK(debit_minor >= 0),
+  credit_minor INTEGER NOT NULL DEFAULT 0 CHECK(credit_minor >= 0),
+  currency TEXT NOT NULL DEFAULT 'INR',
+  CHECK((debit_minor > 0 AND credit_minor = 0) OR (credit_minor > 0 AND debit_minor = 0))
+);
+CREATE INDEX IF NOT EXISTS idx_billing_journal_lines_merchant ON billing_journal_lines(merchant_id,entry_id);
+
+
+-- Journal rows are append-only. The state pointer is the only mutable chain record.
+CREATE TRIGGER IF NOT EXISTS billing_journal_entries_no_update
+BEFORE UPDATE ON billing_journal_entries BEGIN SELECT RAISE(ABORT,'billing journal entries are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS billing_journal_entries_no_delete
+BEFORE DELETE ON billing_journal_entries BEGIN SELECT RAISE(ABORT,'billing journal entries are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS billing_journal_lines_no_update
+BEFORE UPDATE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal lines are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS billing_journal_lines_no_delete
+BEFORE DELETE ON billing_journal_lines BEGIN SELECT RAISE(ABORT,'billing journal lines are immutable'); END;
+
+
+-- Phase 2 unique invoice payment reference guard.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_invoice_paid_reference ON billing_invoices(paid_reference) WHERE paid_reference IS NOT NULL;
+
+
+-- Immutable, idempotent credit records for refunded invoice line items.
+CREATE TABLE IF NOT EXISTS billing_invoice_item_credits (
+  invoice_item_id TEXT PRIMARY KEY REFERENCES billing_invoice_items(id),
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Phase 3 foundation: portable checkout sessions, secure BYOK onboarding and optional UPI unique-paise offsets.
+-- Defaults are disabled. No provider credentials are activated by this migration.
+CREATE TABLE IF NOT EXISTS merchant_checkout_preferences (
+  merchant_id TEXT PRIMARY KEY REFERENCES merchants(id) ON DELETE CASCADE,
+  unique_paise_enabled INTEGER NOT NULL DEFAULT 0 CHECK(unique_paise_enabled IN (0,1)),
+  max_offset_paise INTEGER NOT NULL DEFAULT 3 CHECK(max_offset_paise BETWEEN 1 AND 9),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS merchant_unique_paise_slots (
+  merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
+  base_amount_minor INTEGER NOT NULL CHECK(base_amount_minor > 0),
+  offset_paise INTEGER NOT NULL CHECK(offset_paise BETWEEN 1 AND 9),
+  transaction_id TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(merchant_id,base_amount_minor,offset_paise)
+);
+CREATE INDEX IF NOT EXISTS idx_unique_paise_slots_expiry ON merchant_unique_paise_slots(expires_at);
+
+CREATE TABLE IF NOT EXISTS checkout_sessions (
+  id TEXT PRIMARY KEY,
+  transaction_id TEXT NOT NULL UNIQUE REFERENCES transactions(id) ON DELETE CASCADE,
+  merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_checkout_sessions_merchant ON checkout_sessions(merchant_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_checkout_sessions_expiry ON checkout_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS merchant_provider_connections (
+  id TEXT PRIMARY KEY,
+  merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
+  provider_code TEXT NOT NULL CHECK(provider_code IN ('paytm','phonepe','razorpay','cashfree')),
+  credentials_encrypted TEXT NOT NULL,
+  public_config_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('pending_review','disabled')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(merchant_id,provider_code)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_connections_merchant ON merchant_provider_connections(merchant_id,status);
+

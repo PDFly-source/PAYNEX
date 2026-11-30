@@ -13,10 +13,38 @@ database_id = "f62b795a-eda0-4827-9d5d-37baea1ac212"
 
 [vars]
 APP_ENV = "production"
+BETTER_AUTH_URL = "https://paynex-api.sbn50088.workers.dev"
+AUTH_TRUSTED_ORIGINS = "https://pdfly-source.github.io,https://paynex-api.sbn50088.workers.dev"
 CORS_ORIGIN = "https://pdfly-source.github.io" # GitHub Pages merchant dashboard origin
 PAYTM_ENABLED = "false" # Enable only after Paytm onboarding and staging credentials
 PAYTM_ENVIRONMENT = "staging"
 PAYTM_OWNER_MERCHANT_ID = "" # Restricts Paytm PG to PAYNEX-owned subscriptions only
 
 [triggers]
-crons = ["* * * * *"]
+crons = ["* * * * *", "0 2 1 * *"]
+
+# The staging deployment intentionally reuses this repository's source and
+# dashboard while keeping a separate Worker name and isolated D1 database.
+[env.staging]
+name = "paynex-api-v2-staging"
+
+[env.staging.assets]
+directory = "../dashboard"
+binding = "ASSETS"
+
+[env.staging.vars]
+APP_ENV = "staging"
+BETTER_AUTH_URL = "https://paynex-api-v2-staging.sbn50088.workers.dev"
+AUTH_TRUSTED_ORIGINS = "https://paynex-api-v2-staging.sbn50088.workers.dev"
+CORS_ORIGIN = "https://pdfly-source.github.io"
+PAYTM_ENABLED = "false"
+PAYTM_ENVIRONMENT = "staging"
+PAYTM_OWNER_MERCHANT_ID = ""
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "paynex-v2-staging"
+database_id = "dc516ecb-1cf7-4065-82f8-9a76be22ed38"
+
+[env.staging.triggers]
+crons = ["0 2 1 * *"]

@@ -2,9 +2,9 @@ name: PAYNEX worker tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130]
   push:
-    branches: [main, feat/provider-contract-hardening]
+    branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130]
 
 jobs:
   worker-tests:
@@ -19,5 +19,9 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Check Worker and auth syntax
+        run: |
+          node --check src/index.js
+          node --check src/auth.js
       - name: Run worker tests
         run: npm test

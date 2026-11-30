@@ -1,0 +1,63 @@
+name: Deploy PAYNEX V2 staging (integration branch)
+
+on:
+  push:
+    branches: [integration/paynex-v2-auth-safe-20261130]
+    paths:
+      - "worker/**"
+      - "dashboard/**"
+      - ".github/workflows/deploy-v2-staging.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: paynex-v2-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  validate-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Check Worker and Auth syntax
+        run: |
+          node --check src/index.js
+          node --check src/auth.js
+      - name: Run complete Worker regression suite
+        run: npm test
+      - name: Confirm isolated staging target
+        run: |
+          echo "Target: paynex-api-v2-staging"
+          echo "Database: paynex-v2-staging"
+          echo "Production Worker and production D1 are not targeted."
+      - name: Apply additive V2 foundation migration
+        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0018_pay-nex-10-system-foundation.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Direct UPI ownership gate only if missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema="$(npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_ownership_verified'" --json --env staging)"
+          if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
+            echo "upi_ownership_verified already exists; skipping."
+          else
+            npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0019_direct_upi_ownership_gate.sql --env staging
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply immutable double-entry ledger migration
+        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0020_v2_double_entry_ledger.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Deploy staging Worker only
+        run: npx wrangler deploy --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

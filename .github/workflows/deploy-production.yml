@@ -1,0 +1,166 @@
+name: Deploy PAYNEX production (guarded)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_confirmation:
+        description: Type DEPLOY-PRODUCTION to approve the guarded release
+        required: true
+        type: string
+      google_oauth_redirect_ready:
+        description: Confirm Google OAuth redirect URI is registered for the production Worker
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paynex-production-release
+  cancel-in-progress: false
+
+jobs:
+  production-release:
+    if: github.ref == 'refs/heads/main' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: production
+      url: https://paynex-api.sbn50088.workers.dev/health
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Check Worker and Auth syntax
+        run: |
+          node --check src/index.js
+          node --check src/auth.js
+      - name: Run complete Worker regression suite
+        run: npm test
+      - name: Verify required production secrets exist (names only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: 3cc2a37439a83174231f9d3f617db711
+        run: |
+          set -euo pipefail
+          curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/paynex-api/secrets" \
+            > /tmp/paynex-production-secrets.json
+          for secret in BETTER_AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAIL WEBHOOK_ENCRYPTION_KEY; do
+            if ! jq -e --arg name "$secret" '.result[]? | select(.name == $name)' /tmp/paynex-production-secrets.json >/dev/null; then
+              echo "::error::Missing required production Worker secret: $secret"
+              exit 1
+            fi
+          done
+          echo "Required production secret bindings are present. Values were not read or printed."
+      - name: Export production D1 backup before schema changes
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          npx wrangler d1 export paynex-db --remote --skip-confirmation --output=./artifacts/paynex-db-before-release.sql
+          test -s ./artifacts/paynex-db-before-release.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Preserve production D1 backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: paynex-production-d1-backup-${{ github.run_id }}
+          path: worker/artifacts/paynex-db-before-release.sql
+          if-no-files-found: error
+          retention-days: 30
+      - name: Apply gateway application, Better Auth and legacy import migrations
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0009_gateway_applications.sql
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0010_better_auth_core.sql
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0011_legacy_application_import.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply merchant UPI account type migration only when missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_account_type'" --json)"
+          if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
+            echo "upi_account_type already exists; skipping."
+          else
+            npx wrangler d1 execute paynex-db --remote --file=./migrations/0012_merchant_upi_account_type.sql
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply billing and commercial migrations
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0013_hybrid_settlement_commission.sql
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0014_billing_invoices_double_entry.sql
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0015_billing_invoice_payment_reference.sql
+          npx wrangler d1 execute paynex-db --remote --file=./migrations/0016_invoice_item_credit_status.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply unified checkout migration with partial-state guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT SUM(CASE WHEN name IN ('base_amount_minor','unique_paise_offset_minor') THEN 1 ELSE 0 END) AS present FROM pragma_table_info('transactions')" --json)"
+          if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2'; then
+            echo "Unified checkout columns already exist; skipping migration."
+          elif printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*0'; then
+            npx wrangler d1 execute paynex-db --remote --file=./migrations/0017_phase3_unified_checkout.sql
+          else
+            echo "::error::Partial unified checkout column state; stop for manual schema review."
+            exit 1
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply PAYNEX V2 foundation migration
+        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0018_pay-nex-10-system-foundation.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Direct UPI ownership gate only when missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_ownership_verified'" --json)"
+          if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
+            echo "upi_ownership_verified already exists; skipping."
+          else
+            npx wrangler d1 execute paynex-db --remote --file=./migrations/0019_direct_upi_ownership_gate.sql
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply immutable double-entry ledger migration
+        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0020_v2_double_entry_ledger.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify production schema before Worker rollout
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gateway_applications','account','orders','payment_attempts','payment_routing_rules','reconciliation_batches','saas_invoices','ledger_accounts','ledger_journals','ledger_entries','merchant_review_records') ORDER BY name" --json
+          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('merchants') WHERE name IN ('upi_account_type','upi_ownership_verified') ORDER BY name" --json
+          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('transactions') WHERE name IN ('base_amount_minor','unique_paise_offset_minor') ORDER BY name" --json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Deploy production Worker and dashboard assets
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify production health endpoint
+        working-directory: .
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if curl -fsS https://paynex-api.sbn50088.workers.dev/health | tee /tmp/paynex-health.json | grep -q '"ok":true'; then
+              cat /tmp/paynex-health.json
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Production Worker health check did not pass."
+          exit 1

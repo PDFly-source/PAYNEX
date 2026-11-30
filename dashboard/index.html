@@ -736,8 +736,6 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  }
  void loadAuthCapabilities();
  $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
-  finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
- }
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);

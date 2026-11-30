@@ -1,7 +1,9 @@
 -- Mode-aware onboarding: shared KYC plus separate A/B/C eligibility and evidence states.
 -- Evidence references are metadata only; never store raw identity numbers or document contents here.
+-- Applicant email allows onboarding to start before an approved merchant row exists.
 CREATE TABLE IF NOT EXISTS merchant_mode_onboarding (
-  merchant_id TEXT PRIMARY KEY REFERENCES merchants(id) ON DELETE CASCADE,
+  applicant_email TEXT PRIMARY KEY,
+  merchant_id TEXT REFERENCES merchants(id) ON DELETE SET NULL,
   identity_type TEXT NOT NULL DEFAULT 'individual' CHECK(identity_type IN ('individual','freelancer','proprietorship','partnership','llp','private_limited','other')),
   identity_review_status TEXT NOT NULL DEFAULT 'pending_review' CHECK(identity_review_status IN ('not_submitted','pending_review','approved','rejected','more_info_required')),
   business_review_status TEXT NOT NULL DEFAULT 'pending_review' CHECK(business_review_status IN ('not_submitted','pending_review','approved','rejected','more_info_required')),
@@ -23,3 +25,5 @@ CREATE TABLE IF NOT EXISTS merchant_mode_onboarding (
 );
 CREATE INDEX IF NOT EXISTS idx_merchant_mode_onboarding_review
   ON merchant_mode_onboarding(identity_review_status,business_review_status,updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_merchant_mode_onboarding_merchant
+  ON merchant_mode_onboarding(merchant_id);

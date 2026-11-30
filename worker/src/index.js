@@ -666,7 +666,7 @@ export default {
         if (!valid) return json({error:"File content does not match an allowed PDF/JPEG/PNG signature"},415,origin);
         const profile = await env.DB.prepare("SELECT merchant_id FROM merchant_mode_onboarding WHERE lower(applicant_email)=lower(?)").bind(applicant.email).first();
         const merchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(applicant.email).first();
-        const id=makeId(), digest=await sha256(String.fromCharCode(...bytes));
+        const id=makeId(), digest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(byte=>byte.toString(16).padStart(2,"0")).join("");
         const packed=await encryptSecret(btoa(String.fromCharCode(...bytes)),env.WEBHOOK_ENCRYPTION_KEY);
         await env.DB.prepare("INSERT INTO merchant_kyc_documents (id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,ciphertext_b64) VALUES (?,?,?,?,?,?,?,?,?)")
           .bind(id,applicant.email,profile?.merchant_id||merchant?.id||null,documentType,String(file.name||"evidence").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100),mime,bytes.length,digest,packed).run();
@@ -810,9 +810,21 @@ export default {
           const row=await env.DB.prepare("SELECT merchant_id,identity_review_status,business_review_status,upi_account_type,upi_id,statement_source,provider_code FROM merchant_mode_onboarding WHERE applicant_email=?").bind(email).first();
           if(!row) return json({error:"Mode onboarding record not found"},404,origin);
            if(["mode_a","mode_b","mode_c","upi"].includes(type)&&status!=="rejected"&&status!=="more_info_required"&&(row?.identity_review_status!=="approved"||row?.business_review_status!=="approved")) return json({error:"Approve shared Identity KYC and Business KYB before approving a payment mode or UPI ownership"},409,origin);
+           if(type==="identity"&&status==="approved"){
+             const doc=await env.DB.prepare("SELECT COUNT(*) AS count FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) AND document_type='identity' AND status='approved'").bind(email).first();
+             if(Number(doc?.count||0)<1)return json({error:"Approve at least one identity document before approving Identity KYC"},409,origin);
+           }
+           if(type==="business"&&status==="approved"){
+             const doc=await env.DB.prepare("SELECT COUNT(*) AS count FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) AND document_type='business' AND status='approved'").bind(email).first();
+             if(Number(doc?.count||0)<1)return json({error:"Approve at least one business document before approving Business KYB"},409,origin);
+           }
           if(type==="upi"&&status==="approved"&&(row.upi_account_type!=="business"||!row.upi_id)) return json({error:"UPI ownership approval requires a configured business UPI account and independent ownership evidence. Personal UPI cannot be marked as business-owned."},409,origin);
+           if(type==="upi"&&status==="approved"){
+             const doc=await env.DB.prepare("SELECT COUNT(*) AS count FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) AND document_type='bank_ownership' AND status='approved'").bind(email).first();
+             if(Number(doc?.count||0)<1)return json({error:"Approve a bank/UPI ownership evidence document before approving ownership"},409,origin);
+           }
           if(type==="mode_a"&&status==="approved_manual"&&!row.upi_id) return json({error:"Mode A manual approval requires a configured UPI ID. Approval still does not make UPI Intent a payment confirmation."},409,origin);
-           if(type==="mode_b"&&status==="approved_manual") return json({error:"Mode B statement ingestion is not enabled on this deployment. Do not approve until an authenticated statement source and reconciliation tests are available."},409,origin);
+           if(type==="mode_b"&&status==="approved_manual"&&row.statement_source!=="csv_upload") return json({error:"Mode B manual reconciliation requires CSV statement source selection. CSV matching remains unverified and cannot auto-confirm payments."},409,origin);
           if(type==="mode_c"&&status==="approved") {
             if(!row.merchant_id||!row.provider_code) return json({error:"Mode C requires a linked merchant and selected provider."},409,origin);
             const activeProvider=await env.DB.prepare("SELECT id FROM merchant_payment_provider_connections WHERE merchant_id=? AND provider_code=? AND environment='live' AND status='active' LIMIT 1").bind(row.merchant_id,row.provider_code).first();

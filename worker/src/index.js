@@ -2016,9 +2016,12 @@ export default {
             const amount=Number(row.amount_minor);
             const currency=String(row.currency||"INR").toUpperCase();
             const duplicateInFile=Boolean(ref && referenceCounts.get(ref)>1);
-            const candidates=!duplicateInFile && ref ? await env.DB.prepare("SELECT id,provider_reference,amount_minor,currency FROM transactions WHERE merchant_id=? AND provider_reference=?").bind(merchantId,ref).all() : {results:[]};
+            // A bank credit may reconcile to at most one transaction across all imports.
+            // Re-importing the same statement must not reuse a previously matched UTR.
+            const priorReferenceMatch=ref ? await env.DB.prepare("SELECT id FROM reconciliation_items WHERE merchant_id=? AND external_reference=? AND item_status='matched' LIMIT 1").bind(merchantId,ref).first() : null;
+            const candidates=!duplicateInFile && !priorReferenceMatch && ref ? await env.DB.prepare("SELECT t.id,t.provider_reference,t.amount_minor,t.currency FROM transactions t WHERE t.merchant_id=? AND t.provider_reference=? AND NOT EXISTS (SELECT 1 FROM reconciliation_items ri WHERE ri.merchant_id=t.merchant_id AND ri.transaction_id=t.id AND ri.item_status='matched')").bind(merchantId,ref).all() : {results:[]};
             const exact=(candidates.results||[]).filter(tx=>Number(tx.amount_minor)===amount&&tx.currency===currency);
-            const status=duplicateInFile?"duplicate":exact.length===1?"matched":exact.length>1?"duplicate":(candidates.results||[]).length?"amount_mismatch":"unmatched";
+            const status=duplicateInFile || priorReferenceMatch?"duplicate":exact.length===1?"matched":exact.length>1?"duplicate":(candidates.results||[]).length?"amount_mismatch":"unmatched";
             if(status==="matched") matched++; else unmatched++;
             await env.DB.prepare("INSERT INTO reconciliation_items (id,batch_id,merchant_id,transaction_id,external_reference,amount_minor,currency,item_status,row_data_json) VALUES (?,?,?,?,?,?,?,?,?)")
               .bind(makeId(),id,merchantId,status==="matched"?exact[0].id:null,ref||null,Number.isSafeInteger(amount)&&amount>0?amount:null,currency,status,JSON.stringify({posted_at:String(row.posted_at||"").slice(0,40),source:isCsv?"bank_statement_csv":"manual_rows"})).run();

@@ -123,6 +123,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <a class="nav" href="#merchantCustomers" data-merchant-nav="merchantCustomers"><span>♙</span>Orders & customers</a>
   <a class="nav" href="#merchantSubscriptions" data-merchant-nav="merchantSubscriptions"><span>↻</span>Subscriptions</a>
   <a class="nav" href="./v2-payments.html"><span>◇</span>PAYNEX V2 Payments</a>
+  <a class="nav" href="#paynexPowerSuite" data-merchant-nav="paynexPowerSuite"><span>⚡</span>V2 Power Suite</a>
   <a class="nav" href="#merchantReports" data-merchant-nav="merchantReports"><span>⌁</span>Reports & analytics</a>
   <a class="nav" href="#merchantSettings" data-merchant-nav="merchantSettings"><span>⚙</span>Settings & security</a>
   <a class="nav" href="#merchantWebhooks" data-merchant-nav="merchantWebhooks"><span>↗</span>Webhooks</a>
@@ -231,6 +232,80 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    <div class="section-head"><h2>Security & activity history</h2><button class="btn" id="refreshAudit">↻ Refresh activity</button></div>
    <div class="card"><div id="auditLogs"><div class="empty">Connect to load security activity.</div></div></div>
   </section>
+
+  <section class="section" id="paynexPowerSuite">
+   <div class="section-head"><h2>PAYNEX Power Suite · 10-system controls</h2><button class="btn" id="powerRefresh">↻ Refresh suite</button></div>
+   <p class="muted">Merchant-scoped controls for orders, payment rails, routing, reconciliation and separate PAYNEX SaaS billing. Provider connections remain pending until approved.</p>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Create an order</div>
+     <input class="field" id="powerOrderAmount" type="number" min="1" step="0.01" placeholder="Amount in INR">
+     <input class="field" id="powerOrderName" placeholder="Customer name (optional)">
+     <input class="field" id="powerOrderEmail" type="email" placeholder="Customer email (optional)">
+     <input class="field" id="powerOrderDescription" placeholder="Order description">
+     <button class="btn primary" id="powerCreateOrder">Create order</button>
+     <div class="error" id="powerOrderError"></div><div id="powerOrderResult" class="notice hidden"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Recent orders · click to start a payment attempt</div><div id="powerOrders"><div class="empty">Connect to load orders.</div></div><div class="metric-label" style="margin-top:18px">Payment attempts</div><div id="powerAttempts"><div class="empty">Connect to load attempts.</div></div>
+    </article>
+   </div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Merchant UPI address manager</div>
+     <label class="metric-label" for="powerUpiId">Your merchant UPI ID</label><input class="field" id="powerUpiId" maxlength="256" placeholder="business@bank" style="width:100%;margin:8px 0">
+     <label class="metric-label" for="powerUpiType">UPI account type</label><select class="field" id="powerUpiType" style="width:100%;margin:8px 0"><option value="business">Business UPI account</option><option value="personal">Personal UPI account · private testing only</option></select>
+     <button class="btn primary" id="powerSaveUpi">Save UPI profile</button><div id="powerUpiStatus" class="muted" style="margin-top:10px">Connect to load your UPI profile.</div><div id="powerStaticQrPanel" class="hidden" style="margin-top:16px;text-align:center"><div class="metric-label">Your static UPI QR · customer enters amount</div><div id="powerStaticQr" style="display:inline-block;background:#fff;padding:12px;border-radius:12px;margin-top:10px;min-height:220px;min-width:220px"></div><div><button class="btn" id="powerDownloadQr" style="margin-top:10px">Download static QR</button></div></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Direct-to-Merchant readiness</div>
+     <p class="muted">PAYNEX creates the UPI intent and QR. The customer authorises payment inside their UPI app. Funds go directly to your bank account.</p>
+     <div id="powerUpiEligibility" class="notice">Public Direct UPI is disabled until business UPI ownership is approved by the PAYNEX administrator.</div>
+     <p class="muted">Changing the UPI ID resets ownership approval. Personal UPI profiles are not eligible for public merchant checkout.</p>
+    </article>
+   </div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Merchant-owned provider connection</div>
+     <select class="field" id="powerProviderRail"><option value="upi_api">UPI API</option><option value="gateway">Card / NetBanking Gateway</option></select>
+     <input class="field" id="powerProviderCode" placeholder="Provider code (e.g. smepay, razorpay)">
+     <select class="field" id="powerProviderEnv"><option value="test">Test environment</option><option value="live">Live (approval required)</option></select>
+     <textarea class="field" id="powerProviderCredentials" rows="3" placeholder='Credentials JSON (server-side encrypted; never shown again)'></textarea>
+     <textarea class="field" id="powerProviderConfig" rows="2" placeholder='Public configuration JSON (no secrets)'></textarea>
+     <button class="btn primary" id="powerAddProvider">Save provider connection</button>
+     <div class="error" id="powerProviderError"></div><div id="powerProviders"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">Smart routing rule</div>
+     <input class="field" id="powerRuleMin" type="number" min="0" step="0.01" placeholder="Minimum amount ₹ (optional)">
+     <input class="field" id="powerRuleMax" type="number" min="0" step="0.01" placeholder="Maximum amount ₹ (optional)">
+     <select class="field" id="powerRuleRails" multiple size="3" aria-label="Allowed payment rails"><option value="upi_api">UPI API</option><option value="gateway">Gateway</option><option value="direct_upi">Direct UPI</option></select>
+     <select class="field" id="powerRuleFee"><option value="merchant_absorbs">Merchant absorbs fee</option><option value="customer_pays">Customer pays (subject to provider/rules)</option><option value="disabled">No convenience fee</option></select>
+     <button class="btn primary" id="powerSaveRule">Save routing rule</button>
+     <div class="error" id="powerRuleError"></div><div id="powerRules"></div>
+    </article>
+   </div>
+   <div class="analytics-grid">
+    <article class="card">
+     <div class="metric-label">Bank statement reconciliation</div>
+     <p class="muted">CSV columns: external_reference, amount_minor, currency, posted_at. Exact matches only; this does not prove a new payment.</p>
+     <input class="field" id="powerStatementFile" type="file" accept=".csv,text/csv">
+     <button class="btn primary" id="powerImportStatement">Import CSV</button>
+     <div class="error" id="powerReconError"></div><div id="powerReconBatches"></div>
+    </article>
+    <article class="card">
+     <div class="metric-label">PAYNEX SaaS billing</div><div id="powerBilling"><div class="empty">Connect to load billing profile.</div></div>
+    </article>
+   </div>
+  <section class="section">
+   <div class="section-head"><h2>Merchant financial ledger</h2><button class="btn" id="powerRefreshLedger">↻ Refresh ledger</button></div>
+   <div class="card">
+    <p class="muted">Append-only double-entry mirror for verified merchant receipts. This records funds received directly by the merchant; PAYNEX does not hold, route or settle these funds.</p>
+    <div id="powerLedger"><div class="empty">Connect to load ledger journals.</div></div>
+    <div id="powerLedgerDetail" class="section"></div>
+   </div>
+  </section>
+
   <section class="section" id="merchantBilling">
    <div class="section-head"><h2>PAYNEX platform invoices</h2><button class="btn" id="refreshMerchantBilling">↻ Refresh invoices</button></div>
    <div class="notice">These invoices are separate software/service fees. They do not reduce your customer payment settlement. If an invoice is open, use the payment instructions provided separately by PAYNEX support; status changes only after the admin verifies the external payment reference.</div>
@@ -249,6 +324,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
 </div>
 <div class="footer">PAYNEX · Secure merchant workspace · API key is held in memory only</div>
 </div>
+<script src="/vendor/qrcode.min.js"></script>
 <script>
 (()=> {
  let apiKey="",offset=0,totalRows=0,limit=25,authMode="signup";
@@ -414,6 +490,109 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   $("currencies").innerHTML=(a.verified_by_currency||[]).length?a.verified_by_currency.map(c=>'<div class="currency-row"><span><strong>'+esc(c.currency)+'</strong><br><small class="muted">'+fmt(c.verified_count)+' verified</small></span><strong>'+fmt(c.verified_volume_minor)+'</strong></div>').join(""):'<div class="empty">No verified revenue yet.</div>';
   $("breakdown").innerHTML=(a.status_breakdown||[]).length?a.status_breakdown.map(s=>'<span>'+esc(s.status)+'</span><strong>'+fmt(s.transaction_count)+'</strong>').join(""):'<span class="muted">No status data.</span>';
  }
+ function powerError(id,message){error(id,message||"");}
+ function parseStatementCSV(text){
+  const rows=[];let row=[],field="",quoted=false;
+  for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){field+='"';i++;}else quoted=!quoted;}else if(ch===","&&!quoted){row.push(field);field="";}else if((ch==="\\n"||ch==="\\r")&&!quoted){if(ch==="\\r"&&text[i+1]==="\\n")i++;row.push(field);if(row.some(x=>x.trim()))rows.push(row);row=[];field="";}else field+=ch;}
+  row.push(field);if(row.some(x=>x.trim()))rows.push(row);
+  if(rows.length<2)throw new Error("CSV must include a header and at least one data row.");
+  const headers=rows.shift().map(x=>x.trim().toLowerCase());
+  const required=["external_reference","amount_minor","currency"];
+  for(const key of required)if(!headers.includes(key))throw new Error("Missing CSV column: "+key);
+  return rows.slice(0,500).map(cols=>{const item={};headers.forEach((h,i)=>item[h]=(cols[i]||"").trim());const amount=Number(item.amount_minor);if(!item.external_reference||!Number.isSafeInteger(amount)||amount<1)throw new Error("Each row needs a reference and positive integer amount_minor (paise).");return {external_reference:item.external_reference,amount_minor:amount,currency:(item.currency||"INR").toUpperCase(),posted_at:item.posted_at||""};});
+ }
+ async function refreshPowerSuite(){
+  const tasks=await Promise.allSettled([
+   api("/api/v1/orders"),api("/api/v1/payment-attempts"),api("/api/v1/provider-connections"),api("/api/v1/routing-rules"),api("/api/v1/reconciliation"),api("/api/v1/saas/billing"),api("/api/v1/ledger/journals"),api("/api/v1/merchant/upi")
+  ]);
+  const [orders,attempts,providers,rules,recon,billing,ledger,upi]=tasks;
+  if(orders.status==="fulfilled"){
+   const rows=orders.value.orders||[];
+   $("powerOrders").innerHTML=rows.length?rows.slice(0,12).map(o=>'<div class="currency-row"><div><strong>'+esc(o.order_number)+'</strong><br><small class="muted">'+money(o.amount_minor,o.currency)+' · '+esc(o.status)+'</small></div>'+(["created","awaiting_payment"].includes(o.status)?'<button class="btn" data-start-order="'+esc(o.id)+'">Start payment</button>':'')+'</div>').join(""):'<div class="empty">No orders yet.</div>';
+   $("powerOrders").querySelectorAll("[data-start-order]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{const result=await api("/api/v1/payment-attempts",{method:"POST",headers:{"idempotency-key":"dash-"+crypto.randomUUID()},body:JSON.stringify({order_id:b.dataset.startOrder})});if(result.upi_intent){const go=confirm("Direct UPI payment intent is ready. Open a UPI app now? This does not confirm payment.");if(go)location.href=result.upi_intent;}else alert("Payment attempt created: "+result.attempt.status+". Live provider checkout is available only after the merchant provider adapter is approved and enabled.");await refreshPowerSuite();}catch(e){alert(e.message);b.disabled=false;}}));
+  } else $("powerOrders").innerHTML='<div class="empty">'+esc(orders.reason.message)+'</div>';
+  if(attempts.status==="fulfilled"){
+   const rows=attempts.value.attempts||[];
+   $("powerAttempts").innerHTML=rows.length?rows.map(a=>'<div class="currency-row"><div><strong>'+esc(a.rail_type)+' · '+esc(a.status)+'</strong><br><small class="muted">'+esc(a.id)+' · '+money(a.amount_minor,a.currency)+'</small></div><div><span class="status '+esc(a.status)+'">'+esc(a.status)+'</span>'+(a.rail_type==="direct_upi"&&["created","pending","unknown"].includes(a.status)?' <button class="btn" data-confirm-direct="'+esc(a.id)+'">Confirm bank credit</button>':'')+'</div></div>').join(""):'<div class="empty">No payment attempts yet.</div>';
+   $("powerAttempts").querySelectorAll("[data-confirm-direct]").forEach(b=>b.addEventListener("click",async()=>{
+    const a=rows.find(x=>x.id===b.dataset.confirmDirect);if(!a)return;
+    if(!confirm("Confirm only if you have checked your own bank statement and the exact customer credit is visible. Customer screenshots or typed UTRs are not proof."))return;
+    const reference=prompt("Enter the bank statement UTR / reference:");
+    if(!reference||reference.trim().length<4)return;
+    const posted=prompt("Enter bank posting time (ISO 8601, e.g. 2026-11-29T17:00:00+05:30):",new Date().toISOString());
+    if(!posted)return;
+    const rupees=prompt("Confirm exact credited amount in rupees:",(Number(a.amount_minor)/100).toFixed(2));
+    const amount=Number(rupees);
+    if(!Number.isFinite(amount)||Math.round(amount*100)!==Number(a.amount_minor)){alert("Amount must exactly match "+money(a.amount_minor,a.currency));return;}
+    b.disabled=true;
+    try{await api("/api/v1/payment-attempts/"+encodeURIComponent(a.id)+"/confirm-direct-upi",{method:"POST",body:JSON.stringify({merchant_confirmed_in_bank_statement:true,bank_reference:reference.trim(),bank_posted_at:posted.trim(),bank_amount_minor:Math.round(amount*100),currency:a.currency})});alert("Merchant bank-statement confirmation recorded. Check the transaction list for the audit trail.");await refreshPowerSuite();}
+    catch(e){alert(e.message);b.disabled=false;}
+   }));
+  }else $("powerAttempts").innerHTML='<div class="empty">'+esc(attempts.reason.message)+'</div>';
+  if(providers.status==="fulfilled")$("powerProviders").innerHTML=(providers.value.connections||[]).map(p=>'<div class="currency-row"><div><strong>'+esc(p.provider_code)+' · '+esc(p.rail_type)+'</strong><br><small class="muted">'+esc(p.environment)+' · credentials '+(p.credentials_configured?'saved':'not saved')+'</small></div><span class="status">'+esc(p.status)+'</span></div>').join("")||'<div class="empty">No provider connections.</div>';
+  else $("powerProviders").innerHTML='<div class="empty">'+esc(providers.reason.message)+'</div>';
+  if(rules.status==="fulfilled")$("powerRules").innerHTML=(rules.value.rules||[]).map(r=>'<div class="currency-row"><div><strong>Priority '+fmt(r.priority)+' · '+esc(r.currency)+'</strong><br><small class="muted">'+esc(r.allowed_rails_json)+' · '+esc(r.fee_mode)+'</small></div><span class="status">'+(r.enabled?'enabled':'disabled')+'</span></div>').join("")||'<div class="empty">No routing rules.</div>';
+  else $("powerRules").innerHTML='<div class="empty">'+esc(rules.reason.message)+'</div>';
+  if(recon.status==="fulfilled")$("powerReconBatches").innerHTML=(recon.value.batches||[]).map(b=>'<div class="currency-row"><div><strong>'+esc(b.file_name||b.source_type)+'</strong><br><small class="muted">'+fmt(b.matched_rows)+' matched · '+fmt(b.unmatched_rows)+' review</small></div><span class="status">'+esc(b.status)+'</span></div>').join("")||'<div class="empty">No statement imports yet.</div>';
+  else $("powerReconBatches").innerHTML='<div class="empty">'+esc(recon.reason.message)+'</div>';
+  if(billing.status==="fulfilled"){const p=billing.value.profile||{};$("powerBilling").innerHTML='<div class="currency-row"><span>Billing mode</span><strong>'+esc(p.billing_mode||"transaction_fee")+'</strong></div><div class="currency-row"><span>Fee rate</span><strong>'+((Number(p.fee_basis_points??100)/100).toFixed(2))+'%</strong></div><div class="currency-row"><span>Grace period</span><strong>'+fmt(p.grace_days??7)+' days</strong></div><div class="currency-row"><span>Own business exempt</span><strong>'+(p.own_business_exempt?'Yes':'No')+'</strong></div>'+((billing.value.invoices||[]).map(i=>'<div class="currency-row"><div><strong>'+esc(i.invoice_number)+'</strong><br><small class="muted">'+esc(i.period_start)+' – '+esc(i.period_end)+'</small></div><strong>'+money(i.total_minor,i.currency)+'</strong></div>').join("")||'<div class="empty">No SaaS invoices issued yet.</div>');}
+  else $("powerBilling").innerHTML='<div class="empty">'+esc(billing.reason.message)+'</div>';
+  if(upi.status==="fulfilled"){
+   const profile=upi.value;
+   if(document.activeElement!==$("powerUpiId")) $("powerUpiId").value=profile.upi_id||"";
+   if(document.activeElement!==$("powerUpiType")) $("powerUpiType").value=profile.account_type||"personal";
+   $("powerUpiStatus").textContent=profile.ownership_verified?"Business UPI ownership approved. Public Direct UPI is eligible.":"UPI profile saved; ownership review is "+(profile.account_type==="business"?"pending":"not applicable to personal UPI");
+   $("powerUpiEligibility").textContent=profile.public_collection_eligible?"Approved business UPI profile · public Direct UPI eligible":"Public Direct UPI remains disabled until business UPI ownership is approved.";
+   if(profile.public_collection_eligible && profile.upi_id && window.QRCode){const staticIntent="upi://pay?pa="+encodeURIComponent(profile.upi_id)+"&pn="+encodeURIComponent(profile.business_name||"Merchant")+"&cu="+encodeURIComponent(profile.currency||"INR");$("powerStaticQr").innerHTML="";new QRCode($("powerStaticQr"),{text:staticIntent,width:220,height:220,colorDark:"#071321",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});$("powerStaticQrPanel").classList.remove("hidden");}else $("powerStaticQrPanel").classList.add("hidden");
+  }else $("powerUpiStatus").textContent="UPI profile unavailable: "+(upi.reason?.message||"migration or API unavailable");
+  const journals=ledger.status==="fulfilled"?(ledger.value.journals||[]):[];
+  $("powerLedger").innerHTML=journals.length?journals.map(j=>'<div class="currency-row"><div><strong>'+esc(j.transaction_id)+'</strong><br><small class="muted">'+esc(j.evidence_type)+' · '+esc(j.posted_at)+'</small></div><div style="text-align:right"><strong>'+money(j.total_minor,j.currency)+'</strong><br><button class="btn" data-ledger-detail="'+esc(j.id)+'">View entries</button></div></div>').join(""):'<div class="empty">No verified receipts have been posted to the ledger yet.</div>';
+  if(ledger.status!=="fulfilled") $("powerLedger").innerHTML='<div class="empty">Ledger is unavailable until the V2 ledger migration is deployed.</div>';
+  $("powerLedger").querySelectorAll("[data-ledger-detail]").forEach(b=>b.addEventListener("click",async()=>{b.disabled=true;try{const d=await api("/api/v1/ledger/journals/"+encodeURIComponent(b.dataset.ledgerDetail));$("powerLedgerDetail").innerHTML='<h3 style="font-size:14px">Journal '+esc(d.journal.id)+'</h3><div class="muted">'+esc(d.journal.source)+' · '+esc(d.journal.evidence_type)+' · '+money(d.journal.total_minor,d.journal.currency)+'</div>'+((d.entries||[]).map(e=>'<div class="currency-row"><span>'+esc(e.account_name)+' · '+esc(e.side)+'</span><strong>'+money(e.amount_minor,e.currency)+'</strong></div>').join(""));}catch(e){$("powerLedgerDetail").textContent=e.message;}finally{b.disabled=false;}}));
+ }
+ async function createPowerOrder(){
+  powerError("powerOrderError","");$("powerOrderResult").classList.add("hidden");
+  const amount=Number($("powerOrderAmount").value);if(!Number.isFinite(amount)||amount<=0){powerError("powerOrderError","Enter a valid order amount.");return;}
+  const payload={amount_minor:Math.round(amount*100),currency:"INR",customer_name:$("powerOrderName").value.trim(),customer_email:$("powerOrderEmail").value.trim(),description:$("powerOrderDescription").value.trim()};
+  try{const result=await api("/api/v1/orders",{method:"POST",body:JSON.stringify(payload)});$("powerOrderResult").textContent="Order created · "+result.id+" · "+money(result.amount_minor,result.currency);$("powerOrderResult").classList.remove("hidden");$("powerOrderAmount").value="";await refreshPowerSuite();}
+  catch(e){powerError("powerOrderError",e.message);}
+ }
+ async function savePowerUpi(){
+  $("powerUpiStatus").textContent="";
+  const upi_id=$("powerUpiId").value.trim(),account_type=$("powerUpiType").value;
+  if(!upi_id){$("powerUpiStatus").textContent="Enter your merchant UPI ID.";return;}
+  const button=$("powerSaveUpi");button.disabled=true;
+  try{const result=await api("/api/v1/merchant/upi",{method:"POST",body:JSON.stringify({upi_id,account_type})});$("powerUpiStatus").textContent=result.message||"UPI profile saved. Ownership approval is still required for public collection.";await refreshPowerSuite();}
+  catch(e){$("powerUpiStatus").textContent=e.message;}
+  finally{button.disabled=false;}
+ }
+ async function addPowerProvider(){
+  powerError("powerProviderError","");let credentials={},public_config={};
+  try{credentials=$("powerProviderCredentials").value.trim()?JSON.parse($("powerProviderCredentials").value):{};public_config=$("powerProviderConfig").value.trim()?JSON.parse($("powerProviderConfig").value):{};if(!credentials||Array.isArray(credentials)||typeof credentials!=="object"||!public_config||Array.isArray(public_config)||typeof public_config!=="object")throw new Error("Both fields must contain JSON objects.");}
+  catch(e){powerError("powerProviderError",e.message);return;}
+  try{await api("/api/v1/provider-connections",{method:"POST",body:JSON.stringify({provider_code:$("powerProviderCode").value.trim(),rail_type:$("powerProviderRail").value,environment:$("powerProviderEnv").value,credentials,public_config})});$("powerProviderCredentials").value="";$("powerProviderConfig").value="";await refreshPowerSuite();powerError("powerProviderError","Saved for review. This does not activate a live gateway.");}
+  catch(e){powerError("powerProviderError",e.message);}
+ }
+ async function savePowerRule(){
+  powerError("powerRuleError","");const rails=[...$("powerRuleRails").selectedOptions].map(o=>o.value);if(!rails.length){powerError("powerRuleError","Choose at least one rail.");return;}
+  const min=$("powerRuleMin").value,max=$("powerRuleMax").value;
+  const payload={allowed_rails:rails,currency:"INR",fee_mode:$("powerRuleFee").value,priority:100};
+  if(min!=="")payload.min_amount_minor=Math.round(Number(min)*100);if(max!=="")payload.max_amount_minor=Math.round(Number(max)*100);
+  try{await api("/api/v1/routing-rules",{method:"POST",body:JSON.stringify(payload)});await refreshPowerSuite();powerError("powerRuleError","Routing rule saved. It selects only already-approved live rails.");}
+  catch(e){powerError("powerRuleError",e.message);}
+ }
+ async function importPowerStatement(){
+  powerError("powerReconError","");const file=$("powerStatementFile").files?.[0];if(!file){powerError("powerReconError","Choose a CSV statement file.");return;}
+  try{const rows=parseStatementCSV(await file.text());const result=await api("/api/v1/reconciliation/rows",{method:"POST",body:JSON.stringify({file_name:file.name,rows})});powerError("powerReconError","Imported "+result.total_rows+" rows · "+result.matched_rows+" exact matches · "+result.unmatched_rows+" need review.");$("powerStatementFile").value="";await refreshPowerSuite();}
+  catch(e){powerError("powerReconError",e.message);}
+ }
+ function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ async function connect(){
+  apiKey=$("apiKey").value.trim();
+  if(!apiKey){error("loginError","Enter your merchant API key.");return}
+  $("connect").disabled=true;$("connect").textContent="Connecting…";error("loginError","");
+  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();await refreshPowerSuite();}
+  catch(e){apiKey="";error("loginError",e.message)}
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
  async function loadCheckoutPreferences(){
   try{
@@ -557,6 +736,17 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  }
  void loadAuthCapabilities();
  $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
+  finally{$("connect").disabled=false;$("connect").textContent="Connect securely"}
+ }
+ $("powerRefresh").addEventListener("click",refreshPowerSuite);
+ $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
+ $("powerCreateOrder").addEventListener("click",createPowerOrder);
+ $("powerAddProvider").addEventListener("click",addPowerProvider);
+ $("powerSaveUpi").addEventListener("click",savePowerUpi);
+ $("powerDownloadQr").addEventListener("click",()=>{const canvas=$("powerStaticQr").querySelector("canvas");const img=$("powerStaticQr").querySelector("img");const data=canvas?.toDataURL("image/png")||img?.src;if(!data){alert("QR image is not ready yet.");return;}const a=document.createElement("a");a.href=data;a.download="paynex-merchant-upi-qr.png";a.click();});
+ $("powerSaveRule").addEventListener("click",savePowerRule);
+ $("powerImportStatement").addEventListener("click",importPowerStatement);
+ $("connect").addEventListener("click",connect);
  $("connect").addEventListener("click",connect);
  $("apiKey").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
  $("emailAuth").addEventListener("click",emailAuth);

@@ -2024,7 +2024,7 @@ export default {
 // PAYNEX 10-system API foundation (merchant-scoped; no customer-fund custody).
       const foundationExactRoutes = [
         "/api/v1/orders","/api/v1/payment-attempts","/api/v1/provider-connections",
-        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/rows","/api/v1/saas/billing","/api/v1/ledger/journals"
+        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/csv","/api/v1/reconciliation/rows","/api/v1/saas/billing","/api/v1/ledger/journals"
       ];
       const foundationNestedRoute =
         /^\/api\/v1\/payment-attempts\/[0-9a-f-]{36}\/confirm-direct-upi$/i.test(url.pathname) ||

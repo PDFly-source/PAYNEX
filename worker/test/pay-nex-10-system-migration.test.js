@@ -76,3 +76,9 @@ test("V2 merchant dashboard script is valid and contains no upload controls", as
   assert.match(dashboard, /Merchant confirmation engine/);
   assert.match(dashboard, /MERCHANT_CONFIRMED/);
 });
+
+test("Direct UPI availability requires a verified eligible business UPI profile", async () => {
+  const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(worker, /merchant\.upi_account_type === "business" && Number\(merchant\.upi_ownership_verified\) === 1/);
+  assert.match(worker, /No implemented live adapter or approved business UPI profile is available/);
+});

@@ -1,22 +1,34 @@
 # OxigenDev limited-access implementation
 
-## Current delivery state
+## Implemented in PR #23
 
-This change introduces an additive D1 table for an audited limited dashboard-access grant. It does not change merchant status, approve bank ownership, issue API keys, or enable checkout. A grant is deliberately separate from live merchant approval.
+- Additive D1 grant/revoke table with actor, reason and timestamps.
+- Admin-only grant/revoke endpoint and merchant queue indicator/action.
+- Dedicated verified-account session lookup that requires an active, non-revoked limited-access grant and does not require changing merchant live status.
+- Limited merchant workspace API for storefront drafts.
+- Isolated sandbox checkout records for UPI QR, UPI Intent, card, net banking and wallet method simulation.
+- Merchant portal UI for storefront drafts and sandbox test records.
+- Regression tests for access separation, admin authorization ordering and sandbox/live data isolation.
 
-## Eligibility and security contract
+## Important separation
 
-- Identity and business reviews may remain approved while bank ownership remains pending.
-- A personal UPI profile is not evidence of business-account ownership.
-- Limited access must be enforced through a dedicated authenticated session scope and a route allowlist. It must not be implemented by changing the merchant to active.
-- Live payment initiation, public payment-link collection, provider connections, refunds, subscription fulfilment, paid entitlements, API-key use, verified ledger posting and live webhooks remain unavailable until full live eligibility is independently satisfied.
-- Sandbox data must be explicitly marked as test data and must not update live payment/order state.
-- The grant and revocation must be audited with actor, reason and timestamps.
+Limited access is not full merchant activation. The merchant's live status remains pending; no live API key is issued. Sandbox outcomes are simulated and do not update live orders, transactions, fulfilments, subscriptions, payment webhooks or ledger journals.
 
-## Migration
+A personal UPI ID is not evidence of business-account ownership. Direct public UPI collection remains unavailable until a merchant-eligible business account and independent ownership evidence are reviewed. Card, net banking and wallet remain test simulations until the merchant has an approved provider/acquirer integration.
 
-Apply `0023_merchant_limited_dashboard_access.sql` only after staging backup and schema checks. Production migration is not part of this branch.
+## Payment methods available to OxigenDev
 
-## Not yet enabled
+| Method | Limited mode | Live mode |
+|---|---|---|
+| UPI QR / UPI Intent | Simulated sandbox | Requires eligible merchant business UPI and authorised confirmation path |
+| Cards | Simulated sandbox | Requires approved PSP/acquirer |
+| Net banking | Simulated sandbox | Requires approved PSP/acquirer |
+| Wallets | Simulated sandbox | Requires approved provider |
 
-The migration alone is not a usable merchant access feature. Authenticated session-scope middleware, merchant-facing limited workspace, route allowlist tests, admin grant/revoke controls, staging D1 migration and end-to-end browser QA remain required before release.
+## Release gates still pending
+
+- CI worker tests and syntax checks must pass.
+- Review and merge PR #23.
+- Back up and inspect the isolated staging D1 schema; apply migrations 0023 and 0024 to staging only after approval.
+- Test Google sign-in with the merchant's verified email, admin grant/revoke, storefront draft save, sandbox record creation, access revocation and denied live API routes.
+- Verify GitHub Pages and Worker staging deployment behavior. Production Worker and production D1 are not changed by this PR.

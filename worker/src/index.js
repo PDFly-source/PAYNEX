@@ -9,6 +9,7 @@ import { calculateSaasFee } from "./payments-core.js";
 import { redactPublicConfig } from "./public-config.js";
 import { buildMerchantCollectionJournal, isBalancedJournal } from "./ledger.js";
 import { PROVIDER_ADAPTERS } from "./provider-adapters.js";
+import { parseBankStatementCsv } from "./statement-csv.js";
 import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
@@ -1991,24 +1992,40 @@ export default {
           const items=await env.DB.prepare("SELECT id,transaction_id,external_reference,amount_minor,currency,item_status,created_at FROM reconciliation_items WHERE batch_id=? AND merchant_id=? ORDER BY created_at ASC LIMIT 500").bind(batch.id,merchantId).all();
           return json({batch,items:items.results || []},200,origin);
         }
-        if (request.method === "POST" && url.pathname === "/api/v1/reconciliation/rows") {
-          if (!Array.isArray(body.rows) || body.rows.length<1 || body.rows.length>500) return json({error:"rows must contain 1-500 statement rows"},400,origin);
+        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/rows" || url.pathname === "/api/v1/reconciliation/csv")) {
+          const isCsv = url.pathname.endsWith("/csv");
+          let rows = body.rows;
+          if (isCsv) {
+            if (typeof body.csv !== "string") return json({error:"csv must be a UTF-8 CSV string"},400,origin);
+            try { rows = parseBankStatementCsv(body.csv); }
+            catch (error) { return json({error:"Invalid bank statement CSV",details:String(error.message||"CSV validation failed")},400,origin); }
+          }
+          if (!Array.isArray(rows) || rows.length<1 || rows.length>500) return json({error:"rows must contain 1-500 statement rows"},400,origin);
           const id=makeId();
-          await env.DB.prepare("INSERT INTO reconciliation_batches (id,merchant_id,source_type,file_name,status,total_rows) VALUES (?,?,'manual',?,'processing',?)").bind(id,merchantId,String(body.file_name||"manual-import.csv").slice(0,160),body.rows.length).run();
+          const sourceType=isCsv?"bank_statement":"manual";
+          await env.DB.prepare("INSERT INTO reconciliation_batches (id,merchant_id,source_type,file_name,status,total_rows) VALUES (?,?,?,?,'processing',?)")
+            .bind(id,merchantId,sourceType,String(body.file_name||(isCsv?"bank-statement.csv":"manual-import.csv")).slice(0,160),rows.length).run();
           let matched=0, unmatched=0;
-          for (const row of body.rows) {
-            const ref=String(row.external_reference||"").slice(0,160);
+          const referenceCounts=new Map();
+          for (const row of rows) {
+            const ref=String(row.external_reference||"").trim().slice(0,160);
+            if(ref) referenceCounts.set(ref,(referenceCounts.get(ref)||0)+1);
+          }
+          for (const row of rows) {
+            const ref=String(row.external_reference||"").trim().slice(0,160);
             const amount=Number(row.amount_minor);
             const currency=String(row.currency||"INR").toUpperCase();
-            const candidates=ref ? await env.DB.prepare("SELECT id,provider_reference,amount_minor,currency FROM transactions WHERE merchant_id=? AND provider_reference=?").bind(merchantId,ref).all() : {results:[]};
+            const duplicateInFile=Boolean(ref && referenceCounts.get(ref)>1);
+            const candidates=!duplicateInFile && ref ? await env.DB.prepare("SELECT id,provider_reference,amount_minor,currency FROM transactions WHERE merchant_id=? AND provider_reference=?").bind(merchantId,ref).all() : {results:[]};
             const exact=(candidates.results||[]).filter(tx=>Number(tx.amount_minor)===amount&&tx.currency===currency);
-            const status=exact.length===1?"matched":exact.length>1?"duplicate":(candidates.results||[]).length?"amount_mismatch":"unmatched";
+            const status=duplicateInFile?"duplicate":exact.length===1?"matched":exact.length>1?"duplicate":(candidates.results||[]).length?"amount_mismatch":"unmatched";
             if(status==="matched") matched++; else unmatched++;
             await env.DB.prepare("INSERT INTO reconciliation_items (id,batch_id,merchant_id,transaction_id,external_reference,amount_minor,currency,item_status,row_data_json) VALUES (?,?,?,?,?,?,?,?,?)")
-              .bind(makeId(),id,merchantId,status==="matched"?exact[0].id:null,ref||null,Number.isSafeInteger(amount)&&amount>0?amount:null,currency,status,JSON.stringify({posted_at:String(row.posted_at||"").slice(0,40)})).run();
+              .bind(makeId(),id,merchantId,status==="matched"?exact[0].id:null,ref||null,Number.isSafeInteger(amount)&&amount>0?amount:null,currency,status,JSON.stringify({posted_at:String(row.posted_at||"").slice(0,40),source:isCsv?"bank_statement_csv":"manual_rows"})).run();
           }
-          await env.DB.prepare("UPDATE reconciliation_batches SET status=?,matched_rows=?,unmatched_rows=?,completed_at=datetime('now') WHERE id=? AND merchant_id=?").bind(unmatched?"needs_review":"completed",matched,unmatched,id,merchantId).run();
-          return json({batch_id:id,total_rows:body.rows.length,matched_rows:matched,unmatched_rows:unmatched,status:unmatched?"needs_review":"completed",note:"Only existing transaction provider references are matched. Customer-entered UTR alone never verifies a payment."},201,origin);
+          await env.DB.prepare("UPDATE reconciliation_batches SET status=?,matched_rows=?,unmatched_rows=?,completed_at=datetime('now') WHERE id=? AND merchant_id=?")
+            .bind(unmatched?"needs_review":"completed",matched,unmatched,id,merchantId).run();
+          return json({batch_id:id,source_type:sourceType,total_rows:rows.length,matched_rows:matched,unmatched_rows:unmatched,status:unmatched?"needs_review":"completed",note:"Statement rows are reconciliation evidence only. Matching never independently verifies a bank account or marks a transaction PAID; merchant attestation or trusted provider/bank evidence remains a separate step."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/saas/billing") {
           const profile=await env.DB.prepare("SELECT billing_mode,fee_basis_points,grace_days,own_business_exempt FROM saas_billing_profiles WHERE merchant_id=?").bind(merchantId).first();

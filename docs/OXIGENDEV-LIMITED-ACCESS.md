@@ -45,13 +45,15 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 - Worker regression suite passed in run `46477503758`; staging deployment workflow passed in run `46477503271`.
 - OxigenDev production merchant record remains unchanged. No production record was copied into staging; staging onboarding still needs a verified Google session to submit the real applicant profile.
 
-## Release gates still pending
+## Remaining verification and release gates
 
-- PR #23 remains draft and unmerged. Latest verified CI at commit `569e1a8c444315f8a5fe6352a567d281097a6876`: Worker test workflow and GitHub Pages workflow both completed successfully (run IDs `46468553538` and `46468553510`). Follow-up review-hardening commits were added afterwards and need a fresh CI run.
-- No staging D1 backup, migration, or staging Worker deployment has been performed; explicit staging approval is still required.
-- Test Google sign-in with the merchant's verified email, admin grant/revoke, storefront draft save, sandbox record creation, access revocation and denied live API routes.
-- Verify GitHub Pages and Worker staging deployment behavior. Production Worker and production D1 have not been changed by this branch.
-- Production workflow is gated by a fresh `DEPLOY-PRODUCTION` confirmation and OAuth readiness input; no production release has been run from this branch.
+- PR #23 remains draft and unmerged. Latest staging deployment and Worker regression checks passed at commit `796b3f4409f026e22384c88b41303fa4e2bf0027` (run IDs `46477503271` and `46477503758`). The docs-only status refresh does not change Worker code.
+- Still required: sign in to the staging portal with the merchant's verified Google account; submit/read back the onboarding profile; test UPI save; test admin grant/revoke; save a storefront draft; create sandbox records; confirm revoked access and all live routes remain denied.
+- OxigenDev production merchant row remains in production only; it was not copied into staging. Do not treat a successful staging schema/health check as a completed merchant application or approval.
+- KYC evidence references are metadata only in this branch; a secure private document upload, malware/content validation, access-controlled reviewer retrieval and retention/deletion lifecycle are still required before claiming full document KYC.
+- Mode B statement ingestion is explicitly blocked from approval until authenticated source provenance, safe file parsing, matching, duplicate/replay checks and reviewer workflows are implemented and tested.
+- Mode C requires a real approved provider connection and server-side verification; no provider connection or live collection was activated.
+- Production Worker/D1 were not changed. A future production release requires a fresh `DEPLOY-PRODUCTION` confirmation and successful readiness checks.
 
 ## Mode A / B / C onboarding (PR #23 follow-up)
 

@@ -667,7 +667,8 @@ export default {
         const profile = await env.DB.prepare("SELECT merchant_id FROM merchant_mode_onboarding WHERE lower(applicant_email)=lower(?)").bind(applicant.email).first();
         const merchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(applicant.email).first();
         const id=makeId(), digest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(byte=>byte.toString(16).padStart(2,"0")).join("");
-        const packed=await encryptSecret(btoa(String.fromCharCode(...bytes)),env.WEBHOOK_ENCRYPTION_KEY);
+        let binary="";for(let offset=0;offset<bytes.length;offset+=32768)binary+=String.fromCharCode(...bytes.subarray(offset,Math.min(offset+32768,bytes.length)));
+        const packed=await encryptSecret(btoa(binary),env.WEBHOOK_ENCRYPTION_KEY);
         await env.DB.prepare("INSERT INTO merchant_kyc_documents (id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,ciphertext_b64) VALUES (?,?,?,?,?,?,?,?,?)")
           .bind(id,applicant.email,profile?.merchant_id||merchant?.id||null,documentType,String(file.name||"evidence").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100),mime,bytes.length,digest,packed).run();
         await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant.kyc_document.uploaded','merchant_kyc_document',?,?)")
@@ -2208,6 +2209,7 @@ export default {
               const tx=matches[0],key=tx.id;
               if(used.has(key))itemStatus="duplicate";
               else if(Number(tx.amount_minor)!==Number(row.amount_minor)||tx.currency!==row.currency)itemStatus="amount_mismatch";
+              else if(!row.posted_at||String(tx.created_at||"").slice(0,10)!==String(row.posted_at).slice(0,10))itemStatus="manual_review";
               else {itemStatus="matched";transactionId=tx.id;used.add(key);}
             }
             items.push({id:makeId(),transactionId,reference:row.external_reference,amount:Number(row.amount_minor),currency:row.currency,status:itemStatus,postedAt:row.posted_at});

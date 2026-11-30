@@ -35,7 +35,6 @@ test("V2 ledger migration is append-only and keyed to merchant transactions", as
 
 test("verified payment paths post an evidence-linked ledger journal", async () => {
   const source=await readFile(new URL("../src/index.js",import.meta.url),"utf8");
-  assert.match(source,/postMerchantCollectionLedger\(env,transactionId,"merchant_manual_bank_review",evidenceHash\)/);
   assert.match(source,/postMerchantCollectionLedger\(env,transactionId,"authorised_upi_partner_webhook",evidenceHash\)/);
   assert.match(source,/postMerchantCollectionLedger\(env, tx\.id, "paytm_v3_order_status", evidenceHash\)/);
   assert.match(source,/runLedgerRepair\(env\)/);
@@ -48,12 +47,16 @@ test("ledger read APIs are authenticated and merchant-scoped", async () => {
   assert.match(source,/Merchant accounting mirror only/);
 });
 
-test("Direct UPI evidence hash remains in scope for ledger posting after verification batch", async () => {
+test("merchant attestations never post bank-verified ledger entries", async () => {
   const source=await readFile(new URL("../src/index.js",import.meta.url),"utf8");
-  const start=source.indexOf("const transactionId=makeId();",source.indexOf("confirm-direct-upi"));
-  const route=source.slice(start,start+5200);
-  assert.match(route,/const evidenceHash=await sha256\([\s\S]*?\);\s*try\s*\{/);
-  assert.match(route,/postMerchantCollectionLedger\(env,transactionId,"merchant_manual_bank_review",evidenceHash\)/);
+  const start=source.indexOf("const directReviewRoute=");
+  const end=source.indexOf('if (request.method === "GET" && url.pathname === "/api/v1/ledger/journals")',start);
+  const route=source.slice(start,end);
+  assert.match(route,/merchant_payment_confirmations/);
+  assert.match(route,/status:"merchant_confirmed"/);
+  assert.match(route,/bank_verified:false/);
+  assert.doesNotMatch(route,/postMerchantCollectionLedger|payment\.succeeded|fulfillVerifiedTransaction/);
+  assert.doesNotMatch(route,/UPDATE orders SET status='paid'/);
 });
 
 test("merchant dashboard exposes ledger journals and entry detail view", async () => {

@@ -649,6 +649,37 @@ export default {
         ).bind(makeId(), applicant.email, id, JSON.stringify({ business_name: businessName })).run();
         return json({ application: { id, status: "submitted", business_name: businessName, created_at: new Date().toISOString() } }, 201, origin);
       }
+      if (url.pathname === "/api/merchant/mode-onboarding" && (request.method === "GET" || request.method === "POST")) {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        if (request.method === "GET") {
+          const profile = await env.DB.prepare("SELECT identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,submitted_at,reviewed_at,review_note,updated_at FROM merchant_mode_onboarding WHERE applicant_email=?").bind(applicant.email).first();
+          let selectedModes=["A","B","C"], evidenceRefs={};
+          try { if(profile?.selected_modes_json) selectedModes=JSON.parse(profile.selected_modes_json); } catch {}
+          try { if(profile?.kyc_evidence_refs_json) evidenceRefs=JSON.parse(profile.kyc_evidence_refs_json); } catch {}
+          return json({profile:profile?{...profile,selected_modes:selectedModes,evidence_refs:evidenceRefs}:null,available_modes:["A","B","C"]},200,origin);
+        }
+        const body=await request.json().catch(()=>({}));
+        const identityType=String(body.identity_type||"individual");
+        if(!["individual","freelancer","proprietorship","partnership","llp","private_limited","other"].includes(identityType)) return json({error:"Invalid identity_type"},400,origin);
+        const selected=Array.isArray(body.selected_modes)?[...new Set(body.selected_modes.map(x=>String(x)))]:["A","B","C"];
+        if(!selected.length || selected.some(x=>!["A","B","C"].includes(x))) return json({error:"Select one or more valid modes: A, B, C"},400,origin);
+        const accountType=body.upi_account_type==="business"?"business":"personal";
+        let upiId=null;
+        if(String(body.upi_id||"").trim()) { try { upiId=validateMerchantUpiId(body.upi_id); } catch(error) { return json({error:error.message},400,origin); } }
+        const statementSource=String(body.statement_source||"none");
+        if(!["none","csv_upload","bank_feed"].includes(statementSource)) return json({error:"Invalid statement_source"},400,origin);
+        const providerCode=String(body.provider_code||"").trim().slice(0,60)||null;
+        const evidence=body.evidence_refs&&typeof body.evidence_refs==="object"&&!Array.isArray(body.evidence_refs)?body.evidence_refs:{};
+        const evidenceJson=JSON.stringify(Object.fromEntries(Object.entries(evidence).filter(([k,v])=>/^[a-zA-Z0-9_-]{1,40}$/.test(k)&&typeof v==="string").map(([k,v])=>[k,v.slice(0,500)])));
+        if(body.compliance_ack!==true) return json({error:"Confirm that submitted information is accurate and you will use each payment mode only where legally and contractually permitted."},400,origin);
+        const merchant=await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=? LIMIT 1").bind(applicant.email).first();
+        const statuses={A:selected.includes("A")?"pending_review":"not_submitted",B:selected.includes("B")?"pending_review":"not_submitted",C:selected.includes("C")?"pending_review":"not_submitted"};
+        await env.DB.prepare("INSERT INTO merchant_mode_onboarding (applicant_email,merchant_id,identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,compliance_ack_at,submitted_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'),datetime('now')) ON CONFLICT(applicant_email) DO UPDATE SET merchant_id=excluded.merchant_id,identity_type=excluded.identity_type,selected_modes_json=excluded.selected_modes_json,mode_a_status=CASE WHEN excluded.mode_a_status='not_submitted' THEN 'not_submitted' WHEN merchant_mode_onboarding.mode_a_status IN ('approved_manual','approved') THEN merchant_mode_onboarding.mode_a_status ELSE 'pending_review' END,mode_b_status=CASE WHEN excluded.mode_b_status='not_submitted' THEN 'not_submitted' WHEN merchant_mode_onboarding.mode_b_status IN ('approved_manual','approved') THEN merchant_mode_onboarding.mode_b_status ELSE 'pending_review' END,mode_c_status=CASE WHEN excluded.mode_c_status='not_submitted' THEN 'not_submitted' WHEN merchant_mode_onboarding.mode_c_status='approved' THEN 'approved' ELSE 'pending_review' END,upi_id=excluded.upi_id,upi_account_type=excluded.upi_account_type,upi_review_status=CASE WHEN excluded.upi_id IS NULL THEN 'not_submitted' ELSE 'pending_review' END,statement_source=excluded.statement_source,provider_code=excluded.provider_code,kyc_evidence_refs_json=excluded.kyc_evidence_refs_json,compliance_ack_at=datetime('now'),submitted_at=COALESCE(merchant_mode_onboarding.submitted_at,datetime('now')),updated_at=datetime('now')").bind(applicant.email,merchant?.id||null,identityType,"pending_review","pending_review",JSON.stringify(selected),statuses.A,statuses.B,statuses.C,upiId,accountType,upiId?"pending_review":"not_submitted",statementSource,providerCode,evidenceJson).run();
+        if(merchant && upiId) await env.DB.prepare("UPDATE merchants SET upi_id=?,upi_account_type=?,upi_ownership_verified=0 WHERE id=?").bind(upiId,accountType,merchant.id).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant.mode_onboarding.submitted','merchant_mode_onboarding',?,?)").bind(makeId(),merchant?.id||null,applicant.email,applicant.email,JSON.stringify({selected_modes:selected,upi_configured:Boolean(upiId),upi_account_type:accountType,statement_source:statementSource,provider_code:providerCode,evidence_reference_keys:Object.keys(JSON.parse(evidenceJson))})).run();
+        return json({saved:true,status:"pending_review",selected_modes:selected,upi_id_configured:Boolean(upiId),upi_account_type:accountType,note:"Your UPI ID is saved to your onboarding profile. Personal UPI is not treated as business ownership proof and does not automatically enable public live collection. Mode A requires its applicable eligibility and manual/evidence review; Mode B requires reliable statement provenance and matching; Mode C requires an approved provider and server-side verification."},200,origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/merchant/applications") {
         const applicant = await getVerifiedSession(request, env);
         if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);

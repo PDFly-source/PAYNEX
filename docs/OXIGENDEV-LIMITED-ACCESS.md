@@ -35,6 +35,16 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 - Mode C approval requires an active live provider connection for the selected provider; provider name entry alone is not approval.
 - Evidence fields currently accept reference IDs only. Secure document upload/storage, document inspection and statement ingestion are not implemented. Do not upload raw identity or bank data into the JSON reference field.
 
+## Staging rollout — 2026-11-30
+
+- Owner-approved staging rollout completed successfully.
+- D1 backup/export completed before schema changes. The staging database export reached `status: complete`; bookmark: `00000067-00000000-00005133-3d70e6a71552585d69d60f4b444c8620`.
+- Existing V2 schema and migrations 0018–0022 were checked; migrations 0023, 0024 and 0025 were applied successfully to staging D1 `paynex-v2-staging`.
+- Staging Worker `paynex-api-v2-staging` deployed successfully; version `8fa2460b-b0ea-4ba7-bca7-be28f2ba0e3b`.
+- Health smoke test passed: `ok=true`, `service=PAYNEX API`, `mode=collection-only`, `payment_status_policy=pending_until_authorised_verification`.
+- Worker regression suite passed in run `46477503758`; staging deployment workflow passed in run `46477503271`.
+- OxigenDev production merchant record remains unchanged. No production record was copied into staging; staging onboarding still needs a verified Google session to submit the real applicant profile.
+
 ## Release gates still pending
 
 - PR #23 remains draft and unmerged. Latest verified CI at commit `569e1a8c444315f8a5fe6352a567d281097a6876`: Worker test workflow and GitHub Pages workflow both completed successfully (run IDs `46468553538` and `46468553510`). Follow-up review-hardening commits were added afterwards and need a fresh CI run.

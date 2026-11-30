@@ -38,6 +38,19 @@ The production D1 database `paynex-db` has been created and the schema applied. 
 
 The Worker is already deployed in the connected Cloudflare account. GitHub Actions automation will remain inactive until the repository secret is configured.
 
+## V2 Direct UPI merchant confirmation (restricted mode)
+
+The V2 merchant flow supports direct-to-merchant UPI intent/QR collection without PAYNEX custody. Under the merchant-only architecture, the merchant checks their own existing UPI/bank app and may submit an explicit attestation through the authenticated merchant API:
+
+- `POST /api/v1/payment-attempts/{attempt_id}/confirm-direct-upi`
+- Required attestation: `merchant_attests_received_credit: true`, the merchant-visible reference, exact credited amount in minor units, currency and credit timestamp.
+- PAYNEX records `MERCHANT_CONFIRMED` in the separate `merchant_payment_confirmations` table with a unique merchant reference and one confirmation per payment attempt.
+- This attestation does **not** set a transaction to `verified`, change the order to `paid`, post a verified ledger entry, trigger fulfilment, or enqueue `payment.succeeded`.
+- `BANK_VERIFIED` remains unavailable unless a trusted authorised bank/provider evidence source is configured. Customer screenshots, customer-entered UTRs, app redirects and client callbacks are not proof.
+- V2 statement-import endpoints are disabled. This restricted flow requires no screenshot/file upload, Account Aggregator, Acquirer/PSP API, notification listener or additional bank permission.
+
+This is a merchant-attested operational record, not automatic bank verification. Merchants remain responsible for independently checking the credit and deciding whether to fulfil an order. Do not describe this mode as an automatic payment gateway or bank-confirmed checkout.
+
 ## Security and production readiness
 
 - API keys are stored as SHA-256 hashes, never plaintext.

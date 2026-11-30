@@ -35,11 +35,11 @@ for (const expected of ["menuToggle", "mobilePanel", "/health", "./merchant/", "
   if (!landing.includes(expected)) failures.push(`Public website missing expected feature: ${expected}`);
 }
 const dashboard = fs.readFileSync(path.join(root, "docs/dashboard/index.html"), "utf8");
-for (const expected of ["Merchant Portal", "paynex-api-v2-staging.sbn50088.workers.dev/dashboard"]) {
+for (const expected of ["Merchant Portal", "paynex-api.sbn50088.workers.dev/dashboard"]) {
   if (!dashboard.includes(expected)) failures.push(`Legacy dashboard route missing secure merchant redirect: ${expected}`);
 }
 const admin = fs.readFileSync(path.join(root, "docs/admin/index.html"), "utf8");
-for (const expected of ["Admin Portal", "paynex-api-v2-staging.sbn50088.workers.dev/admin"]) {
+for (const expected of ["Admin Portal", "paynex-api.sbn50088.workers.dev/admin"]) {
   if (!admin.includes(expected)) failures.push(`Admin portal missing secure workspace entry: ${expected}`);
 }
 const merchantPortal = fs.readFileSync(path.join(root, "docs/merchant/index.html"), "utf8");

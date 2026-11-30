@@ -139,7 +139,7 @@ async function authenticateLimitedMerchant(request, env) {
     const session = await auth.api.getSession({ headers: request.headers });
     const email = String(session?.user?.email || "").trim().toLowerCase();
     if (!email || session?.user?.emailVerified !== true) return null;
-    return await env.DB.prepare("SELECT m.id,m.business_name,m.email,m.currency,m.status FROM merchants m JOIN merchant_limited_access a ON a.merchant_id=m.id WHERE lower(m.email)=? AND a.revoked_at IS NULL LIMIT 1").bind(email).first();
+    return await env.DB.prepare("SELECT m.id,m.business_name,m.email,m.currency,m.status FROM merchants m JOIN merchant_limited_access a ON a.merchant_id=m.id WHERE lower(m.email)=? AND a.revoked_at IS NULL AND m.status<>'suspended' ORDER BY a.granted_at DESC LIMIT 1").bind(email).first();
   } catch { return null; }
 }
 async function authenticate(request, env) {
@@ -717,7 +717,7 @@ export default {
           if (reason.length < 5) return json({error:"A reason of at least 5 characters is required"},400,origin);
           const merchant = await env.DB.prepare("SELECT id,status FROM merchants WHERE id=?").bind(merchantId).first();
           if (!merchant) return json({error:"Merchant not found"},404,origin);
-          if (merchant.status === "suspended") return json({error:"Suspended merchants cannot receive limited access"},409,origin);
+          if (action === "grant" && merchant.status === "suspended") return json({error:"Suspended merchants cannot receive limited access"},409,origin);
           if (action === "grant") {
             await env.DB.prepare("INSERT INTO merchant_limited_access (merchant_id,granted_by,reason,granted_at,revoked_by,revoked_at) VALUES (?,?,?,datetime('now'),NULL,NULL) ON CONFLICT(merchant_id) DO UPDATE SET granted_by=excluded.granted_by,reason=excluded.reason,granted_at=datetime('now'),revoked_by=NULL,revoked_at=NULL").bind(merchantId,adminAuth.email,reason).run();
           } else {

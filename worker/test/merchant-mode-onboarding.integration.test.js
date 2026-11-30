@@ -58,9 +58,30 @@ test("admin portal exposes onboarding queue and independent review controls", ()
   assert.ok(adminUi.includes("mode_c"));
 });
 
+test("private KYC evidence is encrypted, admin-reviewed and required for identity/business/UPI approvals", () => {
+  assert.ok(worker.includes('url.pathname === "/api/merchant/kyc-documents"'));
+  assert.ok(worker.includes('url.pathname === "/api/admin/kyc-documents"'));
+  assert.ok(worker.includes("encryptSecret(btoa(String.fromCharCode(...bytes)),env.WEBHOOK_ENCRYPTION_KEY)"));
+  assert.ok(worker.includes("Approve at least one identity document before approving Identity KYC"));
+  assert.ok(worker.includes("Approve at least one business document before approving Business KYB"));
+  assert.ok(worker.includes("Approve a bank/UPI ownership evidence document before approving ownership"));
+  assert.ok(merchantUi.includes('id="kycIdentityFile"'));
+  assert.ok(merchantUi.includes('id="uploadKycEvidence"'));
+  assert.ok(adminUi.includes('id="kycEvidenceQueue"'));
+  assert.ok(adminUi.includes("Download securely"));
+});
+
+test("statement CSV reconciliation is exact-match only and never marks transactions paid", () => {
+  assert.ok(worker.includes("parseBankStatementCsv(rawText)"));
+  assert.ok(worker.includes("source_authenticated:false"));
+  assert.ok(worker.includes("payments_marked_paid:0"));
+  assert.ok(worker.includes("merchant_uploaded_csv_unverified"));
+  assert.ok(merchantUi.includes('csv_text:await file.text()'));
+});
+
 test("all deploy workflows include additive onboarding migration", () => {
   for (const workflow of workflows) {
-    const steps = ["0022_merchant_attestation_separation.sql","0023_merchant_limited_dashboard_access.sql","0024_merchant_limited_workspace_sandbox.sql","0025_merchant_mode_aware_onboarding.sql"].map(x=>workflow.indexOf(x));
+    const steps = ["0022_merchant_attestation_separation.sql","0023_merchant_limited_dashboard_access.sql","0024_merchant_limited_workspace_sandbox.sql","0025_merchant_mode_aware_onboarding.sql","0026_private_kyc_documents.sql"].map(x=>workflow.indexOf(x));
     assert.ok(steps.every(x=>x>=0));
     assert.deepEqual([...steps].sort((a,b)=>a-b),steps);
   }

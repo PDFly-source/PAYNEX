@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker from "../src/index.js";
 
 function createDb() {
-  const state = { upi_id: "", upi_account_type: "personal" };
+  const state = { upi_id: "", upi_account_type: "personal", upi_ownership_verified: 0, business_name: "Test Merchant", currency: "INR" };
   return {
     state,
     prepare(sql) {
@@ -13,15 +13,15 @@ function createDb() {
         async first() {
           if (sql.includes("INSERT INTO rate_limits")) return { request_count: 1 };
           if (sql.includes("SELECT k.merchant_id FROM api_keys")) return { merchant_id: "merchant-test" };
-          if (sql.includes("SELECT upi_id,upi_account_type FROM merchants")) {
-            return { upi_id: state.upi_id, upi_account_type: state.upi_account_type };
+          if (sql.includes("SELECT upi_id,upi_account_type,upi_ownership_verified,business_name,currency FROM merchants")) {
+            return { upi_id: state.upi_id, upi_account_type: state.upi_account_type, upi_ownership_verified: state.upi_ownership_verified, business_name: state.business_name, currency: state.currency };
           }
           return null;
         },
         async run() {
-          if (sql.includes("UPDATE merchants SET upi_id=?,upi_account_type=?")) {
+          if (sql.includes("UPDATE merchants SET upi_id=?,upi_account_type=?,upi_ownership_verified=0")) {
             state.upi_id = values[0];
-            state.upi_account_type = values[1];
+            state.upi_account_type = values[1]; state.upi_ownership_verified = 0;
             return { meta: { changes: 1 } };
           }
           return { meta: { changes: 1 } };

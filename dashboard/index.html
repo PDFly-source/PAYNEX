@@ -840,7 +840,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
      const message=String(authError?.message||"");
      if(/unauthori[sz]ed|401/i.test(message)){
       try{const limited=await api("/api/v1/limited/profile");await enterLimitedWorkspace(limited);}
-      catch{ $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding(); }
+      catch{ $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();await loadKycDocuments(); }
      }else{
       error("loginError","Google sign-in succeeded, but the merchant dashboard could not load: "+(message||"Please try again."));
      }
@@ -853,8 +853,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  void loadAuthCapabilities();
  $("openFullOnboarding").addEventListener("click",async()=>{$("limitedWorkspace").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();}); $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
  $("saveModeOnboarding").addEventListener("click",saveModeOnboarding);
- $("uploadKycEvidence")?.addEventListener("click",uploadKycEvidence);
- loadKycDocuments(); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("uploadKycEvidence")?.addEventListener("click",uploadKycEvidence); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);

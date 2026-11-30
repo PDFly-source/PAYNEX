@@ -37,23 +37,31 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 
 ## Staging rollout — 2026-11-30
 
-- Owner-approved staging rollout completed successfully.
-- D1 backup/export completed before schema changes. The staging database export reached `status: complete`; bookmark: `00000067-00000000-00005133-3d70e6a71552585d69d60f4b444c8620`.
-- Existing V2 schema and migrations 0018–0022 were checked; migrations 0023, 0024 and 0025 were applied successfully to staging D1 `paynex-v2-staging`.
-- Staging Worker `paynex-api-v2-staging` deployed successfully; version `8fa2460b-b0ea-4ba7-bca7-be28f2ba0e3b`.
-- Health smoke test passed: `ok=true`, `service=PAYNEX API`, `mode=collection-only`, `payment_status_policy=pending_until_authorised_verification`.
-- Worker regression suite passed in run `46477503758`; staging deployment workflow passed in run `46477503271`.
-- OxigenDev production merchant record remains unchanged. No production record was copied into staging; staging onboarding still needs a verified Google session to submit the real applicant profile.
+- Owner-approved staging rollout completed. D1 export/backup was completed before migrations.
+- Staging D1 `paynex-v2-staging` has the limited-access, workspace/sandbox, mode-onboarding and private-KYC tables (`0023`–`0026`).
+- Staging Worker `paynex-api-v2-staging` deployed successfully. The latest deployment workflow at commit `7f9895adee68188cc5f37ab5f03c96c1541586b0` passed (run `46483006984`); Worker regression tests passed (run `46483015168`); GitHub Pages validation/build passed (run `46483015230`).
+- Staging Worker secrets include `WEBHOOK_ENCRYPTION_KEY`; values were not read or exposed.
+- Health contract remains collection-only and payment status remains pending until authorised verification.
+- No production Worker or production D1 change was made. OxigenDev's production merchant record and personal UPI ID were not copied into staging.
+
+## Implemented onboarding capabilities
+
+- Verified-session merchant can save their identity/business structure, selected modes A/B/C, UPI ID and account type. A changed UPI/evidence/source/provider selection resets the corresponding prior review state.
+- KYC evidence accepts PDF/JPEG/PNG up to 256 KB, validates basic file signatures, encrypts bytes with AES-GCM using `WEBHOOK_ENCRYPTION_KEY`, and stores encrypted ciphertext in private D1. Only the verified applicant and authenticated admin review routes can list/retrieve their respective documents.
+- Admin can download and review uploaded documents with a required reviewer note. Identity, business and bank/UPI ownership approvals require the corresponding evidence document to have been individually approved first.
+- Mode B CSV import is implemented with 256 KB / 500-row limits, exact reference + amount + currency + date matching, duplicate/mismatch/manual-review states and audit logging. Uploaded CSV is explicitly unauthenticated evidence; it never marks a transaction paid.
+- Mode C approval requires a linked merchant and a provider connection already active for live use. No provider was enabled by this staging rollout.
+- Limited merchant workspace, draft-only storefront, sandbox checkout and admin grant/revoke controls remain separate from live payment/order/ledger state.
 
 ## Remaining verification and release gates
 
-- PR #23 remains draft and unmerged. Latest staging deployment and Worker regression checks passed at commit `796b3f4409f026e22384c88b41303fa4e2bf0027` (run IDs `46477503271` and `46477503758`). The docs-only status refresh does not change Worker code.
-- Still required: sign in to the staging portal with the merchant's verified Google account; submit/read back the onboarding profile; test UPI save; test admin grant/revoke; save a storefront draft; create sandbox records; confirm revoked access and all live routes remain denied.
-- OxigenDev production merchant row remains in production only; it was not copied into staging. Do not treat a successful staging schema/health check as a completed merchant application or approval.
-- KYC evidence references are metadata only in this branch; a secure private document upload, malware/content validation, access-controlled reviewer retrieval and retention/deletion lifecycle are still required before claiming full document KYC.
-- Mode B statement ingestion is explicitly blocked from approval until authenticated source provenance, safe file parsing, matching, duplicate/replay checks and reviewer workflows are implemented and tested.
-- Mode C requires a real approved provider connection and server-side verification; no provider connection or live collection was activated.
-- Production Worker/D1 were not changed. A future production release requires a fresh `DEPLOY-PRODUCTION` confirmation and successful readiness checks.
+- PR #23 remains draft and unmerged. The code is mergeable and the latest staging, Worker test and Pages checks listed above passed.
+- A real verified Google-session sign-in is still needed to submit and read back the OxigenDev applicant profile, save `kr69@ptyes` as a personal UPI profile, upload real evidence, and verify the admin review workflow. No real user documents were uploaded as part of automated deployment.
+- KYC content validation is signature-level only; no malware scanning or automated document authenticity check is claimed. Encrypted evidence currently resides in D1 (no R2 bucket was available); retention/deletion controls still need a defined operational policy.
+- Mode B CSV import is a reconciliation aid only. A bank-authenticated feed or independently verified original statement is required before any automated bank-confirmed status can be claimed.
+- Mode C requires the merchant's own eligible approved provider credentials/connection and server-side verification. No Mode C provider integration was activated here.
+- Personal UPI can be saved as a profile but is not business-ownership evidence and does not itself authorise commercial collection. No live collection, API key issuance or merchant activation was granted.
+- Production Worker/D1 were not changed. Production release remains gated by a fresh `DEPLOY-PRODUCTION` confirmation and a confirmed production Google OAuth redirect readiness input.
 
 ## Mode A / B / C onboarding (PR #23 follow-up)
 

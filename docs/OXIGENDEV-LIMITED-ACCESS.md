@@ -37,11 +37,11 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 
 ## Release gates still pending
 
-- CI worker tests and syntax checks passed on PR head `1f1f9d212437b44aeaa32befcbc5158cffd32d0c` (run #624); GitHub Pages validation also passed.
-- PR #23 remains draft and unmerged pending approval for staging rollout.
-- Back up and inspect the isolated staging D1 schema; apply migrations 0023 and 0024 to staging only after explicit approval.
+- PR #23 remains draft and unmerged. Latest verified CI at commit `569e1a8c444315f8a5fe6352a567d281097a6876`: Worker test workflow and GitHub Pages workflow both completed successfully (run IDs `46468553538` and `46468553510`). Follow-up review-hardening commits were added afterwards and need a fresh CI run.
+- No staging D1 backup, migration, or staging Worker deployment has been performed; explicit staging approval is still required.
 - Test Google sign-in with the merchant's verified email, admin grant/revoke, storefront draft save, sandbox record creation, access revocation and denied live API routes.
-- Verify GitHub Pages and Worker staging deployment behavior. Production Worker and production D1 are not changed by this PR.
+- Verify GitHub Pages and Worker staging deployment behavior. Production Worker and production D1 have not been changed by this branch.
+- Production workflow is gated by a fresh `DEPLOY-PRODUCTION` confirmation and OAuth readiness input; no production release has been run from this branch.
 
 ## Mode A / B / C onboarding (PR #23 follow-up)
 

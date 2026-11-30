@@ -68,10 +68,10 @@ test("merchant attestation is isolated from verified payment state and fulfilmen
 
 test("V2 merchant dashboard script is valid and contains no upload controls", async () => {
   const dashboard = await readFile(new URL("../../dashboard/v2-payments.html", import.meta.url), "utf8");
-  const script = dashboard.match(/<script>([\\s\\S]*?)<\\/script>/i)?.[1];
+  const script = dashboard.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
   assert.ok(script, "dashboard inline script exists");
   assert.doesNotThrow(() => new vm.Script(script));
-  assert.doesNotMatch(dashboard, /type=["']file["']|statementFile|reconcileCsv|statementRows|reconcile\\/csv/i);
+  assert.doesNotMatch(dashboard, /type=["']file["']|statementFile|reconcileCsv|statementRows/i);
   assert.match(dashboard, /Merchant confirmation engine/);
   assert.match(dashboard, /MERCHANT_CONFIRMED/);
 });

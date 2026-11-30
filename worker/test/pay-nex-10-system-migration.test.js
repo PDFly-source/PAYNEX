@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 
 const sql = await readFile(new URL("../migrations/0018_pay-nex-10-system-foundation.sql", import.meta.url), "utf8");
 
@@ -63,4 +64,14 @@ test("merchant attestation is isolated from verified payment state and fulfilmen
   assert.doesNotMatch(worker, /UPDATE orders SET status='paid'.*merchant/i);
   assert.match(worker, /payment\.merchant_confirmed/);
   assert.match(worker, /File-based statement imports are disabled for this PAYNEX deployment/);
+});
+
+test("V2 merchant dashboard script is valid and contains no upload controls", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/v2-payments.html", import.meta.url), "utf8");
+  const script = dashboard.match(/<script>([\\s\\S]*?)<\\/script>/i)?.[1];
+  assert.ok(script, "dashboard inline script exists");
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.doesNotMatch(dashboard, /type=["']file["']|statementFile|reconcileCsv|statementRows|reconcile\\/csv/i);
+  assert.match(dashboard, /Merchant confirmation engine/);
+  assert.match(dashboard, /MERCHANT_CONFIRMED/);
 });

@@ -75,6 +75,7 @@ test("private KYC evidence is encrypted, admin-reviewed and required for identit
 
 test("statement CSV reconciliation is exact-match only and never marks transactions paid", () => {
   assert.ok(worker.includes("parseBankStatementCsv(rawText)"));
+  assert.ok(worker.includes('"/api/v1/reconciliation/csv"'));
   assert.ok(worker.includes("source_authenticated:false"));
   assert.ok(worker.includes("payments_marked_paid:0"));
   assert.ok(worker.includes("merchant_uploaded_csv_unverified"));

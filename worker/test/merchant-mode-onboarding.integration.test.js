@@ -61,7 +61,8 @@ test("admin portal exposes onboarding queue and independent review controls", ()
 test("private KYC evidence is encrypted, admin-reviewed and required for identity/business/UPI approvals", () => {
   assert.ok(worker.includes('url.pathname === "/api/merchant/kyc-documents"'));
   assert.ok(worker.includes('url.pathname === "/api/admin/kyc-documents"'));
-  assert.ok(worker.includes("encryptSecret(btoa(String.fromCharCode(...bytes)),env.WEBHOOK_ENCRYPTION_KEY)"));
+  assert.ok(worker.includes("encryptSecret(btoa(binary),env.WEBHOOK_ENCRYPTION_KEY)"));
+  assert.ok(worker.includes("String(tx.created_at||\"\").slice(0,10)===String(row.posted_at).slice(0,10)"));
   assert.ok(worker.includes("Approve at least one identity document before approving Identity KYC"));
   assert.ok(worker.includes("Approve at least one business document before approving Business KYB"));
   assert.ok(worker.includes("Approve a bank/UPI ownership evidence document before approving ownership"));

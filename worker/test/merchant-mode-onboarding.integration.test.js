@@ -29,6 +29,8 @@ test("Mode A/B/C admin review is separately authorised and audited", () => {
   assert.ok(worker.includes('url.pathname === "/api/admin/mode-onboarding/review"'));
   assert.ok(worker.includes("merchant.mode_onboarding."+type+".reviewed"));
   assert.ok(worker.includes("Personal UPI cannot be marked as business-owned"));
+  assert.ok(worker.includes("Mode B approval requires a configured statement source"));
+  assert.ok(worker.includes("Mode C cannot be approved until the selected provider connection is approved and active"));
 });
 
 test("merchant portal captures all three modes and UPI profile", () => {

@@ -7,6 +7,8 @@ const migrationWorkspace = await readFile(new URL("../migrations/0024_merchant_l
 const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 const merchantUi = await readFile(new URL("../../dashboard/index.html", import.meta.url), "utf8");
 const adminUi = await readFile(new URL("../../dashboard/admin.html", import.meta.url), "utf8");
+const stagingWorkflow = await readFile(new URL("../../.github/workflows/deploy-v2-staging.yml", import.meta.url), "utf8");
+const productionWorkflow = await readFile(new URL("../../.github/workflows/deploy-production.yml", import.meta.url), "utf8");
 
 test("limited access grants are separately audited and do not approve merchants or issue keys", () => {
   assert.ok(migrationAccess.includes("CREATE TABLE IF NOT EXISTS merchant_limited_access"));
@@ -64,4 +66,18 @@ test("admin portal offers grant and revoke limited access controls", () => {
   assert.ok(adminUi.includes("/limited-access"));
   assert.ok(adminUi.includes("Grant limited access"));
   assert.ok(adminUi.includes("Revoke limited access"));
+});
+
+test("suspended merchants cannot authenticate in limited mode but admins can still revoke grants", () => {
+  assert.ok(worker.includes("a.revoked_at IS NULL AND m.status<>'suspended'"));
+  assert.ok(worker.includes('if (action === "grant" && merchant.status === "suspended")'));
+  assert.ok(worker.includes('UPDATE merchant_limited_access SET revoked_by=?,revoked_at=datetime(\'now\')'));
+});
+
+test("guarded staging and production workflows include both additive limited-access migrations", () => {
+  for (const workflow of [stagingWorkflow, productionWorkflow]) {
+    assert.ok(workflow.includes("0023_merchant_limited_dashboard_access.sql"));
+    assert.ok(workflow.includes("0024_merchant_limited_workspace_sandbox.sql"));
+  }
+  assert.ok(productionWorkflow.includes("release_confirmation == 'DEPLOY-PRODUCTION'"));
 });

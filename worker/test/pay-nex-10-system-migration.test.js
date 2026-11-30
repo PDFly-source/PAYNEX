@@ -63,7 +63,8 @@ test("merchant attestation is isolated from verified payment state and fulfilmen
   assert.match(worker, /fulfillment_triggered:false/);
   assert.doesNotMatch(worker, /UPDATE orders SET status='paid'.*merchant/i);
   assert.match(worker, /payment\.merchant_confirmed/);
-  assert.match(worker, /File-based statement imports are disabled for this PAYNEX deployment/);
+  assert.match(worker, /Statement imports are disabled for this PAYNEX deployment/);
+  assert.match(worker, /url\.pathname === "\/api\/v1\/reconciliation\/rows"/);
 });
 
 test("V2 merchant dashboard script is valid and contains no upload controls", async () => {

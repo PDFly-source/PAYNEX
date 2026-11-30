@@ -27,8 +27,8 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 
 ## Release gates still pending
 
-- CI worker tests and syntax checks must pass.
-- Review and merge PR #23.
-- Back up and inspect the isolated staging D1 schema; apply migrations 0023 and 0024 to staging only after approval.
+- CI worker tests and syntax checks passed on PR head `1f1f9d212437b44aeaa32befcbc5158cffd32d0c` (run #624); GitHub Pages validation also passed.
+- PR #23 remains draft and unmerged pending approval for staging rollout.
+- Back up and inspect the isolated staging D1 schema; apply migrations 0023 and 0024 to staging only after explicit approval.
 - Test Google sign-in with the merchant's verified email, admin grant/revoke, storefront draft save, sandbox record creation, access revocation and denied live API routes.
 - Verify GitHub Pages and Worker staging deployment behavior. Production Worker and production D1 are not changed by this PR.

@@ -32,3 +32,13 @@ A personal UPI ID is not evidence of business-account ownership. Direct public U
 - Back up and inspect the isolated staging D1 schema; apply migrations 0023 and 0024 to staging only after explicit approval.
 - Test Google sign-in with the merchant's verified email, admin grant/revoke, storefront draft save, sandbox record creation, access revocation and denied live API routes.
 - Verify GitHub Pages and Worker staging deployment behavior. Production Worker and production D1 are not changed by this PR.
+
+## Mode A / B / C onboarding (PR #23 follow-up)
+
+- Migration `0025_merchant_mode_aware_onboarding.sql` stores a shared applicant KYC/KYB profile and independent review states for Mode A, Mode B, Mode C and UPI ownership.
+- Verified applicants can save a UPI ID before live merchant activation. The UPI ID is validated and stored against the applicant profile; if a matching merchant row already exists, its configured UPI profile is updated with ownership reset to unverified.
+- Personal UPI is explicitly distinguished from business UPI. Saving a personal UPI ID does not prove business ownership, approve commercial collection, issue API keys or confirm a payment.
+- Mode A review is manual/evidence-based; Mode B records the statement source (CSV or authorised bank feed) and requires provenance/matching review; Mode C requires an approved provider connection and server-to-server confirmation.
+- Admin endpoints expose the review queue and separate decisions for identity, business, each mode and UPI ownership. All decisions are audited.
+- Merchant portal captures selected modes, UPI ID/account type, statement source, provider code, evidence reference IDs and compliance acknowledgement. Evidence references are metadata only; this form is not a secure document upload vault and must not receive raw Aadhaar/PAN/bank-account numbers or document contents.
+- The new migration is wired into production, V2 staging and Worker staging workflows. Production remains gated by the existing explicit release confirmation; no deployment has been performed from this branch.

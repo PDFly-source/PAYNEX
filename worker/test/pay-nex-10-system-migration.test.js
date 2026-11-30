@@ -50,11 +50,16 @@ test("PAYNEX V2 integration preserves verified-session admin authentication", as
   assert.doesNotMatch(worker, /const expected = env\.ADMIN_API_TOKEN \|\| env\.ADMIN_ACCESS_KEY/);
 });
 
-test("Direct UPI bank confirmation records verification evidence and dispatches post-verification work", async () => {
+test("merchant attestation is isolated from verified payment state and fulfilment", async () => {
   const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
-  assert.match(worker, /merchant_manual_bank_statement_attestation/);
-  assert.match(worker, /enqueueVerifiedTransactionEvent\(env,transactionId,"payment\.succeeded"\)/);
-  assert.match(worker, /fulfillVerifiedTransaction\(env,transactionId\)/);
-  assert.match(worker, /bank_reference:bankReference/);
-  assert.match(worker, /PAYNEX did not independently access or verify the bank account/);
+  const migration = await readFile(new URL("../migrations/0022_merchant_attestation_separation.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS merchant_payment_confirmations/i);
+  assert.match(migration, /UNIQUE\(merchant_id,merchant_reference\)/i);
+  assert.match(migration, /payment_attempt_id TEXT NOT NULL UNIQUE/i);
+  assert.match(worker, /merchant_attests_received_credit!==true/);
+  assert.match(worker, /status:"merchant_confirmed"/);
+  assert.match(worker, /bank_verified:false/);
+  assert.match(worker, /fulfillment_triggered:false/);
+  assert.doesNotMatch(worker, /UPDATE orders SET status='paid'.*merchant/i);
+  assert.match(worker, /payment\.merchant_confirmed/);
 });

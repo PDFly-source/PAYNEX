@@ -649,6 +649,37 @@ export default {
         ).bind(makeId(), applicant.email, id, JSON.stringify({ business_name: businessName })).run();
         return json({ application: { id, status: "submitted", business_name: businessName, created_at: new Date().toISOString() } }, 201, origin);
       }
+      if (url.pathname === "/api/merchant/kyc-documents" && request.method === "POST") {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        if (!env.WEBHOOK_ENCRYPTION_KEY) return json({ error: "Private evidence encryption is not configured" }, 503, origin);
+        const form = await request.formData();
+        const file = form.get("file");
+        const documentType = String(form.get("document_type") || "");
+        if (!["identity","business","bank_ownership"].includes(documentType)) return json({error:"Invalid document_type"},400,origin);
+        if (!(file instanceof File) || file.size < 1 || file.size > 524288) return json({error:"Upload a PDF, JPEG or PNG up to 512 KB"},413,origin);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const mime = file.type;
+        const valid = (mime==="application/pdf" && bytes[0]===0x25 && bytes[1]===0x50 && bytes[2]===0x44 && bytes[3]===0x46)
+          || (mime==="image/jpeg" && bytes[0]===0xff && bytes[1]===0xd8 && bytes[2]===0xff)
+          || (mime==="image/png" && bytes[0]===0x89 && bytes[1]===0x50 && bytes[2]===0x4e && bytes[3]===0x47);
+        if (!valid) return json({error:"File content does not match an allowed PDF/JPEG/PNG signature"},415,origin);
+        const profile = await env.DB.prepare("SELECT merchant_id FROM merchant_mode_onboarding WHERE lower(applicant_email)=lower(?)").bind(applicant.email).first();
+        const merchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(applicant.email).first();
+        const id=makeId(), digest=await sha256(String.fromCharCode(...bytes));
+        const packed=await encryptSecret(btoa(String.fromCharCode(...bytes)),env.WEBHOOK_ENCRYPTION_KEY);
+        await env.DB.prepare("INSERT INTO merchant_kyc_documents (id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,ciphertext_b64) VALUES (?,?,?,?,?,?,?,?,?)")
+          .bind(id,applicant.email,profile?.merchant_id||merchant?.id||null,documentType,String(file.name||"evidence").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100),mime,bytes.length,digest,packed).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant.kyc_document.uploaded','merchant_kyc_document',?,?)")
+          .bind(makeId(),profile?.merchant_id||merchant?.id||null,applicant.email,id,JSON.stringify({document_type:documentType,mime_type:mime,size_bytes:bytes.length,sha256_hex:digest})).run();
+        return json({id,document_type:documentType,status:"pending_review",size_bytes:bytes.length,sha256_hex:digest,note:"Encrypted private evidence saved. Upload is not an approval; an authorised reviewer must inspect it."},201,origin);
+      }
+      if (url.pathname === "/api/merchant/kyc-documents" && request.method === "GET") {
+        const applicant=await getVerifiedSession(request,env);
+        if(!applicant) return json({error:"A verified PAYNEX account session is required"},401,origin);
+        const rows=await env.DB.prepare("SELECT id,document_type,file_name,mime_type,size_bytes,sha256_hex,status,uploaded_at,reviewed_at,review_note FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) ORDER BY uploaded_at DESC LIMIT 30").bind(applicant.email).all();
+        return json({documents:rows.results||[]},200,origin);
+      }
       if (url.pathname === "/api/merchant/mode-onboarding" && (request.method === "GET" || request.method === "POST")) {
         const applicant = await getVerifiedSession(request, env);
         if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
@@ -738,6 +769,31 @@ export default {
       if (url.pathname.startsWith("/api/admin/")) {
         const adminAuth = await authenticateAdmin(request, env);
         if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/kyc-documents") {
+          const rows=await env.DB.prepare("SELECT id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,status,uploaded_at,reviewed_at,reviewer_email,review_note FROM merchant_kyc_documents ORDER BY uploaded_at DESC LIMIT 200").all();
+          return json({documents:rows.results||[]},200,origin);
+        }
+        const kycFileRoute=url.pathname.match(/^\\/api\\/admin\\/kyc-documents\\/([0-9a-f-]{36})\\/file$/i);
+        if(request.method==="GET"&&kycFileRoute){
+          const row=await env.DB.prepare("SELECT file_name,mime_type,ciphertext_b64 FROM merchant_kyc_documents WHERE id=?").bind(kycFileRoute[1]).first();
+          if(!row)return json({error:"KYC document not found"},404,origin);
+          try{
+            const encoded=await decryptSecret(row.ciphertext_b64,env.WEBHOOK_ENCRYPTION_KEY);
+            return new Response(Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0)),{status:200,headers:{"content-type":row.mime_type,"content-disposition":'attachment; filename="'+row.file_name.replace(/["\\\\]/g,"_")+'"',"cache-control":"no-store","x-content-type-options":"nosniff"}});
+          }catch{return json({error:"KYC evidence decryption failed"},503,origin);}
+        }
+        const kycReviewRoute=url.pathname.match(/^\\/api\\/admin\\/kyc-documents\\/([0-9a-f-]{36})\\/review$/i);
+        if(request.method==="POST"&&kycReviewRoute){
+          const body=await request.json().catch(()=>({}));
+          const status=String(body.status||""),note=String(body.note||"").trim().slice(0,1000);
+          if(!["approved","rejected","more_info_required"].includes(status)||note.length<5)return json({error:"A valid review status and note of at least 5 characters are required"},400,origin);
+          const row=await env.DB.prepare("SELECT applicant_email,merchant_id,document_type FROM merchant_kyc_documents WHERE id=?").bind(kycReviewRoute[1]).first();
+          if(!row)return json({error:"KYC document not found"},404,origin);
+          await env.DB.prepare("UPDATE merchant_kyc_documents SET status=?,reviewed_at=datetime('now'),reviewer_email=?,review_note=? WHERE id=?").bind(status,adminAuth.email,note,kycReviewRoute[1]).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,'merchant_kyc_document',?,?)")
+            .bind(makeId(),row.merchant_id,adminAuth.email,"merchant.kyc_document."+status,kycReviewRoute[1],JSON.stringify({applicant_email:row.applicant_email,document_type:row.document_type,note})).run();
+          return json({id:kycReviewRoute[1],status,note:"Document review recorded. Shared KYC approval remains a separate explicit decision."},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/mode-onboarding") {
           const rows=await env.DB.prepare("SELECT applicant_email,merchant_id,identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,submitted_at,reviewed_at,review_note,updated_at FROM merchant_mode_onboarding ORDER BY updated_at DESC LIMIT 200").all();
           return json({onboarding:rows.results||[]},200,origin);
@@ -2123,7 +2179,38 @@ export default {
           const items=await env.DB.prepare("SELECT id,transaction_id,external_reference,amount_minor,currency,item_status,created_at FROM reconciliation_items WHERE batch_id=? AND merchant_id=? ORDER BY created_at ASC LIMIT 500").bind(batch.id,merchantId).all();
           return json({batch,items:items.results || []},200,origin);
         }
-        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/csv" || url.pathname === "/api/v1/reconciliation/rows")) return json({error:"Statement imports are disabled for this PAYNEX deployment. Use the no-upload merchant confirmation workflow instead."},410,origin);
+        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/csv" || url.pathname === "/api/v1/reconciliation/rows")) {
+          const rawText=String(body.csv_text||"");
+          let rows;
+          try{rows=parseBankStatementCsv(rawText);}catch(error){return json({error:error.message||"Invalid CSV statement"},400,origin);}
+          const fileName=String(body.file_name||"statement.csv").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100);
+          const batchId=makeId();
+          const candidates=await env.DB.prepare("SELECT id,amount_minor,currency,payer_reference,provider_reference,created_at FROM transactions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 5000").bind(merchantId).all();
+          const transactions=candidates.results||[];
+          const used=new Set(), items=[];
+          for(const row of rows){
+            const matches=transactions.filter(tx=>[tx.payer_reference,tx.provider_reference].some(v=>v&&String(v).toLowerCase()===row.external_reference.toLowerCase()));
+            let itemStatus="unmatched",transactionId=null;
+            if(matches.length>1)itemStatus="manual_review";
+            else if(matches.length===1){
+              const tx=matches[0],key=tx.id;
+              if(used.has(key))itemStatus="duplicate";
+              else if(Number(tx.amount_minor)!==Number(row.amount_minor)||tx.currency!==row.currency)itemStatus="amount_mismatch";
+              else {itemStatus="matched";transactionId=tx.id;used.add(key);}
+            }
+            items.push({id:makeId(),transactionId,reference:row.external_reference,amount:Number(row.amount_minor),currency:row.currency,status:itemStatus,postedAt:row.posted_at});
+          }
+          const matched=items.filter(x=>x.status==="matched").length;
+          const unmatched=items.length-matched;
+          await env.DB.prepare("INSERT INTO reconciliation_batches (id,merchant_id,source_type,file_name,status,total_rows,matched_rows,unmatched_rows,completed_at) VALUES (?,?,'bank_statement',?,?,?,?,?,datetime('now'))")
+            .bind(batchId,merchantId,fileName,unmatched?"needs_review":"completed",items.length,matched,unmatched).run();
+          const statements=items.map(x=>env.DB.prepare("INSERT INTO reconciliation_items (id,batch_id,merchant_id,transaction_id,external_reference,amount_minor,currency,item_status,row_data_json) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(x.id,batchId,merchantId,x.transactionId,x.reference,x.amount,x.currency,x.status,JSON.stringify({posted_at:x.postedAt,source_provenance:"merchant_uploaded_csv_unverified"})));
+          if(statements.length)await env.DB.batch(statements);
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?, 'reconciliation.csv_imported','reconciliation_batch',?,?)")
+            .bind(makeId(),merchantId,batchId,JSON.stringify({file_name:fileName,total_rows:items.length,matched_rows:matched,unmatched_rows:unmatched,source_authenticated:false,auto_paid:false})).run();
+          return json({batch_id:batchId,total_rows:items.length,matched_rows:matched,unmatched_rows:unmatched,status:unmatched?"needs_review":"completed",source_authenticated:false,payments_marked_paid:0,note:"Exact matching is a reconciliation aid only. Uploaded CSV provenance is not bank-authenticated; no transaction or order was marked paid. Verify against the bank's original statement before any manual payment confirmation."},201,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/v1/saas/billing") {
           const profile=await env.DB.prepare("SELECT billing_mode,fee_basis_points,grace_days,own_business_exempt FROM saas_billing_profiles WHERE merchant_id=?").bind(merchantId).first();
           const invoices=await env.DB.prepare("SELECT id,invoice_number,period_start,period_end,currency,subtotal_minor,tax_minor,total_minor,status,due_at,issued_at,paid_at FROM saas_invoices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50").bind(merchantId).all();

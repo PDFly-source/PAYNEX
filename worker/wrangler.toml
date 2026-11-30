@@ -13,6 +13,8 @@ database_id = "f62b795a-eda0-4827-9d5d-37baea1ac212"
 
 [vars]
 APP_ENV = "production"
+BETTER_AUTH_URL = "https://paynex-api.sbn50088.workers.dev"
+AUTH_TRUSTED_ORIGINS = "https://pdfly-source.github.io,https://paynex-api.sbn50088.workers.dev"
 CORS_ORIGIN = "https://pdfly-source.github.io" # GitHub Pages merchant dashboard origin
 PAYTM_ENABLED = "false" # Enable only after Paytm onboarding and staging credentials
 PAYTM_ENVIRONMENT = "staging"

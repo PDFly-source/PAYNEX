@@ -657,6 +657,9 @@ export default {
         ).bind(applicant.email).all();
         return json({ applications: rows.results || [] }, 200, origin);
       }
+      if (url.pathname.startsWith("/api/admin/")) {
+        const adminAuth = await authenticateAdmin(request, env);
+        if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
         const limitedAccessRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/limited-access$/i);
         if (request.method === "POST" && limitedAccessRoute) {
           const merchantId = limitedAccessRoute[1];
@@ -725,9 +728,6 @@ export default {
         }
         return json({error:"This route is not available in limited access mode"},403,origin);
       }
-      if (url.pathname.startsWith("/api/admin/")) {
-        const adminAuth = await authenticateAdmin(request, env);
-        if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
         if (request.method === "GET" && url.pathname === "/api/admin/session") {
           return json({ authenticated: true, auth_method: adminAuth.authMethod || "google", email: adminAuth.authMethod === "google" ? adminAuth.email : undefined }, 200, origin);
         }

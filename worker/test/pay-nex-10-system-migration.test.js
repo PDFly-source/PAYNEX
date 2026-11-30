@@ -42,10 +42,12 @@ test("provider connection foundation uses a versioned table name to preserve leg
   assert.match(worker, /merchant_payment_provider_connections/);
 });
 
-test("admin authentication accepts the configured Cloudflare ADMIN_ACCESS_KEY secret", async () => {
+test("PAYNEX V2 integration preserves verified-session admin authentication", async () => {
   const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
-  assert.match(worker, /env\.ADMIN_API_TOKEN\s*\|\|\s*env\.ADMIN_ACCESS_KEY/);
-  assert.match(worker, /env\.ADMIN_API_TOKEN\s*\|\|\s*env\.ADMIN_ACCESS_KEY/);
+  assert.match(worker, /createPaynexAuth/);
+  assert.match(worker, /emailVerified !== true/);
+  assert.match(worker, /verifyAdminKeySession/);
+  assert.doesNotMatch(worker, /const expected = env\.ADMIN_API_TOKEN \|\| env\.ADMIN_ACCESS_KEY/);
 });
 
 test("Direct UPI bank confirmation records verification evidence and dispatches post-verification work", async () => {

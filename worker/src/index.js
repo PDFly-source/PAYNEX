@@ -428,6 +428,7 @@ async function applyPaytmStatus(env, tx) {
       await env.DB.prepare("INSERT OR IGNORE INTO provider_events (provider,provider_event_id,transaction_id) VALUES ('paytm',?,?)").bind('status:' + tx.provider_order_id + ':' + result.providerTransactionId, tx.id).run();
       await resolvePaytmReconciliation(env, tx.id, "Automatically resolved after Paytm confirmed successful payment.");
       await recordCommissionAccrual(env, tx.id);
+      await postMerchantCollectionLedger(env, tx.id, "paytm_v3_order_status", evidenceHash);
       const fulfillment = await fulfillVerifiedTransaction(env, tx.id);
       await enqueueVerifiedTransactionEvent(env, tx.id, "payment.succeeded");
       await env.DB.prepare("UPDATE provider_health SET last_success_at=datetime('now'),consecutive_errors=0,updated_at=datetime('now') WHERE provider='paytm'").run();

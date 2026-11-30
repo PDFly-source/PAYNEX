@@ -683,7 +683,31 @@ export default {
         if (!merchant) return json({error:"A verified account with an active limited-access grant is required"},401,origin);
         if (request.method === "GET" && url.pathname === "/api/v1/limited/profile") {
           const workspace = await env.DB.prepare("SELECT display_name,description,support_email,updated_at FROM merchant_limited_workspace WHERE merchant_id=?").bind(merchant.id).first();
-          return json({merchant:{id:merchant.id,business_name:merchant.business_name,email:merchant.email,live_status:merchant.status},workspace:workspace||null,access_mode:"limited",capabilities:{dashboard:true,storefront_draft:true,sandbox_checkout:true,live_collection:false,live_api_keys:false,refunds:false,verified_ledger_posting:false},note:"This workspace is not live payment approval."},200,origin);
+          const sandbox = await env.DB.prepare("SELECT id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,created_at FROM merchant_sandbox_checkouts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 20").bind(merchant.id).all();
+          return json({merchant:{id:merchant.id,business_name:merchant.business_name,email:merchant.email,live_status:merchant.status},workspace:workspace||null,sandbox_checkouts:sandbox.results||[],access_mode:"limited",capabilities:{dashboard:true,storefront_draft:true,sandbox_checkout:true,live_collection:false,live_api_keys:false,refunds:false,verified_ledger_posting:false},note:"This workspace is not live payment approval. Sandbox outcomes are simulated and never mark a live order paid."},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/limited/sandbox-checkouts") {
+          const rows=await env.DB.prepare("SELECT id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,created_at FROM merchant_sandbox_checkouts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchant.id).all();
+          return json({environment:"sandbox",checkouts:rows.results||[]},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/limited/sandbox-checkouts") {
+          const body=await request.json().catch(()=>({}));
+          const reference=String(body.merchant_reference||"").trim().slice(0,100);
+          const amount=Number(body.amount_minor);
+          const method=String(body.payment_method||"");
+          const outcome=String(body.simulated_outcome||"pending");
+          if(!/^[A-Za-z0-9._:-]{3,100}$/.test(reference)) return json({error:"merchant_reference must be 3-100 safe characters"},400,origin);
+          if(!Number.isSafeInteger(amount)||amount<1||amount>100000000) return json({error:"amount_minor must be an integer between 1 and 100000000"},400,origin);
+          if(!["upi_qr","upi_intent","card","netbanking","wallet"].includes(method)) return json({error:"Unsupported sandbox payment method"},400,origin);
+          if(!["pending","success_simulated","failed_simulated"].includes(outcome)) return json({error:"Unsupported simulated outcome"},400,origin);
+          const id=makeId();
+          try {
+            await env.DB.prepare("INSERT INTO merchant_sandbox_checkouts (id,merchant_id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,environment) VALUES (?,?,?,?,'INR',?,?,'sandbox')").bind(id,merchant.id,reference,amount,method,outcome).run();
+          } catch {
+            return json({error:"Reference already exists or sandbox record could not be saved"},409,origin);
+          }
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'sandbox_checkout.created','sandbox_checkout',?,?)").bind(makeId(),merchant.id,merchant.email,id,JSON.stringify({amount_minor:amount,payment_method:method,simulated_outcome:outcome,environment:"sandbox"})).run();
+          return json({id,merchant_reference:reference,amount_minor:amount,currency:"INR",payment_method:method,simulated_outcome:outcome,environment:"sandbox",note:"Simulation only. No money was requested or moved; no live order, transaction, subscription or ledger was changed."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/limited/storefront") {
           const row = await env.DB.prepare("SELECT display_name,description,support_email,updated_at FROM merchant_limited_workspace WHERE merchant_id=?").bind(merchant.id).first();

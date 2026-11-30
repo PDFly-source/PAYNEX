@@ -1931,40 +1931,25 @@ export default {
           const attempt=await env.DB.prepare("SELECT p.id,p.order_id,p.rail_type,p.status,p.amount_minor,p.currency,p.transaction_id,o.status AS order_status FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id WHERE p.id=? AND p.merchant_id=?").bind(attemptId,merchantId).first();
           if(!attempt) return json({error:"Payment attempt not found"},404,origin);
           if(attempt.rail_type!=="direct_upi" || !["created","pending","unknown"].includes(attempt.status) || attempt.transaction_id) return json({error:"Only an unresolved Direct UPI attempt can be reviewed"},409,origin);
-          if(body.merchant_confirmed_in_bank_statement!==true) return json({error:"Merchant must explicitly confirm the credit in their own bank statement"},400,origin);
-          const bankReference=String(body.bank_reference||"").trim().slice(0,120);
-          const bankPostedAt=String(body.bank_posted_at||"").trim().slice(0,50);
-          const bankAmount=Number(body.bank_amount_minor);
-          const bankCurrency=String(body.currency||attempt.currency).toUpperCase();
-          if(bankReference.length<4 || !Number.isSafeInteger(bankAmount) || bankAmount!==Number(attempt.amount_minor) || bankCurrency!==attempt.currency || !bankPostedAt || Number.isNaN(Date.parse(bankPostedAt))) return json({error:"Bank reference, valid posting date, exact amount and matching currency are required"},400,origin);
-          const existing=await env.DB.prepare("SELECT id FROM transactions WHERE merchant_id=? AND method='direct_upi' AND provider_reference=?").bind(merchantId,bankReference).first();
-          if(existing) return json({error:"This bank reference has already been used for another transaction"},409,origin);
+          if(body.merchant_attests_received_credit!==true) return json({error:"Merchant must explicitly attest that the credit is visible in their own UPI/bank app"},400,origin);
+          const reference=String(body.merchant_reference||"").trim().slice(0,120);
+          const postedAt=String(body.credited_at||"").trim().slice(0,50);
+          const amount=Number(body.credited_amount_minor);
+          const currency=String(body.currency||attempt.currency).toUpperCase();
+          if(reference.length<4 || !Number.isSafeInteger(amount) || amount!==Number(attempt.amount_minor) || currency!==attempt.currency || !postedAt || Number.isNaN(Date.parse(postedAt)) || Date.parse(postedAt)>Date.now()+5*60*1000) return json({error:"A valid merchant-side reference, exact credited amount, matching currency and valid credit time are required"},400,origin);
           if(attempt.order_status!=="awaiting_payment") return json({error:"Order is not awaiting payment"},409,origin);
-          const transactionId=makeId();
-          const evidenceHash=await sha256(JSON.stringify({bankReference,bankPostedAt,bankAmount,currency:bankCurrency,source:"merchant_manual_bank_review"}));
+          const duplicate=await env.DB.prepare("SELECT id FROM merchant_payment_confirmations WHERE merchant_id=? AND merchant_reference=?").bind(merchantId,reference).first();
+          if(duplicate) return json({error:"This merchant reference has already been used"},409,origin);
+          const confirmationId=makeId();
+          const evidenceHash=await sha256(JSON.stringify({attemptId,reference,postedAt,amount,currency,actor:"merchant_attestation"}));
           try {
             const results=await env.DB.batch([
-              env.DB.prepare("INSERT INTO transactions (id,merchant_id,amount_minor,currency,status,method,payer_reference,provider_reference,verification_source,verified_at) SELECT ?,p.merchant_id,p.amount_minor,p.currency,'verified','direct_upi',?,?, 'merchant_manual_bank_review',datetime('now') FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id AND o.status='awaiting_payment' AND o.amount_minor=p.amount_minor AND o.currency=p.currency WHERE p.id=? AND p.merchant_id=? AND p.status IN ('created','pending','unknown') AND p.transaction_id IS NULL").bind(transactionId,String(body.payer_reference||"").slice(0,120)||null,bankReference,attemptId,merchantId),
-              env.DB.prepare("UPDATE payment_attempts SET transaction_id=?,provider_reference=?,status='verified',updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status IN ('created','pending','unknown') AND transaction_id IS NULL").bind(transactionId,bankReference,attemptId,merchantId),
-              env.DB.prepare("UPDATE orders SET status='paid',paid_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status='awaiting_payment'").bind(attempt.order_id,merchantId),
-              env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,?,'merchant',?,'payment_attempt',?,? WHERE EXISTS (SELECT 1 FROM transactions WHERE id=? AND merchant_id=?)").bind(makeId(),merchantId,"payment_attempt.direct_upi_verified",attemptId,JSON.stringify({transaction_id:transactionId,bank_reference:bankReference,bank_posted_at:bankPostedAt,amount_minor:bankAmount,currency:bankCurrency,verification_source:"merchant_manual_bank_review"}),transactionId,merchantId),
-              env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,provider_reference,evidence_hash,reason_code) SELECT ?,?,'direct_upi','reconciliation','verified',?,?,? WHERE EXISTS (SELECT 1 FROM transactions WHERE id=? AND merchant_id=?)").bind(makeId(),transactionId,bankReference,evidenceHash,"merchant_manual_bank_statement_attestation",transactionId,merchantId)
+              env.DB.prepare("INSERT INTO merchant_payment_confirmations (id,merchant_id,order_id,payment_attempt_id,merchant_reference,amount_minor,currency,credited_at,attestation_hash,status) SELECT ?,p.merchant_id,p.order_id,p.id,?,?,?, ?,?,'merchant_confirmed' FROM payment_attempts p JOIN orders o ON o.id=p.order_id AND o.merchant_id=p.merchant_id AND o.status='awaiting_payment' AND o.amount_minor=p.amount_minor AND o.currency=p.currency WHERE p.id=? AND p.merchant_id=? AND p.rail_type='direct_upi' AND p.status IN ('created','pending','unknown') AND p.transaction_id IS NULL").bind(confirmationId,reference,amount,currency,postedAt,evidenceHash,attemptId,merchantId),
+              env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,?,'merchant','payment.merchant_confirmed','payment_attempt',?,? WHERE EXISTS (SELECT 1 FROM merchant_payment_confirmations WHERE id=? AND merchant_id=?)").bind(makeId(),merchantId,attemptId,JSON.stringify({confirmation_id:confirmationId,merchant_reference:reference,amount_minor:amount,currency,credited_at:postedAt,bank_verified:false}),confirmationId,merchantId)
             ]);
-            if(!results?.[0]?.meta?.changes || !results?.[2]?.meta?.changes) return json({error:"Attempt was already processed or its order is no longer awaiting payment"},409,origin);
-          } catch { return json({error:"Could not record bank-statement review; verify the reference is unique and retry"},409,origin); }
-          const postVerification=await Promise.allSettled([
-            enqueueVerifiedTransactionEvent(env,transactionId,"payment.succeeded"),
-            fulfillVerifiedTransaction(env,transactionId),
-            postMerchantCollectionLedger(env,transactionId,"merchant_manual_bank_review",evidenceHash)
-          ]);
-          const webhookQueued=postVerification[0].status==="fulfilled";
-          const fulfillment=postVerification[1].status==="fulfilled"?postVerification[1].value:{pending:true};
-          const ledger=postVerification[2].status==="fulfilled"?postVerification[2].value:{pending:true};
-          if(!webhookQueued || postVerification[1].status!=="fulfilled" || postVerification[2].status!=="fulfilled") {
-            await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'system','payment.post_verification_processing_failed','transaction',?,?)")
-              .bind(makeId(),merchantId,transactionId,JSON.stringify({webhook_queued:webhookQueued,fulfillment_pending:postVerification[1].status!=="fulfilled",ledger_pending:postVerification[2].status!=="fulfilled"})).run();
-          }
-          return json({attempt_id:attemptId,transaction_id:transactionId,status:"verified",verification_source:"merchant_manual_bank_review",webhook_queued:webhookQueued,fulfillment,ledger,post_verification_processing_pending:!webhookQueued || postVerification[1].status!=="fulfilled" || postVerification[2].status!=="fulfilled",note:"Merchant attestation recorded. PAYNEX did not independently access or verify the bank account."},201,origin);
+            if(!results?.[0]?.meta?.changes) return json({error:"Attempt was already confirmed or its order is no longer awaiting payment"},409,origin);
+          } catch { return json({error:"Could not record confirmation; check whether this merchant reference was already used"},409,origin); }
+          return json({confirmation_id:confirmationId,attempt_id:attemptId,status:"merchant_confirmed",payment_attempt_status:attempt.status,order_status:attempt.order_status,bank_verified:false,automatic_bank_verification:false,fulfillment_triggered:false,webhook_queued:false,note:"Merchant attestation saved only. PAYNEX has not accessed the bank account; the payment is not bank-verified and the order remains awaiting payment. The merchant must apply its own fulfilment decision."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/ledger/journals") {
           const rows=await env.DB.prepare("SELECT id,transaction_id,source,evidence_type,currency,total_minor,status,posted_at FROM ledger_journals WHERE merchant_id=? ORDER BY posted_at DESC LIMIT 100").bind(merchantId).all();
@@ -1978,7 +1963,7 @@ export default {
           return json({journal,entries:entries.results||[]},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
-          const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+          const rows=await env.DB.prepare("SELECT p.id,p.order_id,p.transaction_id,p.rail_type,p.provider_code,p.provider_reference,p.status,p.amount_minor,p.currency,p.created_at,p.updated_at,c.id AS confirmation_id,c.merchant_reference,c.amount_minor AS confirmation_amount_minor,c.currency AS confirmation_currency,c.credited_at,c.status AS confirmation_status FROM payment_attempts p LEFT JOIN merchant_payment_confirmations c ON c.payment_attempt_id=p.id AND c.merchant_id=p.merchant_id WHERE p.merchant_id=? ORDER BY p.created_at DESC LIMIT 100").bind(merchantId).all();
           return json({attempts:rows.results || []},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/reconciliation") {
@@ -1992,44 +1977,7 @@ export default {
           const items=await env.DB.prepare("SELECT id,transaction_id,external_reference,amount_minor,currency,item_status,created_at FROM reconciliation_items WHERE batch_id=? AND merchant_id=? ORDER BY created_at ASC LIMIT 500").bind(batch.id,merchantId).all();
           return json({batch,items:items.results || []},200,origin);
         }
-        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/rows" || url.pathname === "/api/v1/reconciliation/csv")) {
-          const isCsv = url.pathname.endsWith("/csv");
-          let rows = body.rows;
-          if (isCsv) {
-            if (typeof body.csv !== "string") return json({error:"csv must be a UTF-8 CSV string"},400,origin);
-            try { rows = parseBankStatementCsv(body.csv); }
-            catch (error) { return json({error:"Invalid bank statement CSV",details:String(error.message||"CSV validation failed")},400,origin); }
-          }
-          if (!Array.isArray(rows) || rows.length<1 || rows.length>500) return json({error:"rows must contain 1-500 statement rows"},400,origin);
-          const id=makeId();
-          const sourceType=isCsv?"bank_statement":"manual";
-          await env.DB.prepare("INSERT INTO reconciliation_batches (id,merchant_id,source_type,file_name,status,total_rows) VALUES (?,?,?,?,'processing',?)")
-            .bind(id,merchantId,sourceType,String(body.file_name||(isCsv?"bank-statement.csv":"manual-import.csv")).slice(0,160),rows.length).run();
-          let matched=0, unmatched=0;
-          const referenceCounts=new Map();
-          for (const row of rows) {
-            const ref=String(row.external_reference||"").trim().slice(0,160);
-            if(ref) referenceCounts.set(ref,(referenceCounts.get(ref)||0)+1);
-          }
-          for (const row of rows) {
-            const ref=String(row.external_reference||"").trim().slice(0,160);
-            const amount=Number(row.amount_minor);
-            const currency=String(row.currency||"INR").toUpperCase();
-            const duplicateInFile=Boolean(ref && referenceCounts.get(ref)>1);
-            // A bank credit may reconcile to at most one transaction across all imports.
-            // Re-importing the same statement must not reuse a previously matched UTR.
-            const priorReferenceMatch=ref ? await env.DB.prepare("SELECT id FROM reconciliation_items WHERE merchant_id=? AND external_reference=? AND item_status='matched' LIMIT 1").bind(merchantId,ref).first() : null;
-            const candidates=!duplicateInFile && !priorReferenceMatch && ref ? await env.DB.prepare("SELECT t.id,t.provider_reference,t.amount_minor,t.currency FROM transactions t WHERE t.merchant_id=? AND t.provider_reference=? AND NOT EXISTS (SELECT 1 FROM reconciliation_items ri WHERE ri.merchant_id=t.merchant_id AND ri.transaction_id=t.id AND ri.item_status='matched')").bind(merchantId,ref).all() : {results:[]};
-            const exact=(candidates.results||[]).filter(tx=>Number(tx.amount_minor)===amount&&tx.currency===currency);
-            const status=duplicateInFile || priorReferenceMatch?"duplicate":exact.length===1?"matched":exact.length>1?"duplicate":(candidates.results||[]).length?"amount_mismatch":"unmatched";
-            if(status==="matched") matched++; else unmatched++;
-            await env.DB.prepare("INSERT INTO reconciliation_items (id,batch_id,merchant_id,transaction_id,external_reference,amount_minor,currency,item_status,row_data_json) VALUES (?,?,?,?,?,?,?,?,?)")
-              .bind(makeId(),id,merchantId,status==="matched"?exact[0].id:null,ref||null,Number.isSafeInteger(amount)&&amount>0?amount:null,currency,status,JSON.stringify({posted_at:String(row.posted_at||"").slice(0,40),source:isCsv?"bank_statement_csv":"manual_rows"})).run();
-          }
-          await env.DB.prepare("UPDATE reconciliation_batches SET status=?,matched_rows=?,unmatched_rows=?,completed_at=datetime('now') WHERE id=? AND merchant_id=?")
-            .bind(unmatched?"needs_review":"completed",matched,unmatched,id,merchantId).run();
-          return json({batch_id:id,source_type:sourceType,total_rows:rows.length,matched_rows:matched,unmatched_rows:unmatched,status:unmatched?"needs_review":"completed",note:"Statement rows are reconciliation evidence only. Matching never independently verifies a bank account or marks a transaction PAID; merchant attestation or trusted provider/bank evidence remains a separate step."},201,origin);
-        }
+        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/csv" || url.pathname === "/api/v1/reconciliation/rows")) return json({error:"Statement imports are disabled for this PAYNEX deployment. Use the no-upload merchant confirmation workflow instead."},410,origin);
         if (request.method === "GET" && url.pathname === "/api/v1/saas/billing") {
           const profile=await env.DB.prepare("SELECT billing_mode,fee_basis_points,grace_days,own_business_exempt FROM saas_billing_profiles WHERE merchant_id=?").bind(merchantId).first();
           const invoices=await env.DB.prepare("SELECT id,invoice_number,period_start,period_end,currency,subtotal_minor,tax_minor,total_minor,status,due_at,issued_at,paid_at FROM saas_invoices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50").bind(merchantId).all();

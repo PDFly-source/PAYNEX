@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 
 const sql = await readFile(new URL("../migrations/0018_pay-nex-10-system-foundation.sql", import.meta.url), "utf8");
 
@@ -50,11 +51,34 @@ test("PAYNEX V2 integration preserves verified-session admin authentication", as
   assert.doesNotMatch(worker, /const expected = env\.ADMIN_API_TOKEN \|\| env\.ADMIN_ACCESS_KEY/);
 });
 
-test("Direct UPI bank confirmation records verification evidence and dispatches post-verification work", async () => {
+test("merchant attestation is isolated from verified payment state and fulfilment", async () => {
   const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
-  assert.match(worker, /merchant_manual_bank_statement_attestation/);
-  assert.match(worker, /enqueueVerifiedTransactionEvent\(env,transactionId,"payment\.succeeded"\)/);
-  assert.match(worker, /fulfillVerifiedTransaction\(env,transactionId\)/);
-  assert.match(worker, /bank_reference:bankReference/);
-  assert.match(worker, /PAYNEX did not independently access or verify the bank account/);
+  const migration = await readFile(new URL("../migrations/0022_merchant_attestation_separation.sql", import.meta.url), "utf8");
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS merchant_payment_confirmations/i);
+  assert.match(migration, /UNIQUE\(merchant_id,merchant_reference\)/i);
+  assert.match(migration, /payment_attempt_id TEXT NOT NULL UNIQUE/i);
+  assert.match(worker, /merchant_attests_received_credit!==true/);
+  assert.match(worker, /status:"merchant_confirmed"/);
+  assert.match(worker, /bank_verified:false/);
+  assert.match(worker, /fulfillment_triggered:false/);
+  assert.doesNotMatch(worker, /UPDATE orders SET status='paid'.*merchant/i);
+  assert.match(worker, /payment\.merchant_confirmed/);
+  assert.match(worker, /Statement imports are disabled for this PAYNEX deployment/);
+  assert.match(worker, /url\.pathname === "\/api\/v1\/reconciliation\/rows"/);
+});
+
+test("V2 merchant dashboard script is valid and contains no upload controls", async () => {
+  const dashboard = await readFile(new URL("../../dashboard/v2-payments.html", import.meta.url), "utf8");
+  const script = dashboard.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
+  assert.ok(script, "dashboard inline script exists");
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.doesNotMatch(dashboard, /type=["']file["']|statementFile|reconcileCsv|statementRows/i);
+  assert.match(dashboard, /Merchant confirmation engine/);
+  assert.match(dashboard, /MERCHANT_CONFIRMED/);
+});
+
+test("Direct UPI availability requires a verified eligible business UPI profile", async () => {
+  const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(worker, /merchant\.upi_account_type === "business" && Number\(merchant\.upi_ownership_verified\) === 1/);
+  assert.match(worker, /No implemented live adapter or approved business UPI profile is available/);
 });

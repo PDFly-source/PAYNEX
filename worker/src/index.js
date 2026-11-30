@@ -1963,7 +1963,7 @@ export default {
           return json({journal,entries:entries.results||[]},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/payment-attempts") {
-          const rows=await env.DB.prepare("SELECT id,order_id,transaction_id,rail_type,provider_code,provider_reference,status,amount_minor,currency,created_at,updated_at FROM payment_attempts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchantId).all();
+          const rows=await env.DB.prepare("SELECT p.id,p.order_id,p.transaction_id,p.rail_type,p.provider_code,p.provider_reference,p.status,p.amount_minor,p.currency,p.created_at,p.updated_at,c.id AS confirmation_id,c.merchant_reference,c.credited_at,c.status AS confirmation_status FROM payment_attempts p LEFT JOIN merchant_payment_confirmations c ON c.payment_attempt_id=p.id AND c.merchant_id=p.merchant_id WHERE p.merchant_id=? ORDER BY p.created_at DESC LIMIT 100").bind(merchantId).all();
           return json({attempts:rows.results || []},200,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/v1/reconciliation") {

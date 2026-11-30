@@ -97,6 +97,25 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <button class="btn" id="connect" type="button" style="width:100%;margin-top:10px">Connect with API key</button>
  </details>
 </section>
+<section id="limitedWorkspace" class="login hidden" style="max-width:900px;margin:30px auto">
+ <div class="eyebrow">LIMITED MERCHANT ACCESS · SANDBOX ONLY</div><h2 id="limitedWelcome">Merchant workspace</h2>
+ <p>Your limited workspace is enabled. You can manage a storefront draft and run simulated payment-method tests. No live payment collection, API keys, refunds or paid fulfilment are enabled.</p>
+ <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:18px 0">
+  <article class="card"><div class="metric-label">Access mode</div><div class="metric">LIMITED</div><div class="metric-foot">Verified account session</div></article>
+  <article class="card"><div class="metric-label">Live collection</div><div class="metric">DISABLED</div><div class="metric-foot">Business ownership / provider approval required</div></article>
+ </div>
+ <div class="card"><h3>Storefront draft</h3><label for="limitedStoreName">Storefront name</label><input class="field" id="limitedStoreName" maxlength="100" style="width:100%">
+  <label for="limitedStoreDescription">Description</label><textarea class="field" id="limitedStoreDescription" maxlength="1000" rows="3" style="width:100%"></textarea>
+  <label for="limitedStoreEmail">Support email</label><input class="field" id="limitedStoreEmail" type="email" maxlength="254" style="width:100%">
+  <button class="btn primary" id="saveLimitedStore" type="button">Save draft</button><div class="error" id="limitedStoreError"></div>
+ </div>
+ <div class="card section"><h3>Sandbox payment simulator</h3><p>Choose a payment rail and a simulated outcome. These records are test-only and never change live transactions or orders.</p>
+  <div class="filters"><input class="field" id="sandboxReference" placeholder="Test reference e.g. OXI-TEST-001"><input class="field" id="sandboxAmount" type="number" min="0.01" step="0.01" placeholder="Amount (₹)"></div>
+  <div class="filters" style="margin-top:9px"><select class="field" id="sandboxMethod"><option value="upi_qr">UPI QR</option><option value="upi_intent">UPI Intent</option><option value="card">Card</option><option value="netbanking">Net Banking</option><option value="wallet">Wallet</option></select><select class="field" id="sandboxOutcome"><option value="pending">Pending</option><option value="success_simulated">Simulate success</option><option value="failed_simulated">Simulate failure</option></select><button class="btn primary" id="createSandboxCheckout" type="button">Create test checkout</button></div>
+  <div class="notice">SANDBOX ONLY — no customer money is requested or moved. A simulated success is not a bank-confirmed payment.</div><div class="error" id="sandboxError"></div><div id="sandboxRows" style="margin-top:14px"></div>
+ </div>
+ <button class="btn" id="openFullOnboarding" type="button">Complete A / B / C merchant onboarding</button><button class="btn" id="limitedLogout" type="button">Sign out</button>
+</section>
 <section id="onboarding" class="login hidden" style="max-width:760px;margin:30px auto">
  <div class="eyebrow">MERCHANT ONBOARDING</div><h2>Your gateway application</h2>
  <p>Submit your business profile and track PAYNEX review. Gateway approval and Worker merchant activation are separate steps; payment processing still requires an approved provider.</p>
@@ -107,6 +126,30 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <label for="applicationCountry">Country</label><input class="field" id="applicationCountry" maxlength="60" value="India" required>
   <label for="applicationVolume">Expected monthly volume</label><select class="field" id="applicationVolume"><option>Below ₹1 lakh</option><option>₹1–5 lakh</option><option>₹5–25 lakh</option><option>₹25 lakh–₹1 crore</option><option>Above ₹1 crore</option></select>
   <label for="applicationUseCase">Payment use case</label><textarea class="field" id="applicationUseCase" maxlength="2000" rows="4" required placeholder="Describe what you sell, how customers pay, and how you fulfil orders (at least 10 characters)."></textarea>
+  <div class="section card" style="padding:16px">
+   <h3 style="margin-top:0">Payment mode onboarding · A / B / C</h3>
+   <p class="muted">Select the modes you want to apply for. Shared identity/business review applies, with separate evidence checks for each mode.</p>
+   <label><input type="checkbox" id="modeA" checked> Mode A · Direct UPI / personal or business UPI profile</label>
+   <label><input type="checkbox" id="modeB" checked> Mode B · Bank statement reconciliation</label>
+   <label><input type="checkbox" id="modeC" checked> Mode C · Authorised payment provider</label>
+   <label for="onboardingIdentityType">Identity / business structure</label><select class="field" id="onboardingIdentityType"><option value="individual">Individual</option><option value="freelancer">Freelancer</option><option value="proprietorship">Proprietorship</option><option value="partnership">Partnership</option><option value="llp">LLP</option><option value="private_limited">Private Limited</option><option value="other">Other</option></select>
+   <label for="onboardingUpiId">Your UPI ID (optional)</label><input class="field" id="onboardingUpiId" maxlength="256" placeholder="name@bank">
+   <label for="onboardingUpiType">UPI account type</label><select class="field" id="onboardingUpiType"><option value="personal">Personal UPI</option><option value="business">Business / merchant UPI</option></select>
+   <p class="muted">Personal UPI can be saved for configuration/testing and reviewed, but it is not proof of merchant ownership or automatic permission for commercial collections. Live collection remains gated by applicable bank/provider rules.</p>
+   <label for="onboardingStatementSource">Mode B statement source</label><p class="muted">CSV import provides exact-match reconciliation hints only. Uploaded statements are not bank-authenticated and never mark payments paid automatically; a reviewer must independently inspect the original bank statement.</p><select class="field" id="onboardingStatementSource"><option value="none">Not configured yet</option><option value="csv_upload">CSV statement import · manual review only</option><option value="bank_feed" disabled>Authorised bank feed · integration pending</option></select>
+   <label for="onboardingProviderCode">Mode C provider code (optional)</label><input class="field" id="onboardingProviderCode" maxlength="60" placeholder="Your approved provider / PSP">
+   <label for="onboardingEvidenceRefs">Evidence reference IDs (legacy metadata only)</label><textarea class="field" id="onboardingEvidenceRefs" rows="2" placeholder='{"identity":"reference-id"}'></textarea>
+   <div class="notice" style="margin-top:10px"><strong>Private KYC document upload</strong><p class="muted">PDF/JPEG/PNG · maximum 256 KB each. Files are encrypted before storage and visible only to authorised reviewers.</p>
+    <label for="kycIdentityFile">Identity proof</label><input class="field" id="kycIdentityFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <label for="kycBusinessFile">Business proof</label><input class="field" id="kycBusinessFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <label for="kycOwnershipFile">Bank / UPI ownership proof</label><input class="field" id="kycOwnershipFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+    <button class="btn" id="uploadKycEvidence" type="button">Upload selected documents securely</button><div class="error" id="kycUploadError"></div><div id="kycDocuments" class="muted"></div>
+   </div>
+   <p class="muted">Enter secure upload/reference IDs only. Do not paste Aadhaar/PAN numbers, bank account numbers, OTPs, passwords or document contents into this field.</p>
+   <label><input type="checkbox" id="onboardingComplianceAck"> I confirm the information is accurate and will use each payment mode only where permitted by my bank, provider and applicable rules.</label>
+   <button class="btn primary" id="saveModeOnboarding" type="button">Save A / B / C onboarding</button>
+   <div class="error" id="modeOnboardingError"></div><div id="modeOnboardingStatus" class="muted"></div>
+  </div>
   <button class="btn primary" id="submitGatewayApplication" type="submit">Submit gateway application</button>
   <div class="error" id="applicationSubmitError"></div>
  </form>
@@ -583,7 +626,8 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  }
  async function importPowerStatement(){
   powerError("powerReconError","");const file=$("powerStatementFile").files?.[0];if(!file){powerError("powerReconError","Choose a CSV statement file.");return;}
-  try{const rows=parseStatementCSV(await file.text());const result=await api("/api/v1/reconciliation/rows",{method:"POST",body:JSON.stringify({file_name:file.name,rows})});powerError("powerReconError","Imported "+result.total_rows+" rows · "+result.matched_rows+" exact matches · "+result.unmatched_rows+" need review.");$("powerStatementFile").value="";await refreshPowerSuite();}
+  if(file.size>262144){powerError("powerReconError","CSV exceeds the 256 KB import limit.");return;}
+  try{const result=await api("/api/v1/reconciliation/csv",{method:"POST",body:JSON.stringify({file_name:file.name,csv_text:await file.text()})});powerError("powerReconError","Imported "+result.total_rows+" rows · "+result.matched_rows+" exact matches · "+result.unmatched_rows+" need review. Source authenticated: no. Payments marked paid: 0.");$("powerStatementFile").value="";await refreshPowerSuite();}
   catch(e){powerError("powerReconError",e.message);}
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -693,6 +737,58 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }catch(e){error("applicationSubmitError",e.message)}
   finally{button.disabled=false}
  }
+ async function uploadKycEvidence(){
+  const errorBox=$("kycUploadError");errorBox.textContent="";
+  const files=[["identity","kycIdentityFile"],["business","kycBusinessFile"],["bank_ownership","kycOwnershipFile"]];
+  const selected=files.map(([type,id])=>({type,file:$(id).files?.[0],id})).filter(x=>x.file);
+  if(!selected.length){errorBox.textContent="Choose at least one evidence document.";return;}
+  const button=$("uploadKycEvidence");button.disabled=true;
+  try{
+   for(const item of selected){
+    const form=new FormData();form.append("document_type",item.type);form.append("file",item.file);
+    const response=await fetch("/api/merchant/kyc-documents",{method:"POST",credentials:"same-origin",body:form});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"Evidence upload failed");
+    $(item.id).value="";
+   }
+   errorBox.textContent="Evidence uploaded securely. Documents remain pending until an admin reviewer inspects them.";
+   await loadKycDocuments();
+  }catch(e){errorBox.textContent=e.message;}
+  finally{button.disabled=false;}
+ }
+ async function loadKycDocuments(){
+  const box=$("kycDocuments");if(!box)return;
+  try{const response=await fetch("/api/merchant/kyc-documents",{credentials:"same-origin",cache:"no-store"});const d=await response.json();if(!response.ok)throw new Error(d.error||"Could not load evidence");
+   box.innerHTML=(d.documents||[]).map(x=>'<div class="currency-row"><span>'+esc(x.document_type)+' · '+esc(x.file_name)+'<small class="muted"> · '+esc(x.uploaded_at)+'</small></span><strong>'+esc(x.status)+'</strong></div>').join("")||"No evidence documents uploaded.";
+  }catch(e){box.textContent=e.message;}
+ }
+ async function saveModeOnboarding(){
+  error("modeOnboardingError","");
+  const selected_modes=["A","B","C"].filter((mode)=>$(mode==="A"?"modeA":mode==="B"?"modeB":"modeC").checked);
+  if(!selected_modes.length){error("modeOnboardingError","Select at least one payment mode.");return;}
+  let evidence_refs={};
+  try{const raw=$("onboardingEvidenceRefs").value.trim();if(raw)evidence_refs=JSON.parse(raw);if(!evidence_refs||typeof evidence_refs!=="object"||Array.isArray(evidence_refs))throw new Error("Evidence references must be a JSON object.");}
+  catch(e){error("modeOnboardingError",e.message);return;}
+  if(!$("onboardingComplianceAck").checked){error("modeOnboardingError","Please confirm the compliance acknowledgement.");return;}
+  const button=$("saveModeOnboarding");button.disabled=true;
+  try{
+   const response=await fetch("/api/merchant/mode-onboarding",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify({identity_type:$("onboardingIdentityType").value,selected_modes,upi_id:$("onboardingUpiId").value.trim(),upi_account_type:$("onboardingUpiType").value,statement_source:$("onboardingStatementSource").value,provider_code:$("onboardingProviderCode").value.trim(),evidence_refs,compliance_ack:true})});
+   const data=await response.json().catch(()=>({error:"Invalid response"}));if(!response.ok)throw new Error(data.error||"Could not save mode onboarding");
+   $("modeOnboardingStatus").textContent="Saved · Pending review · Selected modes: "+selected_modes.join(", ")+" · UPI configured: "+(data.upi_id_configured?"Yes":"No");
+   await loadModeOnboarding();
+  }catch(e){error("modeOnboardingError",e.message)}
+  finally{button.disabled=false}
+ }
+ async function loadModeOnboarding(){
+  try{
+   const response=await fetch("/api/merchant/mode-onboarding",{credentials:"same-origin",cache:"no-store"});
+   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||"Unavailable");
+   const p=data.profile;if(!p)return;
+   $("onboardingIdentityType").value=p.identity_type||"individual";$("onboardingUpiId").value=p.upi_id||"";$("onboardingUpiType").value=p.upi_account_type||"personal";$("onboardingStatementSource").value=p.statement_source||"none";$("onboardingProviderCode").value=p.provider_code||"";
+   const modes=p.selected_modes||["A","B","C"];$("modeA").checked=modes.includes("A");$("modeB").checked=modes.includes("B");$("modeC").checked=modes.includes("C");
+   $("modeOnboardingStatus").textContent="Identity: "+p.identity_review_status+" · Business: "+p.business_review_status+" · A: "+p.mode_a_status+" · B: "+p.mode_b_status+" · C: "+p.mode_c_status+" · UPI: "+p.upi_review_status;
+  }catch(e){$("modeOnboardingStatus").textContent="Mode onboarding status: "+e.message}
+ }
  async function loadAuthCapabilities(){
   try{
    const response=await fetch("/api/config",{credentials:"same-origin",cache:"no-store"});
@@ -704,6 +800,32 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    $("emailAuthPanel").classList.add("hidden");
    $("emailAuthUnavailable").classList.remove("hidden");
   }
+ }
+ async function enterLimitedWorkspace(profile){
+  $("login").classList.add("hidden");$("onboarding").classList.add("hidden");$("app").classList.add("hidden");$("limitedWorkspace").classList.remove("hidden");
+  $("limitedWelcome").textContent="Welcome, "+(profile.merchant?.business_name||"Merchant");
+  const store=profile.workspace||{};
+  $("limitedStoreName").value=store.display_name||profile.merchant?.business_name||"";
+  $("limitedStoreDescription").value=store.description||"";
+  $("limitedStoreEmail").value=store.support_email||profile.merchant?.email||"";
+  await loadLimitedSandbox();
+ }
+ async function loadLimitedSandbox(){
+  try{const data=await api("/api/v1/limited/sandbox-checkouts");const rows=data.checkouts||[];
+   $("sandboxRows").innerHTML=rows.length?rows.map(x=>'<div class="currency-row"><div><strong>'+esc(x.merchant_reference)+'</strong><br><small class="muted">₹'+(Number(x.amount_minor)/100).toFixed(2)+' · '+esc(x.payment_method)+' · '+esc(x.environment)+'</small></div><span class="status pending">'+esc(x.simulated_outcome)+'</span></div>').join(""):'<div class="empty">No sandbox checkouts yet.</div>';
+  }catch(e){error("sandboxError",e.message)}
+ }
+ async function saveLimitedStore(){
+  const button=$("saveLimitedStore");button.disabled=true;error("limitedStoreError","");
+  try{const result=await api("/api/v1/limited/storefront",{method:"POST",body:JSON.stringify({display_name:$("limitedStoreName").value,description:$("limitedStoreDescription").value,support_email:$("limitedStoreEmail").value})});error("limitedStoreError",result.note||"Draft saved.");}
+  catch(e){error("limitedStoreError",e.message)}finally{button.disabled=false}
+ }
+ async function createSandboxCheckout(){
+  const button=$("createSandboxCheckout");button.disabled=true;error("sandboxError","");
+  try{const amount=Number($("sandboxAmount").value);if(!Number.isFinite(amount)||amount<=0)throw new Error("Enter a positive amount.");
+   await api("/api/v1/limited/sandbox-checkouts",{method:"POST",body:JSON.stringify({merchant_reference:$("sandboxReference").value,amount_minor:Math.round(amount*100),payment_method:$("sandboxMethod").value,simulated_outcome:$("sandboxOutcome").value})});
+   $("sandboxReference").value="";$("sandboxAmount").value="";await loadLimitedSandbox();
+  }catch(e){error("sandboxError",e.message)}finally{button.disabled=false}
  }
  async function checkExistingSession(){
   try{
@@ -717,8 +839,8 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
     }catch(authError){
      const message=String(authError?.message||"");
      if(/unauthori[sz]ed|401/i.test(message)){
-      $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");
-      await loadMyApplications();
+      try{const limited=await api("/api/v1/limited/profile");await enterLimitedWorkspace(limited);}
+      catch{ $("login").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();await loadKycDocuments(); }
      }else{
       error("loginError","Google sign-in succeeded, but the merchant dashboard could not load: "+(message||"Please try again."));
      }
@@ -729,7 +851,9 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   }
  }
  void loadAuthCapabilities();
- $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("openFullOnboarding").addEventListener("click",async()=>{$("limitedWorkspace").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();}); $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("saveModeOnboarding").addEventListener("click",saveModeOnboarding);
+ $("uploadKycEvidence")?.addEventListener("click",uploadKycEvidence); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);

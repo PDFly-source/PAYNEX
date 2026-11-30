@@ -133,6 +133,15 @@ async function getVerifiedSession(request, env) {
     return null;
   }
 }
+async function authenticateLimitedMerchant(request, env) {
+  try {
+    const auth = createPaynexAuth(env);
+    const session = await auth.api.getSession({ headers: request.headers });
+    const email = String(session?.user?.email || "").trim().toLowerCase();
+    if (!email || session?.user?.emailVerified !== true) return null;
+    return await env.DB.prepare("SELECT m.id,m.business_name,m.email,m.currency,m.status FROM merchants m JOIN merchant_limited_access a ON a.merchant_id=m.id WHERE lower(m.email)=? AND a.revoked_at IS NULL AND m.status<>'suspended' ORDER BY a.granted_at DESC LIMIT 1").bind(email).first();
+  } catch { return null; }
+}
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
   if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
@@ -640,6 +649,69 @@ export default {
         ).bind(makeId(), applicant.email, id, JSON.stringify({ business_name: businessName })).run();
         return json({ application: { id, status: "submitted", business_name: businessName, created_at: new Date().toISOString() } }, 201, origin);
       }
+      if (url.pathname === "/api/merchant/kyc-documents" && request.method === "POST") {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        if (!env.WEBHOOK_ENCRYPTION_KEY) return json({ error: "Private evidence encryption is not configured" }, 503, origin);
+        const form = await request.formData();
+        const file = form.get("file");
+        const documentType = String(form.get("document_type") || "");
+        if (!["identity","business","bank_ownership"].includes(documentType)) return json({error:"Invalid document_type"},400,origin);
+        if (!(file instanceof File) || file.size < 1 || file.size > 262144) return json({error:"Upload a PDF, JPEG or PNG up to 256 KB"},413,origin);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const mime = file.type;
+        const valid = (mime==="application/pdf" && bytes[0]===0x25 && bytes[1]===0x50 && bytes[2]===0x44 && bytes[3]===0x46)
+          || (mime==="image/jpeg" && bytes[0]===0xff && bytes[1]===0xd8 && bytes[2]===0xff)
+          || (mime==="image/png" && bytes[0]===0x89 && bytes[1]===0x50 && bytes[2]===0x4e && bytes[3]===0x47);
+        if (!valid) return json({error:"File content does not match an allowed PDF/JPEG/PNG signature"},415,origin);
+        const profile = await env.DB.prepare("SELECT merchant_id FROM merchant_mode_onboarding WHERE lower(applicant_email)=lower(?)").bind(applicant.email).first();
+        const merchant = await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=lower(?) LIMIT 1").bind(applicant.email).first();
+        const id=makeId(), digest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+        let binary="";for(let offset=0;offset<bytes.length;offset+=32768)binary+=String.fromCharCode(...bytes.subarray(offset,Math.min(offset+32768,bytes.length)));
+        const packed=await encryptSecret(btoa(binary),env.WEBHOOK_ENCRYPTION_KEY);
+        await env.DB.prepare("INSERT INTO merchant_kyc_documents (id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,ciphertext_b64) VALUES (?,?,?,?,?,?,?,?,?)")
+          .bind(id,applicant.email,profile?.merchant_id||merchant?.id||null,documentType,String(file.name||"evidence").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100),mime,bytes.length,digest,packed).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant.kyc_document.uploaded','merchant_kyc_document',?,?)")
+          .bind(makeId(),profile?.merchant_id||merchant?.id||null,applicant.email,id,JSON.stringify({document_type:documentType,mime_type:mime,size_bytes:bytes.length,sha256_hex:digest})).run();
+        return json({id,document_type:documentType,status:"pending_review",size_bytes:bytes.length,sha256_hex:digest,note:"Encrypted private evidence saved. Upload is not an approval; an authorised reviewer must inspect it."},201,origin);
+      }
+      if (url.pathname === "/api/merchant/kyc-documents" && request.method === "GET") {
+        const applicant=await getVerifiedSession(request,env);
+        if(!applicant) return json({error:"A verified PAYNEX account session is required"},401,origin);
+        const rows=await env.DB.prepare("SELECT id,document_type,file_name,mime_type,size_bytes,sha256_hex,status,uploaded_at,reviewed_at,review_note FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) ORDER BY uploaded_at DESC LIMIT 30").bind(applicant.email).all();
+        return json({documents:rows.results||[]},200,origin);
+      }
+      if (url.pathname === "/api/merchant/mode-onboarding" && (request.method === "GET" || request.method === "POST")) {
+        const applicant = await getVerifiedSession(request, env);
+        if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
+        if (request.method === "GET") {
+          const profile = await env.DB.prepare("SELECT identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,submitted_at,reviewed_at,review_note,updated_at FROM merchant_mode_onboarding WHERE applicant_email=?").bind(applicant.email).first();
+          let selectedModes=["A","B","C"], evidenceRefs={};
+          try { if(profile?.selected_modes_json) selectedModes=JSON.parse(profile.selected_modes_json); } catch {}
+          try { if(profile?.kyc_evidence_refs_json) evidenceRefs=JSON.parse(profile.kyc_evidence_refs_json); } catch {}
+          return json({profile:profile?{...profile,selected_modes:selectedModes,evidence_refs:evidenceRefs}:null,available_modes:["A","B","C"]},200,origin);
+        }
+        const body=await request.json().catch(()=>({}));
+        const identityType=String(body.identity_type||"individual");
+        if(!["individual","freelancer","proprietorship","partnership","llp","private_limited","other"].includes(identityType)) return json({error:"Invalid identity_type"},400,origin);
+        const selected=Array.isArray(body.selected_modes)?[...new Set(body.selected_modes.map(x=>String(x)))]:["A","B","C"];
+        if(!selected.length || selected.some(x=>!["A","B","C"].includes(x))) return json({error:"Select one or more valid modes: A, B, C"},400,origin);
+        const accountType=body.upi_account_type==="business"?"business":"personal";
+        let upiId=null;
+        if(String(body.upi_id||"").trim()) { try { upiId=validateMerchantUpiId(body.upi_id); } catch(error) { return json({error:error.message},400,origin); } }
+        const statementSource=String(body.statement_source||"none");
+        if(!["none","csv_upload","bank_feed"].includes(statementSource)) return json({error:"Invalid statement_source"},400,origin);
+        const providerCode=String(body.provider_code||"").trim().slice(0,60)||null;
+        const evidence=body.evidence_refs&&typeof body.evidence_refs==="object"&&!Array.isArray(body.evidence_refs)?body.evidence_refs:{};
+        const evidenceJson=JSON.stringify(Object.fromEntries(Object.entries(evidence).filter(([k,v])=>/^[a-zA-Z0-9_-]{1,40}$/.test(k)&&typeof v==="string").map(([k,v])=>[k,v.slice(0,500)])));
+        if(body.compliance_ack!==true) return json({error:"Confirm that submitted information is accurate and you will use each payment mode only where legally and contractually permitted."},400,origin);
+        const merchant=await env.DB.prepare("SELECT id FROM merchants WHERE lower(email)=? LIMIT 1").bind(applicant.email).first();
+        const statuses={A:selected.includes("A")?"pending_review":"not_submitted",B:selected.includes("B")?"pending_review":"not_submitted",C:selected.includes("C")?"pending_review":"not_submitted"};
+        await env.DB.prepare("INSERT INTO merchant_mode_onboarding (applicant_email,merchant_id,identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,compliance_ack_at,submitted_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'),datetime('now')) ON CONFLICT(applicant_email) DO UPDATE SET merchant_id=excluded.merchant_id,identity_review_status=CASE WHEN excluded.identity_type=merchant_mode_onboarding.identity_type AND excluded.kyc_evidence_refs_json=merchant_mode_onboarding.kyc_evidence_refs_json THEN merchant_mode_onboarding.identity_review_status ELSE 'pending_review' END,business_review_status=CASE WHEN excluded.identity_type=merchant_mode_onboarding.identity_type AND excluded.kyc_evidence_refs_json=merchant_mode_onboarding.kyc_evidence_refs_json THEN merchant_mode_onboarding.business_review_status ELSE 'pending_review' END,identity_type=excluded.identity_type,selected_modes_json=excluded.selected_modes_json,mode_a_status=CASE WHEN excluded.mode_a_status='not_submitted' THEN 'not_submitted' WHEN merchant_mode_onboarding.mode_a_status='approved_manual' AND excluded.upi_id IS merchant_mode_onboarding.upi_id AND excluded.upi_account_type=merchant_mode_onboarding.upi_account_type AND excluded.kyc_evidence_refs_json=merchant_mode_onboarding.kyc_evidence_refs_json THEN merchant_mode_onboarding.mode_a_status ELSE 'pending_review' END,mode_b_status=CASE WHEN excluded.mode_b_status='not_submitted' THEN 'not_submitted' WHEN merchant_mode_onboarding.mode_b_status IN ('approved_manual','approved') AND excluded.statement_source IS merchant_mode_onboarding.statement_source AND excluded.kyc_evidence_refs_json=merchant_mode_onboarding.kyc_evidence_refs_json THEN merchant_mode_onboarding.mode_b_status ELSE 'pending_review' END,mode_c_status=CASE WHEN excluded.mode_c_status='not_submitted' THEN 'not_submitted' WHEN merchant_mode_onboarding.mode_c_status='approved' AND excluded.provider_code IS merchant_mode_onboarding.provider_code AND excluded.kyc_evidence_refs_json=merchant_mode_onboarding.kyc_evidence_refs_json THEN 'approved' ELSE 'pending_review' END,upi_id=excluded.upi_id,upi_account_type=excluded.upi_account_type,upi_review_status=CASE WHEN excluded.upi_id IS NULL THEN 'not_submitted' ELSE 'pending_review' END,statement_source=excluded.statement_source,provider_code=excluded.provider_code,kyc_evidence_refs_json=excluded.kyc_evidence_refs_json,compliance_ack_at=datetime('now'),submitted_at=COALESCE(merchant_mode_onboarding.submitted_at,datetime('now')),updated_at=datetime('now')").bind(applicant.email,merchant?.id||null,identityType,"pending_review","pending_review",JSON.stringify(selected),statuses.A,statuses.B,statuses.C,upiId,accountType,upiId?"pending_review":"not_submitted",statementSource,providerCode,evidenceJson).run();
+        if(merchant) await env.DB.prepare("UPDATE merchants SET upi_id=?,upi_account_type=?,upi_ownership_verified=0 WHERE id=?").bind(upiId,accountType,merchant.id).run();
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant.mode_onboarding.submitted','merchant_mode_onboarding',?,?)").bind(makeId(),merchant?.id||null,applicant.email,applicant.email,JSON.stringify({selected_modes:selected,upi_configured:Boolean(upiId),upi_account_type:accountType,statement_source:statementSource,provider_code:providerCode,evidence_reference_keys:Object.keys(JSON.parse(evidenceJson))})).run();
+        return json({saved:true,status:"pending_review",selected_modes:selected,upi_id_configured:Boolean(upiId),upi_account_type:accountType,note:"Your UPI ID is saved to your onboarding profile. Personal UPI is not treated as business ownership proof and does not automatically enable public live collection. Mode A requires its applicable eligibility and manual/evidence review; Mode B requires reliable statement provenance and matching; Mode C requires an approved provider and server-side verification."},200,origin);
+      }
       if (request.method === "GET" && url.pathname === "/api/merchant/applications") {
         const applicant = await getVerifiedSession(request, env);
         if (!applicant) return json({ error: "A verified PAYNEX account session is required" }, 401, origin);
@@ -648,9 +720,149 @@ export default {
         ).bind(applicant.email).all();
         return json({ applications: rows.results || [] }, 200, origin);
       }
+      if (url.pathname.startsWith("/api/v1/limited/")) {
+        const merchant = await authenticateLimitedMerchant(request,env);
+        if (!merchant) return json({error:"A verified account with an active limited-access grant is required"},401,origin);
+        if (request.method === "GET" && url.pathname === "/api/v1/limited/profile") {
+          const workspace = await env.DB.prepare("SELECT display_name,description,support_email,updated_at FROM merchant_limited_workspace WHERE merchant_id=?").bind(merchant.id).first();
+          const sandbox = await env.DB.prepare("SELECT id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,created_at FROM merchant_sandbox_checkouts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 20").bind(merchant.id).all();
+          return json({merchant:{id:merchant.id,business_name:merchant.business_name,email:merchant.email,live_status:merchant.status},workspace:workspace||null,sandbox_checkouts:sandbox.results||[],access_mode:"limited",capabilities:{dashboard:true,storefront_draft:true,sandbox_checkout:true,live_collection:false,live_api_keys:false,refunds:false,verified_ledger_posting:false},note:"This workspace is not live payment approval. Sandbox outcomes are simulated and never mark a live order paid."},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/limited/sandbox-checkouts") {
+          const rows=await env.DB.prepare("SELECT id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,created_at FROM merchant_sandbox_checkouts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100").bind(merchant.id).all();
+          return json({environment:"sandbox",checkouts:rows.results||[]},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/limited/sandbox-checkouts") {
+          const body=await request.json().catch(()=>({}));
+          const reference=String(body.merchant_reference||"").trim().slice(0,100);
+          const amount=Number(body.amount_minor);
+          const method=String(body.payment_method||"");
+          const outcome=String(body.simulated_outcome||"pending");
+          if(!/^[A-Za-z0-9._:-]{3,100}$/.test(reference)) return json({error:"merchant_reference must be 3-100 safe characters"},400,origin);
+          if(!Number.isSafeInteger(amount)||amount<1||amount>100000000) return json({error:"amount_minor must be an integer between 1 and 100000000"},400,origin);
+          if(!["upi_qr","upi_intent","card","netbanking","wallet"].includes(method)) return json({error:"Unsupported sandbox payment method"},400,origin);
+          if(!["pending","success_simulated","failed_simulated"].includes(outcome)) return json({error:"Unsupported simulated outcome"},400,origin);
+          const id=makeId();
+          try {
+            await env.DB.prepare("INSERT INTO merchant_sandbox_checkouts (id,merchant_id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,environment) VALUES (?,?,?,?,'INR',?,?,'sandbox')").bind(id,merchant.id,reference,amount,method,outcome).run();
+          } catch {
+            return json({error:"Reference already exists or sandbox record could not be saved"},409,origin);
+          }
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'sandbox_checkout.created','sandbox_checkout',?,?)").bind(makeId(),merchant.id,merchant.email,id,JSON.stringify({amount_minor:amount,payment_method:method,simulated_outcome:outcome,environment:"sandbox"})).run();
+          return json({id,merchant_reference:reference,amount_minor:amount,currency:"INR",payment_method:method,simulated_outcome:outcome,environment:"sandbox",note:"Simulation only. No money was requested or moved; no live order, transaction, subscription or ledger was changed."},201,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/v1/limited/storefront") {
+          const row = await env.DB.prepare("SELECT display_name,description,support_email,updated_at FROM merchant_limited_workspace WHERE merchant_id=?").bind(merchant.id).first();
+          return json({storefront:row||{display_name:merchant.business_name,description:"",support_email:merchant.email},publish_mode:"draft_only"},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/limited/storefront") {
+          const body = await request.json().catch(()=>({}));
+          const displayName=String(body.display_name||merchant.business_name).trim().slice(0,100);
+          const description=String(body.description||"").trim().slice(0,1000);
+          const supportEmail=String(body.support_email||merchant.email).trim().toLowerCase().slice(0,254);
+          if(displayName.length<2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail)) return json({error:"A storefront name and valid support email are required"},400,origin);
+          await env.DB.prepare("INSERT INTO merchant_limited_workspace (merchant_id,display_name,description,support_email,updated_at) VALUES (?,?,?,?,datetime('now')) ON CONFLICT(merchant_id) DO UPDATE SET display_name=excluded.display_name,description=excluded.description,support_email=excluded.support_email,updated_at=datetime('now')").bind(merchant.id,displayName,description,supportEmail).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'limited_storefront.draft_updated','merchant',?,?)").bind(makeId(),merchant.id,merchant.email,merchant.id,JSON.stringify({display_name:displayName})).run();
+          return json({saved:true,publish_mode:"draft_only",storefront:{display_name:displayName,description,support_email:supportEmail},note:"Saved as a draft. Public live payment collection is disabled."},200,origin);
+        }
+        return json({error:"This route is not available in limited access mode"},403,origin);
+      }
       if (url.pathname.startsWith("/api/admin/")) {
         const adminAuth = await authenticateAdmin(request, env);
         if (!adminAuth.ok) return json({ error: adminAuth.error }, adminAuth.status, origin);
+        if (request.method === "GET" && url.pathname === "/api/admin/kyc-documents") {
+          const rows=await env.DB.prepare("SELECT id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,status,uploaded_at,reviewed_at,reviewer_email,review_note FROM merchant_kyc_documents ORDER BY uploaded_at DESC LIMIT 200").all();
+          return json({documents:rows.results||[]},200,origin);
+        }
+        const kycFileRoute=url.pathname.match(/^\/api\/admin\/kyc-documents\/([0-9a-f-]{36})\/file$/i);
+        if(request.method==="GET"&&kycFileRoute){
+          const row=await env.DB.prepare("SELECT file_name,mime_type,ciphertext_b64 FROM merchant_kyc_documents WHERE id=?").bind(kycFileRoute[1]).first();
+          if(!row)return json({error:"KYC document not found"},404,origin);
+          try{
+            const encoded=await decryptSecret(row.ciphertext_b64,env.WEBHOOK_ENCRYPTION_KEY);
+            return new Response(Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0)),{status:200,headers:{"content-type":row.mime_type,"content-disposition":'attachment; filename="'+row.file_name.replace(/["\\\\]/g,"_")+'"',"cache-control":"no-store","x-content-type-options":"nosniff"}});
+          }catch{return json({error:"KYC evidence decryption failed"},503,origin);}
+        }
+        const kycReviewRoute=url.pathname.match(/^\/api\/admin\/kyc-documents\/([0-9a-f-]{36})\/review$/i);
+        if(request.method==="POST"&&kycReviewRoute){
+          const body=await request.json().catch(()=>({}));
+          const status=String(body.status||""),note=String(body.note||"").trim().slice(0,1000);
+          if(!["approved","rejected","more_info_required"].includes(status)||note.length<5)return json({error:"A valid review status and note of at least 5 characters are required"},400,origin);
+          const row=await env.DB.prepare("SELECT applicant_email,merchant_id,document_type FROM merchant_kyc_documents WHERE id=?").bind(kycReviewRoute[1]).first();
+          if(!row)return json({error:"KYC document not found"},404,origin);
+          await env.DB.prepare("UPDATE merchant_kyc_documents SET status=?,reviewed_at=datetime('now'),reviewer_email=?,review_note=? WHERE id=?").bind(status,adminAuth.email,note,kycReviewRoute[1]).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,'merchant_kyc_document',?,?)")
+            .bind(makeId(),row.merchant_id,adminAuth.email,"merchant.kyc_document."+status,kycReviewRoute[1],JSON.stringify({applicant_email:row.applicant_email,document_type:row.document_type,note})).run();
+          return json({id:kycReviewRoute[1],status,note:"Document review recorded. Shared KYC approval remains a separate explicit decision."},200,origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/mode-onboarding") {
+          const rows=await env.DB.prepare("SELECT applicant_email,merchant_id,identity_type,identity_review_status,business_review_status,selected_modes_json,mode_a_status,mode_b_status,mode_c_status,upi_id,upi_account_type,upi_review_status,statement_source,provider_code,kyc_evidence_refs_json,submitted_at,reviewed_at,review_note,updated_at FROM merchant_mode_onboarding ORDER BY updated_at DESC LIMIT 200").all();
+          return json({onboarding:rows.results||[]},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/mode-onboarding/review") {
+          const body=await request.json().catch(()=>({}));
+          const email=String(body.applicant_email||"").trim().toLowerCase();
+          const type=String(body.review_type||"");
+          const status=String(body.status||"");
+          const note=String(body.note||"").trim().slice(0,1000);
+          const allowed={identity:["approved","rejected","more_info_required"],business:["approved","rejected","more_info_required"],mode_a:["approved_manual","rejected","more_info_required"],mode_b:["approved_manual","rejected","more_info_required"],mode_c:["approved","rejected","more_info_required"],upi:["approved","rejected","more_info_required"]};
+           if(note.length<5) return json({error:"A reviewer note of at least 5 characters is required for every decision"},400,origin);
+          if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!allowed[type]?.includes(status)) return json({error:"Valid applicant_email, review_type and status are required"},400,origin);
+          const row=await env.DB.prepare("SELECT merchant_id,identity_review_status,business_review_status,upi_account_type,upi_id,statement_source,provider_code FROM merchant_mode_onboarding WHERE applicant_email=?").bind(email).first();
+          if(!row) return json({error:"Mode onboarding record not found"},404,origin);
+           if(["mode_a","mode_b","mode_c","upi"].includes(type)&&status!=="rejected"&&status!=="more_info_required"&&(row?.identity_review_status!=="approved"||row?.business_review_status!=="approved")) return json({error:"Approve shared Identity KYC and Business KYB before approving a payment mode or UPI ownership"},409,origin);
+           if(type==="identity"&&status==="approved"){
+             const doc=await env.DB.prepare("SELECT COUNT(*) AS count FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) AND document_type='identity' AND status='approved'").bind(email).first();
+             if(Number(doc?.count||0)<1)return json({error:"Approve at least one identity document before approving Identity KYC"},409,origin);
+           }
+           if(type==="business"&&status==="approved"){
+             const doc=await env.DB.prepare("SELECT COUNT(*) AS count FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) AND document_type='business' AND status='approved'").bind(email).first();
+             if(Number(doc?.count||0)<1)return json({error:"Approve at least one business document before approving Business KYB"},409,origin);
+           }
+          if(type==="upi"&&status==="approved"&&(row.upi_account_type!=="business"||!row.upi_id)) return json({error:"UPI ownership approval requires a configured business UPI account and independent ownership evidence. Personal UPI cannot be marked as business-owned."},409,origin);
+           if(type==="upi"&&status==="approved"){
+             const doc=await env.DB.prepare("SELECT COUNT(*) AS count FROM merchant_kyc_documents WHERE lower(applicant_email)=lower(?) AND document_type='bank_ownership' AND status='approved'").bind(email).first();
+             if(Number(doc?.count||0)<1)return json({error:"Approve a bank/UPI ownership evidence document before approving ownership"},409,origin);
+           }
+          if(type==="mode_a"&&status==="approved_manual"&&!row.upi_id) return json({error:"Mode A manual approval requires a configured UPI ID. Approval still does not make UPI Intent a payment confirmation."},409,origin);
+           if(type==="mode_b"&&status==="approved_manual"&&row.statement_source!=="csv_upload") return json({error:"Mode B manual reconciliation requires CSV statement source selection. CSV matching remains unverified and cannot auto-confirm payments."},409,origin);
+          if(type==="mode_c"&&status==="approved") {
+            if(!row.merchant_id||!row.provider_code) return json({error:"Mode C requires a linked merchant and selected provider."},409,origin);
+            const activeProvider=await env.DB.prepare("SELECT id FROM merchant_payment_provider_connections WHERE merchant_id=? AND provider_code=? AND environment='live' AND status='active' LIMIT 1").bind(row.merchant_id,row.provider_code).first();
+            if(!activeProvider) return json({error:"Mode C cannot be approved until the selected provider connection is approved and active for live use."},409,origin);
+          }
+          const column={identity:"identity_review_status",business:"business_review_status",mode_a:"mode_a_status",mode_b:"mode_b_status",mode_c:"mode_c_status",upi:"upi_review_status"}[type];
+          await env.DB.prepare("UPDATE merchant_mode_onboarding SET "+column+"=?,reviewed_at=datetime('now'),review_note=?,updated_at=datetime('now') WHERE applicant_email=?").bind(status,note||null,email).run();
+           if((type==="identity"||type==="business")&&row.merchant_id) {
+             const legacyType=type==="identity"?"identity":"business";
+             const legacyStatus=status==="approved"?"approved":status==="rejected"?"rejected":"pending";
+             await env.DB.prepare("INSERT INTO merchant_review_records (id,merchant_id,review_type,status,reviewer_id,evidence_ref,notes,reviewed_at) VALUES (?,?,?,?,?,NULL,?,CASE WHEN ? IN ('approved','rejected') THEN datetime('now') ELSE NULL END)").bind(makeId(),row.merchant_id,legacyType,legacyStatus,adminAuth.email,note,legacyStatus).run();
+           }
+          if(type==="upi"&&row.merchant_id) await env.DB.prepare("UPDATE merchants SET upi_ownership_verified=CASE WHEN upi_account_type='business' AND upi_id IS NOT NULL AND ?='approved' THEN 1 ELSE 0 END WHERE id=?").bind(status,row.merchant_id).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,?,?,?)").bind(makeId(),row.merchant_id,adminAuth.email,"merchant.mode_onboarding."+type+".reviewed","merchant_mode_onboarding",email,JSON.stringify({status,note})).run();
+          return json({applicant_email:email,review_type:type,status,note:"Review decision recorded. This does not by itself activate live collection, issue API keys, or confirm payments."},200,origin);
+        }
+        const limitedAccessRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/limited-access$/i);
+        if (request.method === "POST" && limitedAccessRoute) {
+          const merchantId = limitedAccessRoute[1];
+          const body = await request.json().catch(() => ({}));
+          const action = String(body.action || "");
+          const reason = String(body.reason || "").trim().slice(0, 1000);
+          if (!["grant","revoke"].includes(action)) return json({error:"action must be grant or revoke"},400,origin);
+          if (reason.length < 5) return json({error:"A reason of at least 5 characters is required"},400,origin);
+          const merchant = await env.DB.prepare("SELECT id,status FROM merchants WHERE id=?").bind(merchantId).first();
+          if (!merchant) return json({error:"Merchant not found"},404,origin);
+          if (action === "grant" && merchant.status === "suspended") return json({error:"Suspended merchants cannot receive limited access"},409,origin);
+          if (action === "grant") {
+            await env.DB.prepare("INSERT INTO merchant_limited_access (merchant_id,granted_by,reason,granted_at,revoked_by,revoked_at) VALUES (?,?,?,datetime('now'),NULL,NULL) ON CONFLICT(merchant_id) DO UPDATE SET granted_by=excluded.granted_by,reason=excluded.reason,granted_at=datetime('now'),revoked_by=NULL,revoked_at=NULL").bind(merchantId,adminAuth.email,reason).run();
+          } else {
+            const active = await env.DB.prepare("SELECT merchant_id FROM merchant_limited_access WHERE merchant_id=? AND revoked_at IS NULL").bind(merchantId).first();
+            if (!active) return json({error:"No active limited-access grant exists"},409,origin);
+            await env.DB.prepare("UPDATE merchant_limited_access SET revoked_by=?,revoked_at=datetime('now') WHERE merchant_id=? AND revoked_at IS NULL").bind(adminAuth.email,merchantId).run();
+          }
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,?,?,?)").bind(makeId(),merchantId,adminAuth.email,"merchant.limited_access."+action,"merchant",merchantId,JSON.stringify({reason})).run();
+          return json({merchant_id:merchantId,limited_access:action==="grant",action,note:"Limited workspace only. Live collection, live API keys and verified payment status remain disabled."},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/admin/session") {
           return json({ authenticated: true, auth_method: adminAuth.authMethod || "google", email: adminAuth.authMethod === "google" ? adminAuth.email : undefined }, 200, origin);
         }
@@ -746,6 +958,7 @@ export default {
           if (existing) return json({error:"A merchant with this email already exists"},409,origin);
           const merchantId = makeId();
           await env.DB.prepare("INSERT INTO merchants (id,business_name,email,upi_id,currency,status) VALUES (?,?,?,?,'INR','pending')").bind(merchantId,businessName,email,upiId).run();
+           await env.DB.prepare("UPDATE merchant_mode_onboarding SET merchant_id=?,updated_at=datetime('now') WHERE lower(applicant_email)=lower(?) AND merchant_id IS NULL").bind(merchantId,email).run();
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.created','merchant',?,?)").bind(makeId(),merchantId,merchantId,JSON.stringify({source:"admin_dashboard"})).run();
           return json({merchant_id:merchantId,business_name:businessName,email,status:"pending",next_step:"Admin approval is required before an API key is issued."},201,origin);
         }
@@ -753,7 +966,7 @@ export default {
           const status = url.searchParams.get("status") || "pending";
           if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);
           const rows = await env.DB.prepare(
-            "SELECT m.id,m.business_name,m.email,m.upi_id,m.currency,m.status,m.created_at,(SELECT COUNT(*) FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_key_count FROM merchants m WHERE m.status=? ORDER BY m.created_at DESC LIMIT 100"
+            "SELECT m.id,m.business_name,m.email,m.upi_id,m.currency,m.status,m.created_at,(SELECT COUNT(*) FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_key_count,EXISTS(SELECT 1 FROM merchant_limited_access a WHERE a.merchant_id=m.id AND a.revoked_at IS NULL) AS limited_access FROM merchants m WHERE m.status=? ORDER BY m.created_at DESC LIMIT 100"
           ).bind(status).all();
           return json({ merchants: rows.results || [] }, 200, origin);
         }
@@ -785,8 +998,10 @@ export default {
         if (request.method === "POST" && match) {
           const [, merchantId, action] = match;
           if (action === "approve") {
-            const reviews = await env.DB.prepare("SELECT review_type,status FROM merchant_review_records WHERE merchant_id=? AND review_type IN ('identity','business','bank_ownership')").bind(merchantId).all();
-            const approved = new Set((reviews.results || []).filter(x => x.status === "approved").map(x => x.review_type));
+            const reviews = await env.DB.prepare("SELECT review_type,status,created_at,id FROM merchant_review_records WHERE merchant_id=? AND review_type IN ('identity','business','bank_ownership') ORDER BY created_at DESC,id DESC").bind(merchantId).all();
+            const latest = new Map();
+            for (const review of reviews.results || []) if (!latest.has(review.review_type)) latest.set(review.review_type, review.status);
+            const approved = new Set([...latest.entries()].filter(([,reviewStatus]) => reviewStatus === "approved").map(([reviewType]) => reviewType));
             if (!["identity","business","bank_ownership"].every(x => approved.has(x))) return json({error:"Merchant approval requires approved identity, business and bank ownership reviews.",required_reviews:["identity","business","bank_ownership"]},409,origin);
           }
           const nextStatus = action === "approve" || action === "reactivate" ? "active" : "suspended";
@@ -1809,7 +2024,7 @@ export default {
 // PAYNEX 10-system API foundation (merchant-scoped; no customer-fund custody).
       const foundationExactRoutes = [
         "/api/v1/orders","/api/v1/payment-attempts","/api/v1/provider-connections",
-        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/rows","/api/v1/saas/billing","/api/v1/ledger/journals"
+        "/api/v1/routing-rules","/api/v1/reconciliation","/api/v1/reconciliation/csv","/api/v1/reconciliation/rows","/api/v1/saas/billing","/api/v1/ledger/journals"
       ];
       const foundationNestedRoute =
         /^\/api\/v1\/payment-attempts\/[0-9a-f-]{36}\/confirm-direct-upi$/i.test(url.pathname) ||
@@ -1977,7 +2192,39 @@ export default {
           const items=await env.DB.prepare("SELECT id,transaction_id,external_reference,amount_minor,currency,item_status,created_at FROM reconciliation_items WHERE batch_id=? AND merchant_id=? ORDER BY created_at ASC LIMIT 500").bind(batch.id,merchantId).all();
           return json({batch,items:items.results || []},200,origin);
         }
-        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/csv" || url.pathname === "/api/v1/reconciliation/rows")) return json({error:"Statement imports are disabled for this PAYNEX deployment. Use the no-upload merchant confirmation workflow instead."},410,origin);
+        if (request.method === "POST" && (url.pathname === "/api/v1/reconciliation/csv" || url.pathname === "/api/v1/reconciliation/rows")) {
+          const rawText=String(body.csv_text||"");
+          let rows;
+          try{rows=parseBankStatementCsv(rawText);}catch(error){return json({error:error.message||"Invalid CSV statement"},400,origin);}
+          const fileName=String(body.file_name||"statement.csv").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100);
+          const batchId=makeId();
+          const candidates=await env.DB.prepare("SELECT id,amount_minor,currency,payer_reference,provider_reference,created_at FROM transactions WHERE merchant_id=? ORDER BY created_at DESC LIMIT 5000").bind(merchantId).all();
+          const transactions=candidates.results||[];
+          const used=new Set(), items=[];
+          for(const row of rows){
+            const matches=transactions.filter(tx=>[tx.payer_reference,tx.provider_reference].some(v=>v&&String(v).toLowerCase()===row.external_reference.toLowerCase()));
+            let itemStatus="unmatched",transactionId=null;
+            if(matches.length>1)itemStatus="manual_review";
+            else if(matches.length===1){
+              const tx=matches[0],key=tx.id;
+              if(used.has(key))itemStatus="duplicate";
+              else if(Number(tx.amount_minor)!==Number(row.amount_minor)||tx.currency!==row.currency)itemStatus="amount_mismatch";
+              else if(!row.posted_at||String(tx.created_at||"").slice(0,10)!==String(row.posted_at).slice(0,10))itemStatus="manual_review";
+              else {itemStatus="matched";transactionId=tx.id;used.add(key);}
+            }
+            items.push({id:makeId(),transactionId,reference:row.external_reference,amount:Number(row.amount_minor),currency:row.currency,status:itemStatus,postedAt:row.posted_at});
+          }
+          const matched=items.filter(x=>x.status==="matched").length;
+          const unmatched=items.length-matched;
+          await env.DB.prepare("INSERT INTO reconciliation_batches (id,merchant_id,source_type,file_name,status,total_rows,matched_rows,unmatched_rows,completed_at) VALUES (?,?,'bank_statement',?,?,?,?,?,datetime('now'))")
+            .bind(batchId,merchantId,fileName,unmatched?"needs_review":"completed",items.length,matched,unmatched).run();
+          const statements=items.map(x=>env.DB.prepare("INSERT INTO reconciliation_items (id,batch_id,merchant_id,transaction_id,external_reference,amount_minor,currency,item_status,row_data_json) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(x.id,batchId,merchantId,x.transactionId,x.reference,x.amount,x.currency,x.status,JSON.stringify({posted_at:x.postedAt,source_provenance:"merchant_uploaded_csv_unverified"})));
+          if(statements.length)await env.DB.batch(statements);
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?, 'reconciliation.csv_imported','reconciliation_batch',?,?)")
+            .bind(makeId(),merchantId,batchId,JSON.stringify({file_name:fileName,total_rows:items.length,matched_rows:matched,unmatched_rows:unmatched,source_authenticated:false,auto_paid:false})).run();
+          return json({batch_id:batchId,total_rows:items.length,matched_rows:matched,unmatched_rows:unmatched,status:unmatched?"needs_review":"completed",source_authenticated:false,payments_marked_paid:0,note:"Exact matching is a reconciliation aid only. Uploaded CSV provenance is not bank-authenticated; no transaction or order was marked paid. Verify against the bank's original statement before any manual payment confirmation."},201,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/v1/saas/billing") {
           const profile=await env.DB.prepare("SELECT billing_mode,fee_basis_points,grace_days,own_business_exempt FROM saas_billing_profiles WHERE merchant_id=?").bind(merchantId).first();
           const invoices=await env.DB.prepare("SELECT id,invoice_number,period_start,period_end,currency,subtotal_minor,tax_minor,total_minor,status,due_at,issued_at,paid_at FROM saas_invoices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50").bind(merchantId).all();

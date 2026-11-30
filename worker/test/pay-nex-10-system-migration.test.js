@@ -63,7 +63,9 @@ test("merchant attestation is isolated from verified payment state and fulfilmen
   assert.match(worker, /fulfillment_triggered:false/);
   assert.doesNotMatch(worker, /UPDATE orders SET status='paid'.*merchant/i);
   assert.match(worker, /payment\.merchant_confirmed/);
-  assert.match(worker, /Statement imports are disabled for this PAYNEX deployment/);
+  assert.match(worker, /parseBankStatementCsv\(rawText\)/);
+  assert.match(worker, /source_authenticated:false/);
+  assert.match(worker, /payments_marked_paid:0/);
   assert.match(worker, /url\.pathname === "\/api\/v1\/reconciliation\/rows"/);
 });
 

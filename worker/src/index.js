@@ -774,7 +774,7 @@ export default {
           const rows=await env.DB.prepare("SELECT id,applicant_email,merchant_id,document_type,file_name,mime_type,size_bytes,sha256_hex,status,uploaded_at,reviewed_at,reviewer_email,review_note FROM merchant_kyc_documents ORDER BY uploaded_at DESC LIMIT 200").all();
           return json({documents:rows.results||[]},200,origin);
         }
-        const kycFileRoute=url.pathname.match(/^\/api\\/admin\\/kyc-documents\\/([0-9a-f-]{36})\\/file$/i);
+        const kycFileRoute=url.pathname.match(/^\/api\/admin\/kyc-documents\/([0-9a-f-]{36})\/file$/i);
         if(request.method==="GET"&&kycFileRoute){
           const row=await env.DB.prepare("SELECT file_name,mime_type,ciphertext_b64 FROM merchant_kyc_documents WHERE id=?").bind(kycFileRoute[1]).first();
           if(!row)return json({error:"KYC document not found"},404,origin);
@@ -783,7 +783,7 @@ export default {
             return new Response(Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0)),{status:200,headers:{"content-type":row.mime_type,"content-disposition":'attachment; filename="'+row.file_name.replace(/["\\\\]/g,"_")+'"',"cache-control":"no-store","x-content-type-options":"nosniff"}});
           }catch{return json({error:"KYC evidence decryption failed"},503,origin);}
         }
-        const kycReviewRoute=url.pathname.match(/^\/api\\/admin\\/kyc-documents\\/([0-9a-f-]{36})\\/review$/i);
+        const kycReviewRoute=url.pathname.match(/^\/api\/admin\/kyc-documents\/([0-9a-f-]{36})\/review$/i);
         if(request.method==="POST"&&kycReviewRoute){
           const body=await request.json().catch(()=>({}));
           const status=String(body.status||""),note=String(body.note||"").trim().slice(0,1000);

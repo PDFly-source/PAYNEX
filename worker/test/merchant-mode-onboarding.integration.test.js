@@ -29,7 +29,12 @@ test("Mode A/B/C admin review is separately authorised and audited", () => {
   assert.ok(worker.includes('url.pathname === "/api/admin/mode-onboarding/review"'));
   assert.ok(worker.includes('"merchant.mode_onboarding."+type+".reviewed"'));
   assert.ok(worker.includes("Personal UPI cannot be marked as business-owned"));
-  assert.ok(worker.includes("Mode B approval requires a configured statement source"));
+  assert.ok(worker.includes("Mode B statement ingestion is not enabled on this deployment"));
+  assert.ok(worker.includes("Approve shared Identity KYC and Business KYB"));
+  assert.ok(worker.includes("A reviewer note of at least 5 characters is required"));
+  assert.ok(worker.includes("if(merchant) await env.DB.prepare(\"UPDATE merchants SET upi_id=?"));
+  assert.ok(worker.includes("merchant_review_records (id,merchant_id,review_type,status"));
+  assert.ok(worker.includes("WHERE lower(applicant_email)=lower(?) AND merchant_id IS NULL"));
   assert.ok(worker.includes("Mode C cannot be approved until the selected provider connection is approved and active"));
 });
 
@@ -47,5 +52,9 @@ test("admin portal exposes onboarding queue and independent review controls", ()
 });
 
 test("all deploy workflows include additive onboarding migration", () => {
-  for (const workflow of workflows) assert.ok(workflow.includes("0025_merchant_mode_aware_onboarding.sql"));
+  for (const workflow of workflows) {
+    const steps = ["0022_merchant_attestation_separation.sql","0023_merchant_limited_dashboard_access.sql","0024_merchant_limited_workspace_sandbox.sql","0025_merchant_mode_aware_onboarding.sql"].map(x=>workflow.indexOf(x));
+    assert.ok(steps.every(x=>x>=0));
+    assert.deepEqual([...steps].sort((a,b)=>a-b),steps);
+  }
 });

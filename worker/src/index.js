@@ -718,9 +718,38 @@ export default {
           ).bind(status).all();
           return json({ merchants: rows.results || [] }, 200, origin);
         }
+        const merchantReviewRoute = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/reviews$/i);
+        if (request.method === "GET" && merchantReviewRoute) {
+          const rows = await env.DB.prepare("SELECT id,review_type,status,reviewer_id,evidence_ref,notes,reviewed_at,created_at FROM merchant_review_records WHERE merchant_id=? ORDER BY created_at DESC").bind(merchantReviewRoute[1]).all();
+          return json({reviews:rows.results || []},200,origin);
+        }
+        if (request.method === "POST" && merchantReviewRoute) {
+          const body = await request.json().catch(() => ({}));
+          const reviewType = String(body.review_type || "");
+          const reviewStatus = String(body.status || "pending");
+          if (!["identity","business","bank_ownership","risk"].includes(reviewType) || !["pending","approved","rejected","expired"].includes(reviewStatus)) return json({error:"Invalid review_type or status"},400,origin);
+          const merchant = await env.DB.prepare("SELECT id,upi_id,upi_account_type FROM merchants WHERE id=?").bind(merchantReviewRoute[1]).first();
+          if (!merchant) return json({error:"Merchant not found"},404,origin);
+          if (reviewType === "bank_ownership" && reviewStatus === "approved" && (merchant.upi_account_type !== "business" || !merchant.upi_id)) return json({error:"Only a configured business UPI profile can pass bank ownership review"},409,origin);
+          const id = makeId();
+          await env.DB.prepare("INSERT INTO merchant_review_records (id,merchant_id,review_type,status,reviewer_id,evidence_ref,notes,reviewed_at) VALUES (?,?,?,?,?,?,?,CASE WHEN ? IN ('approved','rejected','expired') THEN datetime('now') ELSE NULL END)")
+            .bind(id,merchant.id,reviewType,reviewStatus,adminAuth.email,String(body.evidence_ref||"").slice(0,500)||null,String(body.notes||"").slice(0,1000)||null,reviewStatus).run();
+          if (reviewType === "bank_ownership") {
+            await env.DB.prepare("UPDATE merchants SET upi_ownership_verified=CASE WHEN upi_account_type='business' AND upi_id IS NOT NULL AND ?='approved' THEN 1 ELSE 0 END WHERE id=?")
+              .bind(reviewStatus,merchant.id).run();
+          }
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,? ,?,'merchant_review.created','merchant_review',?,?)")
+            .bind(makeId(),merchant.id,adminAuth.email,id,JSON.stringify({review_type:reviewType,status:reviewStatus})).run();
+          return json({id,merchant_id:merchant.id,review_type:reviewType,status:reviewStatus},201,origin);
+        }
         const match = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/(approve|suspend|reactivate)$/i);
         if (request.method === "POST" && match) {
           const [, merchantId, action] = match;
+          if (action === "approve") {
+            const reviews = await env.DB.prepare("SELECT review_type,status FROM merchant_review_records WHERE merchant_id=? AND review_type IN ('identity','business','bank_ownership')").bind(merchantId).all();
+            const approved = new Set((reviews.results || []).filter(x => x.status === "approved").map(x => x.review_type));
+            if (!["identity","business","bank_ownership"].every(x => approved.has(x))) return json({error:"Merchant approval requires approved identity, business and bank ownership reviews.",required_reviews:["identity","business","bank_ownership"]},409,origin);
+          }
           const nextStatus = action === "approve" || action === "reactivate" ? "active" : "suspended";
           const expectedStatus = action === "approve" ? "pending" : action === "suspend" ? "active" : "suspended";
           const updated = await env.DB.prepare("UPDATE merchants SET status=? WHERE id=? AND status=?")

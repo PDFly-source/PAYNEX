@@ -657,7 +657,7 @@ export default {
         const file = form.get("file");
         const documentType = String(form.get("document_type") || "");
         if (!["identity","business","bank_ownership"].includes(documentType)) return json({error:"Invalid document_type"},400,origin);
-        if (!(file instanceof File) || file.size < 1 || file.size > 524288) return json({error:"Upload a PDF, JPEG or PNG up to 512 KB"},413,origin);
+        if (!(file instanceof File) || file.size < 1 || file.size > 262144) return json({error:"Upload a PDF, JPEG or PNG up to 256 KB"},413,origin);
         const bytes = new Uint8Array(await file.arrayBuffer());
         const mime = file.type;
         const valid = (mime==="application/pdf" && bytes[0]===0x25 && bytes[1]===0x50 && bytes[2]===0x44 && bytes[3]===0x46)

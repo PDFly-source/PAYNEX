@@ -45,6 +45,7 @@ The V2 merchant flow supports direct-to-merchant UPI intent/QR collection withou
 - `POST /api/v1/payment-attempts/{attempt_id}/confirm-direct-upi`
 - Required attestation: `merchant_attests_received_credit: true`, the merchant-visible reference, exact credited amount in minor units, currency and credit timestamp.
 - PAYNEX records `MERCHANT_CONFIRMED` in the separate `merchant_payment_confirmations` table with a unique merchant reference and one confirmation per payment attempt.
+- Direct UPI initiation remains gated to an active eligible business UPI profile with the existing ownership-verification control; this change does not bypass that eligibility gate or turn a personal UPI profile into an approved merchant collection account.
 - This attestation does **not** set a transaction to `verified`, change the order to `paid`, post a verified ledger entry, trigger fulfilment, or enqueue `payment.succeeded`.
 - `BANK_VERIFIED` remains unavailable unless a trusted authorised bank/provider evidence source is configured. Customer screenshots, customer-entered UTRs, app redirects and client callbacks are not proof.
 - V2 statement-import endpoints are disabled. This restricted flow requires no screenshot/file upload, Account Aggregator, Acquirer/PSP API, notification listener or additional bank permission.

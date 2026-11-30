@@ -237,6 +237,42 @@ async function fulfillVerifiedTransaction(env, transactionId) {
  if(claimed) await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'transaction',?,?)").bind(makeId(),row.merchant_id,"purchase.fulfilled",transactionId,JSON.stringify({offer_id:row.offer_id,kind:row.kind})).run();
  return {fulfilled:!needsReview,requires_review:needsReview,already_fulfilled:!claimed,kind:row.kind,offer_id:row.offer_id};
 }
+async function postMerchantCollectionLedger(env, transactionId, evidenceType, evidenceReferenceHash) {
+  const tx = await env.DB.prepare("SELECT id,merchant_id,amount_minor,currency,status FROM transactions WHERE id=?").bind(transactionId).first();
+  if (!tx || tx.status !== "verified") throw new Error("Only verified merchant transactions can be posted to the ledger");
+  const journal = buildMerchantCollectionJournal({
+    transactionId: tx.id, merchantId: tx.merchant_id, amountMinor: Number(tx.amount_minor),
+    currency: tx.currency, evidenceType, evidenceReferenceHash
+  });
+  const existing = await env.DB.prepare("SELECT id,total_minor,currency,merchant_id FROM ledger_journals WHERE transaction_id=?").bind(tx.id).first();
+  const journalId = existing?.id || makeId();
+  if (existing && (existing.merchant_id !== tx.merchant_id || Number(existing.total_minor) !== Number(tx.amount_minor) || existing.currency !== tx.currency)) throw new Error("Existing ledger journal does not match the verified transaction");
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_accounts (merchant_id,account_code,account_name,account_type,currency) VALUES (?, 'merchant_bank_cash','Merchant bank / UPI account (external)', 'asset', ?)").bind(tx.merchant_id,tx.currency),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_accounts (merchant_id,account_code,account_name,account_type,currency) VALUES (?, 'merchant_collection_clearing','Merchant collection clearing','liability',?)").bind(tx.merchant_id,tx.currency),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_journals (id,merchant_id,transaction_id,source,evidence_type,evidence_reference_hash,currency,total_minor) VALUES (?,?,?,?,?,?,?,?)").bind(journalId,tx.merchant_id,tx.id,journal.source,journal.evidenceType,journal.evidenceReferenceHash,journal.currency,journal.amountMinor)
+  ]);
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_entries (id,journal_id,merchant_id,account_code,currency,side,amount_minor) VALUES (?,?,?,'merchant_bank_cash',?,'debit',?)").bind(makeId(),journalId,tx.merchant_id,tx.currency,tx.amount_minor),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger_entries (id,journal_id,merchant_id,account_code,currency,side,amount_minor) VALUES (?,?,?,'merchant_collection_clearing',?,'credit',?)").bind(makeId(),journalId,tx.merchant_id,tx.currency,tx.amount_minor)
+  ]);
+  const rows = await env.DB.prepare("SELECT account_code,side,amount_minor FROM ledger_entries WHERE journal_id=? AND merchant_id=? ORDER BY account_code").bind(journalId,tx.merchant_id).all();
+  if (!isBalancedJournal(rows.results || []) || (rows.results || []).length !== 2 || (rows.results || []).some(row => Number(row.amount_minor) !== Number(tx.amount_minor))) throw new Error("Ledger journal is incomplete or unbalanced");
+  return { journal_id: journalId, posted: true, already_posted: Boolean(existing), total_minor: Number(tx.amount_minor), currency: tx.currency };
+}
+async function runLedgerRepair(env) {
+  const rows = await env.DB.prepare("SELECT t.id,t.verification_source,v.evidence_hash FROM transactions t JOIN verification_attempts v ON v.transaction_id=t.id AND v.outcome='verified' AND v.evidence_hash IS NOT NULL WHERE t.status='verified' AND NOT EXISTS (SELECT 1 FROM ledger_journals j WHERE j.transaction_id=t.id) ORDER BY t.verified_at ASC LIMIT 50").all();
+  let posted = 0, failed = 0;
+  for (const row of rows.results || []) {
+    try { await postMerchantCollectionLedger(env,row.id,row.verification_source || "verified_provider_evidence",row.evidence_hash); posted++; }
+    catch (error) {
+      failed++;
+      await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,merchant_id,'system','ledger.posting_retry_failed','transaction',?,? FROM transactions WHERE id=?")
+        .bind(makeId(),row.id,JSON.stringify({reason:String(error?.message || "ledger_post_failed").slice(0,180)}),row.id).run();
+    }
+  }
+  return { checked: rows.results?.length || 0, posted, failed };
+}
 async function deliverWebhookBatch(env) {
   const maxAttempts = 8;
   const batch = await env.DB.prepare(
@@ -1985,7 +2021,7 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env)];
+    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env),runLedgerRepair(env)];
     if(controller.cron==="0 2 1 * *"){
       const now=new Date();
       const firstThisMonth=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));

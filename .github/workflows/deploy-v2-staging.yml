@@ -2,7 +2,7 @@ name: Deploy PAYNEX V2 staging (integration branch)
 
 on:
   push:
-    branches: [integration/paynex-v2-auth-safe-20261130, feat/direct-upi-merchant-confirmation-engine-20261130]
+    branches: [integration/paynex-v2-auth-safe-20261130, feat/direct-upi-merchant-confirmation-engine-20261130, feat/oxigendev-limited-merchant-access]
     paths:
       - "worker/**"
       - "dashboard/**"

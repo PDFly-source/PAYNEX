@@ -587,12 +587,6 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   catch(e){powerError("powerReconError",e.message);}
  }
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
- async function connect(){
-  apiKey=$("apiKey").value.trim();
-  if(!apiKey){error("loginError","Enter your merchant API key.");return}
-  $("connect").disabled=true;$("connect").textContent="Connecting…";error("loginError","");
-  try{await api("/api/v1/summary");$("login").classList.add("hidden");$("app").classList.remove("hidden");$("logout").disabled=false;$("apiKey").value="";await load();await refreshPowerSuite();}
-  catch(e){apiKey="";error("loginError",e.message)}
  function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
  async function loadCheckoutPreferences(){
   try{

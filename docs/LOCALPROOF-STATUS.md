@@ -1,38 +1,47 @@
 # PAYNEX LocalProof — implementation status and safe rollout
 
-**Backend implementation in review; Android companion app/APK is not yet implemented.**
+**Status: backend and initial Android companion source implemented on a feature branch; CI APK build and physical-device validation are pending. No production release has been made.**
 
-## Implemented on feature branch
+## Implemented on the feature branch
 
-- Merchant-authenticated device enrollment stores a public-only P-256 JWK. The private key must remain on the Android device.
-- Device events require ECDSA signatures over `timestamp.nonce.raw_request_body`, a five-minute clock window, per-device nonce uniqueness, event UUID uniqueness, and active-device status.
-- Merchant-scoped device listing and revocation.
-- Event ingestion accepts only parsed metadata (source package, parser version, amount, currency, observed timestamp, optional UTR); raw notification text is rejected.
-- UTRs and full payloads are hashed before persistence. The event endpoint returns `OBSERVED_UNVERIFIED`, `bank_verified:false`, `payment_marked_paid:false`, and `fulfilment_triggered:false`.
-- D1 migration `0028_localproof_device_observation.sql` is idempotent and adds indexes for merchant/status, observation chronology and nonce expiry.
+- Merchant-authenticated device enrollment, listing and revocation.
+- Public-only P-256 JWK registration; the Android private signing key is generated and retained by Android Keystore.
+- ECDSA signed event requests over `timestamp.nonce.raw_request_body`, with five-minute request freshness, one-time per-device nonce storage, event UUID uniqueness and revoked-device checks.
+- Strict payload allowlist; full notification body/text is never sent. The server stores only parsed amount, currency, source package, parser version, observed time, UTR hash and canonical payload hash.
+- Merchant dashboard panel to list paired devices, view recent observations and revoke a device.
+- Android companion with explicit consent checkbox, package allowlist, local-only notification parsing, HTTPS-only Worker URL, encrypted API-key storage using Android Keystore and revoke control.
+- Idempotent D1 migration 0028 and schema snapshot; staging/production workflow wiring and Android debug-APK CI workflow.
+- Initial Worker route tests and syntax checks.
 
-## Security and authority boundary
+## Trust and payment authority boundary
 
-Android notification/SMS content is a device observation, not authenticated bank-to-server confirmation. Notifications may be delayed, missing, duplicated, modified or spoofed. LocalProof must never set a payment to paid, transition an order, post a verified ledger entry, activate a subscription or trigger fulfilment.
+Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank confirmation. The feature must never set payment/order status to paid, post a verified ledger journal, emit `payment.succeeded`, activate subscriptions, or trigger fulfilment. Notifications may be delayed, missing, duplicated, modified or spoofed. Only an authorised provider's authenticated server-to-server webhook or status API can establish provider-verified payment.
 
-The Android app must request notification-listener access only after clear disclosure and explicit user action. Parse the minimum fields locally; never upload full notification bodies, inbox history, contacts or unrelated app content. Keep device credentials out of the APK; use a hardware-backed Android Keystore key where supported and provide revoke/disconnect controls.
+## Android privacy and operation
 
-## Not yet implemented / required before real-device rollout
+- Notification-listener permission is requested only after the user checks an explicit disclosure/consent checkbox and opens Android Settings.
+- The user must manually allowlist exact app package names. No SMS inbox permission is requested.
+- Notification text is parsed locally and discarded; only allowlisted structured metadata is uploaded.
+- The private signing key is non-exportable in Android Keystore. The merchant API key is encrypted at rest with an Android Keystore AES-GCM key.
+- Revoke the device in the app/dashboard to invalidate its server identity. Disable notification access in Android Settings to stop the OS listener as well.
+- Notification formats vary by bank, UPI app, language and OS version; unsupported formats are ignored.
 
-- Android project, notification-listener UI and Android Keystore P-256 key generation/signing.
-- Pairing UI to call the merchant-authenticated enrollment API.
-- Android event queue, retry/backoff and event delivery.
-- Physical-device tests across supported UPI/bank notification formats and Android 16.
-- CI debug APK build and private artifact distribution.
-- End-to-end tests for cross-merchant isolation, replay, stale signatures, revoked devices, duplicate event IDs and proof that no payment/order/ledger/fulfilment state changes.
-- Production migration and Worker deployment after PR review and explicit release approval.
+## Remaining release gates
 
-## API contract (feature branch)
+- [ ] GitHub Actions Worker suite and Android debug APK build both pass on the current PR head.
+- [ ] Physical-device tests on the user's Android 16 device, including permission, pairing, signature, notification parsing, revocation and network loss.
+- [ ] Adversarial integration tests for replay, stale signature, revoked device, cross-merchant access and no payment-state mutation.
+- [ ] APK artifact reviewed and privately installed; no release signing key committed.
+- [ ] Production migration/Worker rollout separately approved and guarded.
 
-- `POST /api/v1/localproof/devices` — merchant-authenticated public-key enrollment.
-- `GET /api/v1/localproof/devices` — merchant's device list.
-- `DELETE /api/v1/localproof/devices/{deviceId}` — revoke own device.
-- `POST /api/v1/localproof/events` — signed device event; device-authenticated.
-- `GET /api/v1/localproof/events` — merchant's observations.
+## API
 
-Do not describe LocalProof as a bank integration or payment verification gateway. Authoritative payment verification remains an approved provider's signed webhook or authenticated server-side status API.
+- `POST /api/v1/localproof/devices` — merchant API key/session authenticated enrollment.
+- `GET /api/v1/localproof/devices` — merchant-scoped device list.
+- `DELETE /api/v1/localproof/devices/{deviceId}` — merchant-scoped revocation.
+- `POST /api/v1/localproof/events` — signed device observation ingestion.
+- `GET /api/v1/localproof/events` — merchant-scoped observations.
+
+## Current user-facing truth
+
+This feature is not yet deployed to the live Worker. The Android source is on a draft PR; the APK is not available until the CI artifact build passes. It is not a payment gateway or a bank feed. Real payment verification continues to require an authorised provider's server-side confirmation.

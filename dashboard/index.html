@@ -109,6 +109,12 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <label for="limitedStoreEmail">Support email</label><input class="field" id="limitedStoreEmail" type="email" maxlength="254" style="width:100%">
   <button class="btn primary" id="saveLimitedStore" type="button">Save draft</button><div class="error" id="limitedStoreError"></div>
  </div>
+ <div class="card section" id="limitedApiKeys">
+  <h3>Sandbox API keys</h3><p>Create a <code>pn_test_</code> key for LocalProof and development integrations. It is isolated from live credentials and cannot initiate live collection.</p>
+  <div class="filters"><input class="field" id="limitedApiKeyLabel" maxlength="80" placeholder="Key label (e.g. LocalProof Android)"><button class="btn primary" id="createLimitedSandboxKey" type="button">Generate sandbox key</button></div>
+  <div class="notice">The full key is shown only once. Copy it now and store it securely. Never paste it into public code or screenshots.</div>
+  <div id="limitedSandboxKeyResult" class="hidden"></div><div class="error" id="limitedApiKeyError"></div><div id="limitedApiKeyRows" style="margin-top:12px"></div>
+ </div>
  <div class="card section"><h3>Sandbox payment simulator</h3><p>Choose a payment rail and a simulated outcome. These records are test-only and never change live transactions or orders.</p>
   <div class="filters"><input class="field" id="sandboxReference" placeholder="Test reference e.g. OXI-TEST-001"><input class="field" id="sandboxAmount" type="number" min="0.01" step="0.01" placeholder="Amount (₹)"></div>
   <div class="filters" style="margin-top:9px"><select class="field" id="sandboxMethod"><option value="upi_qr">UPI QR</option><option value="upi_intent">UPI Intent</option><option value="card">Card</option><option value="netbanking">Net Banking</option><option value="wallet">Wallet</option></select><select class="field" id="sandboxOutcome"><option value="pending">Pending</option><option value="success_simulated">Simulate success</option><option value="failed_simulated">Simulate failure</option></select><button class="btn primary" id="createSandboxCheckout" type="button">Create test checkout</button></div>
@@ -828,7 +834,23 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   $("limitedStoreName").value=store.display_name||profile.merchant?.business_name||"";
   $("limitedStoreDescription").value=store.description||"";
   $("limitedStoreEmail").value=store.support_email||profile.merchant?.email||"";
+  await loadLimitedApiKeys();
   await loadLimitedSandbox();
+ }
+ async function loadLimitedApiKeys(){
+  try{const data=await api("/api/v1/limited/api-keys");const rows=data.api_keys||[];
+   $("limitedApiKeyRows").innerHTML=rows.length?rows.map(k=>'<div class="currency-row"><div><strong>'+esc(k.label)+'</strong><br><small class="muted">Created '+esc(k.created_at)+' · Last used '+esc(k.last_used_at||"Never")+'</small></div><button class="btn" data-revoke-sandbox-key="'+esc(k.id)+'">Revoke</button></div>').join(""):'<div class="empty">No active sandbox keys.</div>';
+   $("limitedApiKeyRows").querySelectorAll("[data-revoke-sandbox-key]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Revoke this sandbox key? Integrations using it will stop working."))return;b.disabled=true;try{await api("/api/v1/limited/api-keys/"+encodeURIComponent(b.dataset.revokeSandboxKey)+"/revoke",{method:"POST"});await loadLimitedApiKeys();}catch(e){error("limitedApiKeyError",e.message);b.disabled=false;}}));
+  }catch(e){error("limitedApiKeyError",e.message)}
+ }
+ async function createLimitedSandboxKey(){
+  const button=$("createLimitedSandboxKey");button.disabled=true;$("limitedApiKeyError").textContent="";$("limitedSandboxKeyResult").classList.add("hidden");
+  try{const data=await api("/api/v1/limited/api-keys",{method:"POST",body:JSON.stringify({label:$("limitedApiKeyLabel").value.trim()||"LocalProof sandbox"})});
+   $("limitedSandboxKeyResult").innerHTML='<strong>Copy this key now — it will not be shown again.</strong><div class="currency-row"><code style="overflow-wrap:anywhere">'+esc(data.api_key)+'</code><button class="btn" id="copyLimitedSandboxKey" type="button">Copy key</button></div><small class="muted">Sandbox only · Live access: disabled</small>';
+   $("limitedSandboxKeyResult").classList.remove("hidden");
+   $("copyLimitedSandboxKey").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(data.api_key);$("copyLimitedSandboxKey").textContent="Copied";}catch{$("copyLimitedSandboxKey").textContent="Select and copy";}});
+   $("limitedApiKeyLabel").value="";await loadLimitedApiKeys();
+  }catch(e){error("limitedApiKeyError",e.message)}finally{button.disabled=false;}
  }
  async function loadLimitedSandbox(){
   try{const data=await api("/api/v1/limited/sandbox-checkouts");const rows=data.checkouts||[];
@@ -870,6 +892,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    error("loginError","Could not verify your PAYNEX session. Please refresh and try again.");
   }
  }
+ $("createLimitedSandboxKey").addEventListener("click",createLimitedSandboxKey);
  void loadAuthCapabilities();
  $("openFullOnboarding").addEventListener("click",async()=>{$("limitedWorkspace").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();}); $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
  $("saveModeOnboarding").addEventListener("click",saveModeOnboarding);

@@ -81,3 +81,30 @@ test("valid signed LocalProof event is observation-only and cannot change paymen
   assert.equal(data.fulfilment_triggered,false);
   assert.equal(statements.some(x=>/UPDATE\\s+(payment_attempts|orders|transactions)|INSERT\\s+INTO\\s+ledger/i.test(x.sql)),false);
 });
+
+test("LocalProof rejects an invalid device signature without writing an observation", async () => {
+  const pair=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+  const jwk=await crypto.subtle.exportKey("jwk",pair.publicKey);
+  const deviceId="123e4567-e89b-42d3-a456-426614174000";
+  const body=JSON.stringify({event_uuid:"123e4567-e89b-42d3-a456-426614174002",source_package:"com.example.upi",parser_version:"1",amount_minor:100,currency:"INR",direction:"credit",observed_at:new Date().toISOString()});
+  let writes=0;
+  const db={prepare(sql){return {bind(){return this;},async first(){return {id:deviceId,merchant_id:"merchant-A",public_key_jwk:JSON.stringify(jwk),status:"active"};}};},async batch(){writes++;return [];}};
+  const request=new Request("https://paynex.example/api/v1/localproof/events",{method:"POST",headers:{
+    "x-localproof-device":deviceId,"x-localproof-timestamp":String(Date.now()),
+    "x-localproof-nonce":"0123456789abcdef0123456789abcdef",
+    "x-localproof-signature":Buffer.alloc(64).toString("base64url")
+  },body});
+  const result=await handleLocalProofRequest(request,{DB:db},"*",async()=>null,json);
+  assert.equal(result.status,401);
+  assert.equal(writes,0);
+});
+
+test("LocalProof event reads remain scoped to the authenticated merchant", async () => {
+  let boundMerchant=null;
+  const db={prepare(){return {bind(id,limit){boundMerchant=id;return this;},async all(){return {results:[]};}};}};
+  const request=new Request("https://paynex.example/api/v1/localproof/events?limit=20");
+  const result=await handleLocalProofRequest(request,{DB:db},"*",async()=> "merchant-A",json);
+  assert.equal(result.status,200);
+  assert.equal(boundMerchant,"merchant-A");
+  assert.deepEqual((await result.json()).observations,[]);
+});

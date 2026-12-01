@@ -761,10 +761,11 @@ export default {
       if (url.pathname === "/api/v1/sandbox/checkouts" && request.method === "POST") {
         const sandboxMerchant=await authenticateSandboxApiKey(request,env);
         if(!sandboxMerchant)return json({error:"A valid, active pn_test_ sandbox key is required"},401,origin);
-        const reference=String(body.merchant_reference||"").trim().slice(0,100);
-        const amount=Number(body.amount_minor);
-        const method=String(body.payment_method||"");
-        const outcome=String(body.simulated_outcome||"pending");
+        const sandboxBody=await request.json().catch(()=>({}));
+        const reference=String(sandboxBody.merchant_reference||"").trim().slice(0,100);
+        const amount=Number(sandboxBody.amount_minor);
+        const method=String(sandboxBody.payment_method||"");
+        const outcome=String(sandboxBody.simulated_outcome||"pending");
         if(!reference||!Number.isSafeInteger(amount)||amount<1||amount>100000000||!["upi_qr","upi_intent","card","netbanking","wallet"].includes(method)||!["pending","success_simulated","failed_simulated"].includes(outcome))return json({error:"Invalid sandbox checkout payload"},400,origin);
         const id=makeId();
         try {
@@ -791,7 +792,7 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'merchant','sandbox.api_key.created','sandbox_api_key',?,?)").bind(makeId(),merchant.id,id,JSON.stringify({label,prefix:"pn_test_"})).run();
           return json({id,api_key:key,prefix:"pn_test_",environment:"sandbox",shown_once:true,live_access:false},201,origin);
         }
-        const sandboxKeyRevoke=url.pathname.match(/^\\/api\\/v1\\/limited\\/api-keys\\/([A-Za-z0-9-]+)\\/revoke$/);
+        const sandboxKeyRevoke=url.pathname.match(new RegExp("^/api/v1/limited/api-keys/([A-Za-z0-9-]+)/revoke$"));
         if (request.method === "POST" && sandboxKeyRevoke) {
           const keyId=sandboxKeyRevoke[1];
           const result=await env.DB.prepare("UPDATE sandbox_api_keys SET revoked_at=datetime('now') WHERE id=? AND merchant_id=? AND revoked_at IS NULL").bind(keyId,merchant.id).run();

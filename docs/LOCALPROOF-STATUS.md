@@ -4,6 +4,8 @@
 
 ## Implemented on main and isolated staging
 
+Android companion source is maintained in `android/`; the CI-built debug APK is available from the current main workflow artifact.
+
 - Merchant-authenticated device enrollment, listing and revocation.
 - Public-only P-256 JWK registration; the Android private signing key is generated and retained by Android Keystore.
 - ECDSA signed event requests over `timestamp.nonce.raw_request_body`, with five-minute request freshness, one-time per-device nonce storage, event UUID uniqueness and revoked-device checks.

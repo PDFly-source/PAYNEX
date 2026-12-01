@@ -746,6 +746,29 @@ export default {
       if (url.pathname.startsWith("/api/v1/limited/")) {
         const merchant = await authenticateLimitedMerchant(request,env);
         if (!merchant) return json({error:"A verified account with an active limited-access grant is required"},401,origin);
+        if (request.method === "GET" && url.pathname === "/api/v1/limited/api-keys") {
+          const rows = await env.DB.prepare("SELECT id,label,last_used_at,created_at FROM sandbox_api_keys WHERE merchant_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 25").bind(merchant.id).all();
+          return json({environment:"sandbox",api_keys:rows.results||[],prefix:"pn_test_",live_access:false},200,origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/v1/limited/api-keys") {
+          const label=String(body.label||"LocalProof sandbox").trim().slice(0,80) || "LocalProof sandbox";
+          const count=await env.DB.prepare("SELECT COUNT(*) AS total FROM sandbox_api_keys WHERE merchant_id=? AND revoked_at IS NULL").bind(merchant.id).first();
+          if(Number(count?.total||0)>=5) return json({error:"Maximum 5 active sandbox keys. Revoke an unused key first."},409,origin);
+          const bytes=crypto.getRandomValues(new Uint8Array(32));
+          const key="pn_test_"+btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
+          const id=makeId();
+          await env.DB.prepare("INSERT INTO sandbox_api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,?)").bind(id,merchant.id,await sha256(key),label).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'merchant','sandbox.api_key.created','sandbox_api_key',?,?)").bind(makeId(),merchant.id,id,JSON.stringify({label,prefix:"pn_test_"})).run();
+          return json({id,api_key:key,prefix:"pn_test_",environment:"sandbox",shown_once:true,live_access:false},201,origin);
+        }
+        const sandboxKeyRevoke=url.pathname.match(/^\\/api\\/v1\\/limited\\/api-keys\\/([A-Za-z0-9-]+)\\/revoke$/);
+        if (request.method === "POST" && sandboxKeyRevoke) {
+          const keyId=sandboxKeyRevoke[1];
+          const result=await env.DB.prepare("UPDATE sandbox_api_keys SET revoked_at=datetime('now') WHERE id=? AND merchant_id=? AND revoked_at IS NULL").bind(keyId,merchant.id).run();
+          if(!result.meta?.changes) return json({error:"Active sandbox API key not found"},404,origin);
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) VALUES (?,?,'merchant','sandbox.api_key.revoked','sandbox_api_key',?)").bind(makeId(),merchant.id,keyId).run();
+          return json({revoked:true,id:keyId},200,origin);
+        }
         if (request.method === "GET" && url.pathname === "/api/v1/limited/profile") {
           const workspace = await env.DB.prepare("SELECT display_name,description,support_email,updated_at FROM merchant_limited_workspace WHERE merchant_id=?").bind(merchant.id).first();
           const sandbox = await env.DB.prepare("SELECT id,merchant_reference,amount_minor,currency,payment_method,simulated_outcome,created_at FROM merchant_sandbox_checkouts WHERE merchant_id=? ORDER BY created_at DESC LIMIT 20").bind(merchant.id).all();

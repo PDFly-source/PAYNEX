@@ -12,6 +12,7 @@ class LocalProofNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if(sbn==null) return
         val prefs=getSharedPreferences("localproof",MODE_PRIVATE)
+        if(!prefs.getBoolean("consent",false)) return
         val deviceId=prefs.getString("device_id","").orEmpty()
         val base=prefs.getString("base","").orEmpty()
         val allow=prefs.getString("packages","").orEmpty().split(',').map{it.trim()}.filter{it.isNotBlank()}.toSet()

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS localproof_observations (
   source_package TEXT NOT NULL,
   parser_version TEXT NOT NULL,
   amount_minor INTEGER CHECK(amount_minor IS NULL OR amount_minor > 0),
+  direction TEXT NOT NULL DEFAULT 'unknown' CHECK(direction IN ('credit','debit','unknown')),
   currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency='INR'),
   observed_at TEXT NOT NULL,
   utr_hash TEXT,

@@ -16,7 +16,7 @@ class MainActivity : Activity() {
  private val defaultBase="https://paynex-api.sbn50088.workers.dev"
  private val prefs by lazy { getSharedPreferences("paynex_owner",MODE_PRIVATE) }
  private lateinit var root:LinearLayout; private lateinit var content:LinearLayout
- private lateinit var base:EditText; private lateinit var key:EditText
+ private lateinit var base:EditText; private lateinit var key:EditText; private lateinit var upi:EditText
  private var current="Overview"; private var summary=JSONObject()
  private val bg=Color.rgb(7,15,30); private val panel=Color.rgb(17,31,53); private val fg=Color.rgb(238,245,255); private val muted=Color.rgb(151,170,194); private val lime=Color.rgb(184,244,119)
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);login()}
@@ -32,14 +32,15 @@ class MainActivity : Activity() {
   root.addView(txt("Merchant API keys provide merchant-scoped tools. Admin and cross-merchant actions require the secure PAYNEX owner/admin session.",13f,muted))
   base=input("PAYNEX Worker HTTPS URL",prefs.getString("base",defaultBase)!!)
   key=input("Active API key",SecureStore.decrypt(prefs.getString("key_enc","")),true)
-  root.addView(base);root.addView(key);root.addView(btn("Connect securely"){connect()})
+  upi=input("Receiving UPI ID",prefs.getString("upi_id","kr69@ptyes")!!)
+  root.addView(base);root.addView(key);root.addView(upi);root.addView(btn("Connect securely"){connect()})
   root.addView(txt("API keys are encrypted locally with Android Keystore. Never share a live key.",11f,muted))
   setContentView(root)
  }
  private fun connect(){
   val b=base.text.toString().trim();val k=key.text.toString().trim()
   if(!b.startsWith("https://")||k.isBlank()){toast("HTTPS URL and API key required");return}
-  prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k)).apply()
+  prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k)).putString("upi_id",upi.text.toString().trim()).apply()
   thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k);runOnUiThread{summary=s;workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
  }
  private fun workspace(){
@@ -72,7 +73,8 @@ class MainActivity : Activity() {
   val amount=input("Amount in INR");val note=input("Payment description");content.addView(amount);content.addView(note)
   content.addView(btn("Generate UPI QR + open UPI app"){
    val v=amount.text.toString().toDoubleOrNull();if(v==null||v<=0){toast("Enter valid amount");return@btn}
-   val uri="upi://pay?pa=kr69@ptyes&pn=PAYNEX&am="+String.format(java.util.Locale.US,"%.2f",v)+"&cu=INR&tn="+Uri.encode(note.text.toString())
+   val receivingUpi=prefs.getString("upi_id","kr69@ptyes")!!.trim();if(!receivingUpi.contains("@")){toast("Enter a valid receiving UPI ID");return@btn}
+   val uri="upi://pay?pa="+Uri.encode(receivingUpi)+"&pn=PAYNEX&am="+String.format(java.util.Locale.US,"%.2f",v)+"&cu=INR&tn="+Uri.encode(note.text.toString())
    qr(uri);val i=Intent(Intent.ACTION_VIEW,Uri.parse(uri));if(i.resolveActivity(packageManager)!=null)startActivity(i)else toast("No UPI app found; scan the QR")
   })
   val title=input("Payment link title");val price=input("Payment link amount INR");content.addView(txt("Hosted payment link",15f,fg,true));content.addView(title);content.addView(price)
@@ -81,7 +83,7 @@ class MainActivity : Activity() {
    thread{try{val out=PaynexApi.request(baseUrl(),"/api/v1/payment-links","POST",apiKey(),JSONObject().put("title",title.text.toString()).put("amount_minor",(v*100).toLong()).put("currency","INR"));runOnUiThread{card("LINK CREATED",out.toString())}}catch(e:Exception){runOnUiThread{toast(e.message?:"Create failed")}}}
   })
  }
- private fun qr(value:String){try{val m=MultiFormatWriter().encode(value,BarcodeFormat.QR_CODE,d(240),d(240));val bmp=Bitmap.createBitmap(m.width,m.height,Bitmap.Config.ARGB_8888);for(x in 0 until m.width)for(y in 0 until m.height)bmp.setPixel(x,y,if(m[x,y])Color.BLACK else Color.WHITE);content.addView(ImageView(this).apply{setImageBitmap(bmp);setPadding(d(10),d(10),d(10),d(10));setBackgroundColor(Color.WHITE)},LinearLayout.LayoutParams(d(260),d(260)));content.addView(txt("UPI ID: kr69@ptyes • Pending until independently verified",12f,muted))}catch(e:Exception){toast("QR error: "+e.message)}}
+ private fun qr(value:String){try{val m=MultiFormatWriter().encode(value,BarcodeFormat.QR_CODE,d(240),d(240));val bmp=Bitmap.createBitmap(m.width,m.height,Bitmap.Config.ARGB_8888);for(x in 0 until m.width)for(y in 0 until m.height)bmp.setPixel(x,y,if(m[x,y])Color.BLACK else Color.WHITE);content.addView(ImageView(this).apply{setImageBitmap(bmp);setPadding(d(10),d(10),d(10),d(10));setBackgroundColor(Color.WHITE)},LinearLayout.LayoutParams(d(260),d(260)));content.addView(txt("UPI ID: "+(prefs.getString("upi_id","kr69@ptyes")?:"")+" • Pending until independently verified",12f,muted))}catch(e:Exception){toast("QR error: "+e.message)}}
  private fun load(path:String){val wait=txt("Loading…",12f,muted);content.addView(wait);thread{try{val out=PaynexApi.request(baseUrl(),path,key=apiKey());runOnUiThread{content.removeView(wait);content.addView(txt(out.toString(2),12f,fg))}}catch(e:Exception){runOnUiThread{content.removeView(wait);card("UNAVAILABLE",e.message?:"Endpoint not available")}}}}
  private fun keys(){card("API KEY SECURITY","New keys are shown once. Existing plaintext keys cannot be recovered.");val l=input("Key label");content.addView(l);content.addView(btn("Create API key"){thread{try{val o=PaynexApi.request(baseUrl(),"/api/v1/api-keys","POST",apiKey(),JSONObject().put("label",l.text.toString().ifBlank{"Native Owner App"}));runOnUiThread{card("COPY AND STORE THIS KEY NOW",o.toString(2))}}catch(e:Exception){runOnUiThread{toast(e.message?:"Key creation failed")}}}});action("List and revoke keys","Key metadata and revocation"){load("/api/v1/api-keys")};action("Sandbox keys","Limited-access pn_test_ keys"){load("/api/v1/limited/api-keys")}}
  private fun baseUrl()=prefs.getString("base",defaultBase)!!

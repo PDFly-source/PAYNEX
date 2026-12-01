@@ -22,6 +22,9 @@ test("pending merchant archive fails closed when live access or payment assets e
   assert.match(route, /UPDATE merchants SET status='suspended' WHERE id=\? AND status='pending'/);
   assert.match(route, /merchant\.pending_archived/);
   assert.match(route, /preserved_history:true/);
+  assert.match(route, /env\.DB\.batch\(\[/);
+  assert.match(route, /WHERE changes\(\)=1/);
+  assert.match(route, /adminAuth\.email/);
 });
 
 test("admin dashboard exposes archive action only in pending queue and preserves archived history", () => {

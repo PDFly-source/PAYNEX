@@ -167,6 +167,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   <a class="nav" href="#merchantSubscriptions" data-merchant-nav="merchantSubscriptions"><span>↻</span>Subscriptions</a>
   <a class="nav" href="./v2-payments.html"><span>◇</span>PAYNEX V2 Payments</a>
   <a class="nav" href="#paynexPowerSuite" data-merchant-nav="paynexPowerSuite"><span>⚡</span>V2 Power Suite</a>
+  <a class="nav" href="#merchantLocalProof" data-merchant-nav="merchantLocalProof"><span>⌁</span>LocalProof devices</a>
   <a class="nav" href="#merchantReports" data-merchant-nav="merchantReports"><span>⌁</span>Reports & analytics</a>
   <a class="nav" href="#merchantSettings" data-merchant-nav="merchantSettings"><span>⚙</span>Settings & security</a>
   <a class="nav" href="#merchantWebhooks" data-merchant-nav="merchantWebhooks"><span>↗</span>Webhooks</a>
@@ -354,6 +355,16 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
    <div class="notice">These invoices are separate software/service fees. They do not reduce your customer payment settlement. If an invoice is open, use the payment instructions provided separately by PAYNEX support; status changes only after the admin verifies the external payment reference.</div>
    <div class="card" id="merchantBillingInvoices"><div class="empty">Connect to load invoices.</div></div>
   </section>
+  <section class="section" id="merchantLocalProof">
+   <div class="section-head"><h2>LocalProof · Device observations</h2><button class="btn" id="refreshLocalProof" type="button">↻ Refresh devices</button></div>
+   <p class="muted">Connect the optional Android companion using an active merchant API key. Notifications are parsed locally and arrive here as unverified reconciliation hints only. They never mark payments paid or trigger fulfilment.</p>
+   <div class="analytics-grid">
+    <article class="card"><div class="metric-label">Paired devices</div><div id="localProofDevices" class="currency-list"><div class="empty">Load devices to view pairing status.</div></div></article>
+    <article class="card"><div class="metric-label">Recent device observations</div><div id="localProofObservations" class="currency-list"><div class="empty">No device observations loaded.</div></div></article>
+   </div>
+   <div class="notice" style="margin-top:12px"><strong>Trust boundary</strong><p class="muted">A phone notification is not bank-to-server evidence. Verify the credit in your receiving bank/UPI app or through an authorised provider before fulfilling any order.</p></div>
+   <div class="error" id="localProofError"></div>
+  </section>
   <section class="section" id="merchantReports">
    <div class="section-head"><h2>Financial analytics</h2><span class="muted">Date range follows filters above</span></div>
    <div class="analytics-grid">
@@ -382,6 +393,15 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
   const data=await res.json().catch(()=>({error:"Invalid server response"}));
   if(!res.ok) throw new Error(data.error||("Request failed ("+res.status+")"));
   return data;
+ }
+ async function loadLocalProof(){
+  error("localProofError","");
+  try{
+   const [devices,events]=await Promise.all([api("/api/v1/localproof/devices"),api("/api/v1/localproof/events?limit=30")]);
+   $("localProofDevices").innerHTML=(devices.devices||[]).length?(devices.devices||[]).map(d=>'<div class="currency-row"><div><strong>'+esc(d.label||"Android device")+'</strong><br><small class="muted">'+esc(d.id)+' · '+esc(d.last_seen_at||"Not seen yet")+'</small></div><div><span class="status '+(d.status==="active"?"verified":"pending")+'">'+esc(d.status)+'</span>'+(d.status==="active"?' <button class="btn" data-localproof-revoke="'+esc(d.id)+'">Revoke</button>':'')+'</div></div>').join(""):'<div class="empty">No paired devices. Enroll from the LocalProof Android app.</div>';
+   $("localProofObservations").innerHTML=(events.observations||[]).length?(events.observations||[]).map(o=>'<div class="currency-row"><div><strong>'+esc(o.source_package)+'</strong><br><small class="muted">'+esc(o.observed_at)+' · '+(o.amount_minor==null?"Amount unavailable":money(o.amount_minor,o.currency))+' · '+esc(o.direction||"unknown")+'</small></div><span class="status pending">OBSERVED · UNVERIFIED</span></div>').join(""):'<div class="empty">No notification observations received yet.</div>';
+   $("localProofDevices").querySelectorAll("[data-localproof-revoke]").forEach(button=>button.addEventListener("click",async()=>{if(!confirm("Revoke this device? It will no longer be able to submit observations."))return;button.disabled=true;try{await api("/api/v1/localproof/devices/"+encodeURIComponent(button.dataset.localproofRevoke),{method:"DELETE"});await loadLocalProof()}catch(e){error("localProofError",e.message);button.disabled=false}}));
+  }catch(e){error("localProofError",e.message)}
  }
  function error(el,msg){$(el).textContent=msg;$(el).style.display=msg?"block":"none"}
  async function load(){
@@ -854,6 +874,8 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  $("openFullOnboarding").addEventListener("click",async()=>{$("limitedWorkspace").classList.add("hidden");$("onboarding").classList.remove("hidden");await loadMyApplications();await loadModeOnboarding();}); $("saveLimitedStore").addEventListener("click",saveLimitedStore);$("createSandboxCheckout").addEventListener("click",createSandboxCheckout);$("limitedLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("limitedWorkspace").classList.add("hidden");$("login").classList.remove("hidden")});
  $("saveModeOnboarding").addEventListener("click",saveModeOnboarding);
  $("uploadKycEvidence")?.addEventListener("click",uploadKycEvidence); $("gatewayApplicationForm").addEventListener("submit",submitGatewayApplication);$("refreshApplications").addEventListener("click",loadMyApplications);$("onboardingLogout").addEventListener("click",async()=>{try{await fetch("/api/auth/sign-out",{method:"POST",credentials:"same-origin"})}catch{}$("onboarding").classList.add("hidden");$("login").classList.remove("hidden")});
+ $("refreshLocalProof").addEventListener("click",loadLocalProof);
+ document.querySelector('[data-merchant-nav="merchantLocalProof"]')?.addEventListener("click",loadLocalProof);
  $("powerRefresh").addEventListener("click",refreshPowerSuite);
  $("powerRefreshLedger").addEventListener("click",refreshPowerSuite);
  $("powerCreateOrder").addEventListener("click",createPowerOrder);
@@ -939,7 +961,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  document.getElementById("merchantSideSignOut")?.addEventListener("click",()=>document.getElementById("logout")?.click());
  document.getElementById("merchantBackToDashboard")?.addEventListener("click",()=>{document.getElementById("onboarding")?.classList.add("hidden");app.classList.remove("hidden")});
  document.getElementById("merchantThemeToggle")?.addEventListener("click",()=>{const light=document.body.dataset.merchantTheme!=="light";document.body.dataset.merchantTheme=light?"light":"dark";document.getElementById("merchantThemeToggle").textContent=light?"☾ Dark":"☼ Light"});
- const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantCustomers","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports"];
+ const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantCustomers","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports","merchantLocalProof"];
  const targets=ids.map(id=>document.getElementById(id)).filter(Boolean);
  if("IntersectionObserver" in window){const io=new IntersectionObserver(entries=>{const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];if(visible){const anchor=document.querySelector('[data-merchant-nav="'+visible.target.id+'"]');if(anchor){document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===anchor))}}},{rootMargin:"-15% 0px -70% 0px",threshold:[0,.1,.35]});targets.forEach(el=>io.observe(el))}
 })();

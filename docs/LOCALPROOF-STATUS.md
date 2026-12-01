@@ -1,52 +1,48 @@
 # PAYNEX LocalProof — implementation status and safe rollout
 
-**Status: specification only; no Android companion APK is currently included in this repository.**
+**Status: backend and initial Android companion source implemented on a feature branch; CI APK build and physical-device validation are pending. No production release has been made.**
 
-This document prevents a device-notification prototype from being mistaken for a bank-verified payment integration.
+## Implemented on the feature branch
 
-## What exists today
+- Merchant-authenticated device enrollment, listing and revocation.
+- Public-only P-256 JWK registration; the Android private signing key is generated and retained by Android Keystore.
+- ECDSA signed event requests over `timestamp.nonce.raw_request_body`, with five-minute request freshness, one-time per-device nonce storage, event UUID uniqueness and revoked-device checks.
+- Strict payload allowlist; full notification body/text is never sent. The server stores only parsed amount, currency, source package, parser version, observed time, untrusted parsed direction (credit/debit/unknown), UTR hash and canonical payload hash.
+- Merchant dashboard panel to list paired devices, view recent observations and revoke a device.
+- Android companion with explicit consent checkbox, package allowlist, local-only notification parsing, HTTPS-only Worker URL, encrypted API-key storage using Android Keystore and revoke control.
+- Idempotent D1 migration 0028 and schema snapshot; staging/production workflow wiring and Android debug-APK CI workflow.
+- Initial Worker route tests and syntax checks.
 
-- The Worker has a provider-neutral verification contract and fail-closed payment state mapping.
-- The Worker keeps UPI-intent transactions pending until an authorised provider verifies the payment.
-- A signed UPI-partner webhook contract exists, but it is disabled until an authorised partner and its secret are configured.
-- Paytm server-side initiation, checksum validation, status lookup and scheduled reconciliation code exist, but Paytm is disabled by default and requires approved merchant onboarding and production credentials.
-- No LocalProof Android source, Android build configuration, device-registration endpoint or device-event ingestion endpoint is present in this repository.
+## Trust and payment authority boundary
 
-## LocalProof must not become a payment-verification authority
+Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank confirmation. The feature must never set payment/order status to paid, post a verified ledger journal, emit `payment.succeeded`, activate subscriptions, or trigger fulfilment. Notifications may be delayed, missing, duplicated, modified or spoofed. Only an authorised provider's authenticated server-to-server webhook or status API can establish provider-verified payment.
 
-Android notification or SMS content is an observation from a device, not an authenticated bank-to-server payment confirmation. Notifications can be delayed, missing, duplicated, modified by apps, or generated from untrusted sources. Android 13+ notification access also requires explicit user-granted notification-listener access; the app must disclose this clearly and process the minimum necessary information.
+## Android privacy and operation
 
-A future LocalProof client may be used only as a **reconciliation-assistance signal**:
+- Notification-listener permission is requested only after the user checks an explicit disclosure/consent checkbox and opens Android Settings.
+- The user must manually allowlist exact app package names. No SMS inbox permission is requested.
+- Notification text is parsed locally and discarded; only allowlisted structured metadata is uploaded.
+- The private signing key is non-exportable in Android Keystore. The merchant API key is encrypted at rest with an Android Keystore AES-GCM key.
+- Revoke the device in the app/dashboard to invalidate its server identity. Disable notification access in Android Settings to stop the OS listener as well.
+- Notification formats vary by bank, UPI app, language and OS version; unsupported formats are ignored.
+- The first companion version has no durable offline retry queue; failed network submissions are not guaranteed to be delivered later.
 
-- Store a device-observed event separately from a payment-provider event.
-- Never transition a transaction to `verified` from a notification, SMS, screenshot, UTR entered by a customer, or UPI app return.
-- Never activate subscriptions or deliver paid entitlements from device-observed evidence alone.
-- Require explicit merchant device pairing, revocable credentials, short-lived request authentication, timestamp/replay checks, event deduplication and merchant-scoped access.
-- Minimise data: parse only the minimum fields needed on-device; do not upload notification bodies, contact lists, inbox history or unrelated app content.
-- Provide a clear disconnect/revoke action and an audit trail.
-- Keep device-observed status visibly distinct from provider-confirmed status.
+## Remaining release gates
 
-## Required implementation sequence
+- [ ] GitHub Actions Worker suite and Android debug APK build both pass on the current PR head.
+- [ ] Physical-device tests on the user's Android 16 device, including permission, pairing, signature, notification parsing, revocation and network loss.
+- [ ] Adversarial integration tests for replay, stale signature, revoked device, cross-merchant access and no payment-state mutation.
+- [ ] APK artifact reviewed and privately installed; no release signing key committed.
+- [ ] Production migration/Worker rollout separately approved and guarded.
 
-1. Build an Android 16 companion app with an explicit disclosure and user-controlled notification-listener permission. Support multiple UPI/bank apps without assuming their notification formats are stable.
-2. Add an operator-controlled device-pairing flow. Do not put merchant API keys or admin tokens in the APK.
-3. Add a dedicated device-event API and D1 tables for paired devices, event IDs, timestamps, observed fields and audit records. Authenticate each device independently and scope every record to one merchant.
-4. Add replay protection, rate limits, revocation, clock-skew handling, schema validation and tests for forged, duplicated, stale and cross-merchant events.
-5. Display device observations only in a separate reconciliation panel. They must not alter the payment state or trigger fulfilment.
-6. Build and test a debug APK in CI, then distribute it privately for device testing. A release APK requires a protected signing key; never commit that key to GitHub.
-7. Keep authoritative payment verification on an approved provider's signed webhook and/or authenticated status API.
+## API
 
-## Release acceptance criteria
-
-- [ ] Android 16 install and permission flows tested on a physical device.
-- [ ] Multiple UPI/bank notification formats tested, with unsupported formats safely ignored.
-- [ ] No notification or SMS content is uploaded wholesale.
-- [ ] Device pairing, revocation and merchant isolation tested.
-- [ ] Duplicate/replayed/stale/forged event tests pass.
-- [ ] Device events cannot mark payments verified or activate subscriptions.
-- [ ] APK signing and release artifact handling reviewed.
-- [ ] Separate provider-side payment verification has passed sandbox and production onboarding gates.
+- `POST /api/v1/localproof/devices` — merchant API key/session authenticated enrollment.
+- `GET /api/v1/localproof/devices` — merchant-scoped device list.
+- `DELETE /api/v1/localproof/devices/{deviceId}` — merchant-scoped revocation.
+- `POST /api/v1/localproof/events` — signed device observation ingestion.
+- `GET /api/v1/localproof/events` — merchant-scoped observations.
 
 ## Current user-facing truth
 
-PAYNEX has no LocalProof APK available yet. A successful GitHub Pages or Worker deployment does not mean an Android APK has been built, notification access has been tested, or real UPI payments can be verified. Real payments must remain pending unless an authorised provider confirms them server-to-server.
+This feature is not yet deployed to the live Worker. The Android source is on a draft PR; the APK is not available until the CI artifact build passes. It is not a payment gateway or a bank feed. Real payment verification continues to require an authorised provider's server-side confirmation.

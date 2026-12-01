@@ -73,7 +73,22 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
   if(request.method==="POST"&&devices){
     let body;try{body=await request.json();}catch{return respond({error:"Invalid JSON"},400);}
     let jwk;try{jwk=publicJwk(body.public_key_jwk);}catch(e){return respond({error:e.message},400);}
-    const label=text(body.label||"Android device",80), thumb=await sha256(JSON.stringify({crv:jwk.crv,kty:jwk.kty,x:jwk.x,y:jwk.y})), id=crypto.randomUUID();
+    const label=text(body.label||"Android device",80), thumb=await sha256(JSON.stringify({crv:jwk.crv,kty:jwk.kty,x:jwk.x,y:jwk.y}));
+    const existing=await env.DB.prepare("SELECT id,merchant_id,status FROM localproof_devices WHERE key_thumbprint=?").bind(thumb).first();
+    if(existing){
+      if(existing.merchant_id!==merchantId) return respond({error:"This device key is already bound to another merchant; it cannot be transferred"},409);
+      if(existing.status==="revoked"){
+        const results=await env.DB.batch([
+          env.DB.prepare("UPDATE localproof_devices SET label=?,status='active',enrolled_at=datetime('now'),last_seen_at=NULL,revoked_at=NULL WHERE id=? AND merchant_id=? AND status='revoked'").bind(label,existing.id,merchantId),
+          env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) SELECT ?,?,?, 'device_enrolled',?,? WHERE EXISTS (SELECT 1 FROM localproof_devices WHERE id=? AND merchant_id=? AND status='active')").bind(crypto.randomUUID(),merchantId,existing.id,existing.id,JSON.stringify({label,algorithm:"ECDSA_P256_SHA256",reactivated:true}),existing.id,merchantId)
+        ]);
+        if(Number(results?.[0]?.meta?.changes||0)!==1) return respond({error:"Device could not be reactivated; refresh and retry"},409);
+      }else if(existing.status!=="active"){
+        return respond({error:"This device is pending review"},409);
+      }
+      return respond({device_id:existing.id,status:"active",reactivated:existing.status==="revoked",algorithm:"ECDSA_P256_SHA256",signing_message:"timestamp.nonce.raw_request_body",notification_content_uploaded:false},200);
+    }
+    const id=crypto.randomUUID();
     try{await env.DB.batch([
       env.DB.prepare("INSERT INTO localproof_devices (id,merchant_id,label,public_key_jwk,key_thumbprint,status,enrolled_at) VALUES (?,?,?,?,?,'active',datetime('now'))").bind(id,merchantId,label,JSON.stringify(jwk),thumb),
       env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'device_enrolled',?,?)").bind(crypto.randomUUID(),merchantId,id,id,JSON.stringify({label,algorithm:"ECDSA_P256_SHA256"}))

@@ -1012,7 +1012,7 @@ export default {
             .bind(makeId(),merchant.id,adminAuth.email,id,JSON.stringify({review_type:reviewType,status:reviewStatus})).run();
           return json({id,merchant_id:merchant.id,review_type:reviewType,status:reviewStatus},201,origin);
         }
-        const archiveMatch = url.pathname.match(/^\\/api\\/admin\\/merchants\\/([0-9a-f-]{36})\\/archive-pending$/i);
+        const archiveMatch = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/archive-pending$/i);
         if (request.method === "POST" && archiveMatch) {
           const merchantId = archiveMatch[1];
           const body = await request.json().catch(() => ({}));

@@ -782,7 +782,8 @@ export default {
           return json({environment:"sandbox",api_keys:rows.results||[],prefix:"pn_test_",live_access:false},200,origin);
         }
         if (request.method === "POST" && url.pathname === "/api/v1/limited/api-keys") {
-          const label=String(body.label||"LocalProof sandbox").trim().slice(0,80) || "LocalProof sandbox";
+          const keyBody=await request.json().catch(()=>({}));
+          const label=String(keyBody.label||"LocalProof sandbox").trim().slice(0,80) || "LocalProof sandbox";
           const count=await env.DB.prepare("SELECT COUNT(*) AS total FROM sandbox_api_keys WHERE merchant_id=? AND revoked_at IS NULL").bind(merchant.id).first();
           if(Number(count?.total||0)>=5) return json({error:"Maximum 5 active sandbox keys. Revoke an unused key first."},409,origin);
           const bytes=crypto.getRandomValues(new Uint8Array(32));

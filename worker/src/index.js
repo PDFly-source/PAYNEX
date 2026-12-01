@@ -984,7 +984,7 @@ export default {
           const status = url.searchParams.get("status") || "pending";
           if (!["pending", "active", "suspended"].includes(status)) return json({ error: "Invalid merchant status" }, 400, origin);
           const rows = await env.DB.prepare(
-            "SELECT m.id,m.business_name,m.email,m.upi_id,m.currency,m.status,m.created_at,(SELECT COUNT(*) FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_key_count,EXISTS(SELECT 1 FROM merchant_limited_access a WHERE a.merchant_id=m.id AND a.revoked_at IS NULL) AS limited_access FROM merchants m WHERE m.status=? ORDER BY m.created_at DESC LIMIT 100"
+            "SELECT m.id,m.business_name,m.email,m.upi_id,m.currency,m.status,m.created_at,(SELECT COUNT(*) FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_key_count,EXISTS(SELECT 1 FROM merchant_limited_access a WHERE a.merchant_id=m.id AND a.revoked_at IS NULL) AS limited_access,EXISTS(SELECT 1 FROM audit_logs al WHERE al.merchant_id=m.id AND al.action='merchant.pending_archived') AS archived_pending FROM merchants m WHERE m.status=? ORDER BY m.created_at DESC LIMIT 100"
           ).bind(status).all();
           return json({ merchants: rows.results || [] }, 200, origin);
         }
@@ -1011,6 +1011,24 @@ export default {
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,? ,?,'merchant_review.created','merchant_review',?,?)")
             .bind(makeId(),merchant.id,adminAuth.email,id,JSON.stringify({review_type:reviewType,status:reviewStatus})).run();
           return json({id,merchant_id:merchant.id,review_type:reviewType,status:reviewStatus},201,origin);
+        }
+        const archiveMatch = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/archive-pending$/i);
+        if (request.method === "POST" && archiveMatch) {
+          const merchantId = archiveMatch[1];
+          const body = await request.json().catch(() => ({}));
+          const reason = String(body.reason || "").trim().slice(0, 1000);
+          if (reason.length < 10) return json({error:"An archive reason of at least 10 characters is required"},400,origin);
+          const merchant = await env.DB.prepare("SELECT id,status FROM merchants WHERE id=?").bind(merchantId).first();
+          if (!merchant) return json({error:"Merchant not found"},404,origin);
+          if (merchant.status !== "pending") return json({error:"Only pending merchants can be archived by this action"},409,origin);
+          const active = await env.DB.prepare("SELECT EXISTS(SELECT 1 FROM merchant_limited_access WHERE merchant_id=? AND revoked_at IS NULL) AS limited_access,EXISTS(SELECT 1 FROM api_keys WHERE merchant_id=? AND revoked_at IS NULL) AS active_keys,EXISTS(SELECT 1 FROM transactions WHERE merchant_id=?) AS transactions,EXISTS(SELECT 1 FROM payment_links WHERE merchant_id=?) AS payment_links,EXISTS(SELECT 1 FROM checkout_sessions WHERE merchant_id=?) AS checkout_sessions,EXISTS(SELECT 1 FROM merchant_provider_connections WHERE merchant_id=?) AS provider_connections").bind(merchantId,merchantId,merchantId,merchantId,merchantId,merchantId).first();
+          if (active?.limited_access || active?.active_keys || active?.transactions || active?.payment_links || active?.checkout_sessions || active?.provider_connections) return json({error:"This merchant has active access or payment assets. Revoke/review those through their dedicated workflow before archiving."},409,origin);
+          const archiveResults = await env.DB.batch([
+            env.DB.prepare("UPDATE merchants SET status='suspended' WHERE id=? AND status='pending'").bind(merchantId),
+            env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT ?,?,?,'merchant.pending_archived','merchant',?,? WHERE changes()=1").bind(makeId(),merchantId,adminAuth.email,merchantId,JSON.stringify({reason,previous_status:"pending",preserved_history:true}))
+          ]);
+          if (!archiveResults[0]?.meta?.changes || !archiveResults[1]?.meta?.changes) return json({error:"Merchant status changed; refresh the queue and retry"},409,origin);
+          return json({merchant_id:merchantId,status:"suspended",archived_pending:true,preserved_history:true,note:"Pending merchant archived; linked application and audit history were preserved."},200,origin);
         }
         const match = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/(approve|suspend|reactivate)$/i);
         if (request.method === "POST" && match) {

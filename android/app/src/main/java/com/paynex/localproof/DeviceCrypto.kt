@@ -38,7 +38,7 @@ object DeviceCrypto {
         var i = 0
         require(der[i++].toInt() == 0x30)
         var sequenceLength = der[i++].toInt() and 0xff
-        if (sequenceLength and 0x80 != 0) { val n=sequenceLength and 0x7f; sequenceLength=0; repeat(n) { sequenceLength=(sequenceLength shl 8) or (der[i++].toInt() and 0xff) } }
+        if ((sequenceLength and 0x80) != 0) { val n=sequenceLength and 0x7f; sequenceLength=0; repeat(n) { sequenceLength=(sequenceLength shl 8) or (der[i++].toInt() and 0xff) } }
         require(der[i++].toInt() == 0x02)
         val rLen=der[i++].toInt() and 0xff; val r=der.copyOfRange(i,i+rLen); i+=rLen
         require(der[i++].toInt() == 0x02)

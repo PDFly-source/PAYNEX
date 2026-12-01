@@ -143,6 +143,16 @@ async function authenticateLimitedMerchant(request, env) {
     return await env.DB.prepare("SELECT m.id,m.business_name,m.email,m.currency,m.status FROM merchants m JOIN merchant_limited_access a ON a.merchant_id=m.id WHERE lower(m.email)=? AND a.revoked_at IS NULL AND m.status<>'suspended' ORDER BY a.granted_at DESC LIMIT 1").bind(email).first();
   } catch { return null; }
 }
+async function authenticateSandboxApiKey(request, env) {
+  let key=request.headers.get("x-api-key")||request.headers.get("authorization")||"";
+  if(key.toLowerCase().startsWith("bearer ")) key=key.slice(7);
+  if(!key.startsWith("pn_test_")) return null;
+  const keyHash=await sha256(key);
+  const row=await env.DB.prepare("SELECT k.id AS key_id,k.merchant_id,m.business_name,m.email FROM sandbox_api_keys k JOIN merchants m ON m.id=k.merchant_id JOIN merchant_limited_access a ON a.merchant_id=m.id WHERE k.key_hash=? AND k.revoked_at IS NULL AND a.revoked_at IS NULL AND m.status<>'suspended'").bind(keyHash).first();
+  if(!row)return null;
+  await env.DB.prepare("UPDATE sandbox_api_keys SET last_used_at=datetime('now') WHERE id=?").bind(row.key_id).run();
+  return row;
+}
 async function authenticate(request, env) {
   let key = request.headers.get("x-api-key") || request.headers.get("authorization") || "";
   if (key.toLowerCase().startsWith("bearer ")) key = key.slice(7);
@@ -742,6 +752,26 @@ export default {
           "SELECT id,business_name,business_type,website,country,monthly_volume,use_case,status,gateway_status,review_note,created_at,updated_at FROM gateway_applications WHERE lower(applicant_email)=? ORDER BY created_at DESC LIMIT 50"
         ).bind(applicant.email).all();
         return json({ applications: rows.results || [] }, 200, origin);
+      }
+      if (url.pathname === "/api/v1/sandbox/me" && request.method === "GET") {
+        const sandboxMerchant=await authenticateSandboxApiKey(request,env);
+        if(!sandboxMerchant)return json({error:"A valid, active pn_test_ sandbox key is required"},401,origin);
+        return json({environment:"sandbox",merchant:{id:sandboxMerchant.merchant_id,business_name:sandboxMerchant.business_name},capabilities:{simulated_checkout:true,live_collection:false,live_transactions:false,ledger_posting:false}},200,origin);
+      }
+      if (url.pathname === "/api/v1/sandbox/checkouts" && request.method === "POST") {
+        const sandboxMerchant=await authenticateSandboxApiKey(request,env);
+        if(!sandboxMerchant)return json({error:"A valid, active pn_test_ sandbox key is required"},401,origin);
+        const reference=String(body.merchant_reference||"").trim().slice(0,100);
+        const amount=Number(body.amount_minor);
+        const method=String(body.payment_method||"");
+        const outcome=String(body.simulated_outcome||"pending");
+        if(!reference||!Number.isSafeInteger(amount)||amount<1||amount>100000000||!["upi_qr","upi_intent","card","netbanking","wallet"].includes(method)||!["pending","success_simulated","failed_simulated"].includes(outcome))return json({error:"Invalid sandbox checkout payload"},400,origin);
+        const id=makeId();
+        try {
+          await env.DB.prepare("INSERT INTO merchant_sandbox_checkouts (id,merchant_id,merchant_reference,amount_minor,payment_method,simulated_outcome) VALUES (?,?,?,?,?,?)").bind(id,sandboxMerchant.merchant_id,reference,amount,method,outcome).run();
+        } catch { return json({error:"Sandbox reference already exists or could not be saved"},409,origin); }
+        await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'sandbox_api','sandbox.checkout.created','sandbox_checkout',?,?)").bind(makeId(),sandboxMerchant.merchant_id,id,JSON.stringify({payment_method:method,outcome,environment:"sandbox"})).run();
+        return json({id,merchant_reference:reference,amount_minor:amount,currency:"INR",payment_method:method,simulated_outcome:outcome,environment:"sandbox",money_moved:false,live_transaction_created:false},201,origin);
       }
       if (url.pathname.startsWith("/api/v1/limited/")) {
         const merchant = await authenticateLimitedMerchant(request,env);

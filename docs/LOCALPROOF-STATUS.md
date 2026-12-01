@@ -31,9 +31,9 @@ Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank co
 
 ## Remaining release gates
 
-- [x] GitHub Actions Worker suite, local D1 migration validation and Android debug APK build pass on main (run #825).
+- [x] GitHub Actions Worker suite, local D1 migration validation and Android debug APK build pass on main (run #831: https://github.com/PDFly-source/PAYNEX/actions/runs/46606075869).
 - [ ] Physical-device tests on the user's Android 16 device, including permission, pairing, signature, notification parsing, revocation and network loss.
-- [ ] Adversarial integration tests for replay, stale signature, revoked device, cross-merchant access and no payment-state mutation.
+- [ ] Adversarial Worker regression tests for stale signature, revoked device, cross-merchant key ownership and no payment-state mutation passed (run #830: https://github.com/PDFly-source/PAYNEX/actions/runs/46605167711).
 - [ ] APK artifact reviewed and privately installed; no release signing key committed.
 - [ ] Production migration/Worker rollout separately approved and guarded.
 
@@ -47,4 +47,4 @@ Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank co
 
 ## Current user-facing truth
 
-This feature is deployed only to the isolated staging Worker, not the live production Worker. The Android debug APK is available as the `paynex-localproof-debug-apk` artifact from Actions run #825. It is not a payment gateway or a bank feed. Real payment verification continues to require an authorised provider's server-side confirmation.
+This feature is deployed only to the isolated staging Worker, not the live production Worker. The latest Android debug APK is available as the `paynex-localproof-debug-apk` artifact from Actions run #831. It is not a payment gateway or a bank feed. Real payment verification continues to require an authorised provider's server-side confirmation.

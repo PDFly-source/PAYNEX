@@ -1,8 +1,8 @@
 # PAYNEX LocalProof — implementation status and safe rollout
 
-**Status: backend and initial Android companion source implemented on a feature branch; CI APK build and physical-device validation are pending. No production release has been made.**
+**Status: integrated into main and deployed to isolated staging; Worker tests and Android debug-APK CI passed. Production rollout and physical Android 16 validation are still pending.**
 
-## Implemented on the feature branch
+## Implemented on main and isolated staging
 
 - Merchant-authenticated device enrollment, listing and revocation.
 - Public-only P-256 JWK registration; the Android private signing key is generated and retained by Android Keystore.
@@ -29,7 +29,7 @@ Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank co
 
 ## Remaining release gates
 
-- [ ] GitHub Actions Worker suite and Android debug APK build both pass on the current PR head.
+- [x] GitHub Actions Worker suite, local D1 migration validation and Android debug APK build pass on main (run #825).
 - [ ] Physical-device tests on the user's Android 16 device, including permission, pairing, signature, notification parsing, revocation and network loss.
 - [ ] Adversarial integration tests for replay, stale signature, revoked device, cross-merchant access and no payment-state mutation.
 - [ ] APK artifact reviewed and privately installed; no release signing key committed.
@@ -45,4 +45,4 @@ Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank co
 
 ## Current user-facing truth
 
-This feature is not yet deployed to the live Worker. The Android source is on a draft PR; the APK is not available until the CI artifact build passes. It is not a payment gateway or a bank feed. Real payment verification continues to require an authorised provider's server-side confirmation.
+This feature is deployed only to the isolated staging Worker, not the live production Worker. The Android debug APK is available as the `paynex-localproof-debug-apk` artifact from Actions run #825. It is not a payment gateway or a bank feed. Real payment verification continues to require an authorised provider's server-side confirmation.

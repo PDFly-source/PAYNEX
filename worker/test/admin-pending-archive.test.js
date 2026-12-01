@@ -30,3 +30,7 @@ test("admin dashboard exposes archive action only in pending queue and preserves
   assert.match(admin, /History preserved · archived/);
   assert.match(admin, /gateway application and audit history/);
 });
+
+test("archive route matcher is valid JavaScript regex for the exact API path", () => {
+  assert.match(worker, /url\.pathname\.match\(\/\^\\\/api\\\/admin\\\/merchants\\/);
+});

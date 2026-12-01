@@ -37,3 +37,10 @@ test("admin dashboard exposes archive action only in pending queue and preserves
 test("archive route matcher is valid JavaScript regex for the exact API path", () => {
   assert.match(worker, /url\.pathname\.match\(\/\^\\\/api\\\/admin\\\/merchants\\/);
 });
+
+test("archive mutation and audit entry are executed in one ordered D1 batch", () => {
+  const route = worker.slice(worker.indexOf('const archiveMatch = url.pathname.match'), worker.indexOf('const match = url.pathname.match', worker.indexOf('const archiveMatch = url.pathname.match')));
+  assert.ok(route.indexOf('env.DB.batch([') < route.indexOf('UPDATE merchants SET status='));
+  assert.ok(route.indexOf('UPDATE merchants SET status=') < route.indexOf('INSERT INTO audit_logs'));
+  assert.match(route, /archiveResults\[0\].*archiveResults\[1\]/s);
+});

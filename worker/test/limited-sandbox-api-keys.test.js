@@ -20,11 +20,13 @@ test("limited merchant API key routes require the limited-access gate", () => {
   assert.match(worker, /pn_test_/);
   assert.match(worker, /sandbox_api_keys/);
   assert.match(worker, /A verified account with an active limited-access grant is required/);
+  assert.ok(worker.includes("const keyBody=await request.json()"));
 });
 
 test("sandbox key auth remains confined to limited merchant routes", () => {
   assert.match(worker, /FROM sandbox_api_keys k JOIN merchants m/);
   assert.match(worker, /UPDATE sandbox_api_keys SET last_used_at/);
+  assert.ok(worker.includes("const sandboxBody=await request.json()"));
   assert.match(worker, /\/api\/v1\/sandbox\/me/);
   assert.match(worker, /\/api\/v1\/sandbox\/checkouts/);
   assert.match(worker, /FROM api_keys k JOIN merchants m/);

@@ -961,7 +961,7 @@ body[data-merchant-theme="light"] .side-note,body[data-merchant-theme="light"] .
  document.getElementById("merchantSideSignOut")?.addEventListener("click",()=>document.getElementById("logout")?.click());
  document.getElementById("merchantBackToDashboard")?.addEventListener("click",()=>{document.getElementById("onboarding")?.classList.add("hidden");app.classList.remove("hidden")});
  document.getElementById("merchantThemeToggle")?.addEventListener("click",()=>{const light=document.body.dataset.merchantTheme!=="light";document.body.dataset.merchantTheme=light?"light":"dark";document.getElementById("merchantThemeToggle").textContent=light?"☾ Dark":"☼ Light"});
- const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantCustomers","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports"];
+ const ids=["merchantOverview","merchantTransactions","merchantLinks","merchantCustomers","merchantSubscriptions","merchantSettings","merchantWebhooks","merchantAudit","merchantReports","merchantLocalProof"];
  const targets=ids.map(id=>document.getElementById(id)).filter(Boolean);
  if("IntersectionObserver" in window){const io=new IntersectionObserver(entries=>{const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>b.intersectionRatio-a.intersectionRatio)[0];if(visible){const anchor=document.querySelector('[data-merchant-nav="'+visible.target.id+'"]');if(anchor){document.querySelectorAll("[data-merchant-nav]").forEach(x=>x.classList.toggle("active",x===anchor))}}},{rootMargin:"-15% 0px -70% 0px",threshold:[0,.1,.35]});targets.forEach(el=>io.observe(el))}
 })();

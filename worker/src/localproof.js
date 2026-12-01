@@ -45,19 +45,19 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
     if(!device||device.status!=="active") return respond({error:"Device is not active"},401);
     let valid=false; try{valid=await verify(JSON.parse(device.public_key_jwk),ts+"."+nonce+"."+raw,sig);}catch{}
     if(!valid) return respond({error:"Invalid device signature"},401);
-    const allowed=["event_uuid","source_package","parser_version","amount_minor","currency","observed_at","utr"];
+    const allowed=["event_uuid","source_package","parser_version","amount_minor","currency","observed_at","utr","direction"];
     if(Object.keys(body).some(k=>!allowed.includes(k))) return respond({error:"Only minimised parsed fields are accepted; notification text is prohibited"},400);
     const event=text(body.event_uuid,64), pkg=text(body.source_package,180), parser=text(body.parser_version,40), observed=text(body.observed_at,40);
-    const amount=body.amount_minor==null?null:Number(body.amount_minor), currency=text(body.currency||"INR",3).toUpperCase();
+    const amount=body.amount_minor==null?null:Number(body.amount_minor), currency=text(body.currency||"INR",3).toUpperCase(), direction=text(body.direction||"unknown",12);
     const utr=text(body.utr,80).replace(/\s+/g,"").toUpperCase();
     const observedMs=Date.parse(observed);
-    if(!UUID_RE.test(event)||!PACKAGE_RE.test(pkg)||!/^[A-Za-z0-9._-]{1,32}$/.test(parser)||!Number.isFinite(observedMs)||observedMs>Date.now()+5*60*1000||observedMs<Date.now()-7*24*60*60*1000||(amount!==null&&(!Number.isSafeInteger(amount)||amount<1||amount>10000000000))||currency!=="INR"||(utr&&!/^[A-Z0-9]{6,80}$/.test(utr))) return respond({error:"Invalid observation fields"},400);
+    if(!UUID_RE.test(event)||!PACKAGE_RE.test(pkg)||!/^[A-Za-z0-9._-]{1,32}$/.test(parser)||!Number.isFinite(observedMs)||observedMs>Date.now()+5*60*1000||observedMs<Date.now()-7*24*60*60*1000||(amount!==null&&(!Number.isSafeInteger(amount)||amount<1||amount>10000000000))||currency!=="INR"||!["credit","debit","unknown"].includes(direction)||(utr&&!/^[A-Z0-9]{6,80}$/.test(utr))) return respond({error:"Invalid observation fields"},400);
     const now=Math.floor(Date.now()/1000), nonceHash=await sha256(nonce), payloadHash=await sha256(raw), utrHash=utr?await sha256(utr):null;
     try {
       const batchResult = await env.DB.batch([
         env.DB.prepare("DELETE FROM localproof_nonces WHERE expires_at < ?").bind(now),
         env.DB.prepare("INSERT INTO localproof_nonces (device_id,nonce_hash,expires_at,used_at) VALUES (?,?,?,datetime('now'))").bind(id,nonceHash,now+600),
-        env.DB.prepare("INSERT INTO localproof_observations (id,merchant_id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,canonical_payload_hash,match_state) SELECT ?,merchant_id,id,?,'android_notification_observation',?,?,?,?,?,?,?,'unmatched' FROM localproof_devices WHERE id=? AND status='active'").bind(crypto.randomUUID(),event,pkg,parser,amount,currency,observed,utrHash,payloadHash,id),
+        env.DB.prepare("INSERT INTO localproof_observations (id,merchant_id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,canonical_payload_hash,direction,match_state) SELECT ?,merchant_id,id,?,'android_notification_observation',?,?,?,?,?,?,?,?, 'unmatched' FROM localproof_devices WHERE id=? AND status='active'").bind(crypto.randomUUID(),event,pkg,parser,amount,currency,observed,utrHash,payloadHash,direction,id),
         env.DB.prepare("UPDATE localproof_devices SET last_seen_at=datetime('now') WHERE id=? AND status='active'").bind(id),
         env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) SELECT ?,merchant_id,device_id,'observation_received',?,? FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(crypto.randomUUID(),event,JSON.stringify({amount_present:amount!==null,reference_present:Boolean(utrHash),source_package:pkg}),id,event)
       ]);
@@ -92,7 +92,7 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
   }
   if(request.method==="GET"&&events){
     const limit=Math.min(100,Math.max(1,Number(url.searchParams.get("limit")||50)));
-    const rows=await env.DB.prepare("SELECT id,event_uuid,device_id,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,match_state,received_at FROM localproof_observations WHERE merchant_id=? ORDER BY received_at DESC LIMIT ?").bind(merchantId,limit).all();
+    const rows=await env.DB.prepare("SELECT id,event_uuid,device_id,source_package,parser_version,amount_minor,currency,direction,observed_at,utr_hash,match_state,received_at FROM localproof_observations WHERE merchant_id=? ORDER BY received_at DESC LIMIT ?").bind(merchantId,limit).all();
     return respond({observations:rows.results||[],verification_authority:"reconciliation_assistance_only"},200);
   }
   return respond({error:"Method not allowed"},405);

@@ -24,7 +24,7 @@ class MainActivity : Activity() {
         fun field(hint:String,value:String="",secret:Boolean=false)=EditText(this).apply { this.hint=hint; setText(value); if(secret) inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
         root.addView(TextView(this).apply { text="PAYNEX LocalProof\nDevice observation only — not bank verification"; textSize=20f })
         base=field("PAYNEX Worker URL",prefs.getString("base","https://paynex-api.sbn50088.workers.dev")!!)
-        key=field("Merchant API key (stored on this device)",prefs.getString("api_key","")!!,true)
+        key=field("Merchant API key (encrypted with Android Keystore)",SecretStore.decrypt(prefs.getString("api_key_enc","")),true)
         packages=field("Allowed UPI app package names, comma-separated",prefs.getString("packages","")!!)
         device=field("Enrolled device ID",prefs.getString("device_id","")!!)
         listOf(base,key,packages,device).forEach { root.addView(it) }
@@ -36,6 +36,15 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply { text="Disconnect (revoke device)"; setOnClickListener { save(); Thread { try { val url=java.net.URL(base.text.toString().trimEnd('/')+"/api/v1/localproof/devices/"+device.text.toString()); val c=url.openConnection() as java.net.HttpURLConnection; c.requestMethod="DELETE"; c.setRequestProperty("Authorization","Bearer "+key.text); val code=c.responseCode; runOnUiThread { status.text=if(code in 200..299) "Device revoked. You can disable notification access in Android Settings." else "Revoke failed: HTTP $code"; }; } catch(e:Exception){runOnUiThread{status.text=e.message}} }.start() } })
         setContentView(root)
     }
-    private fun save() { getSharedPreferences("localproof",MODE_PRIVATE).edit().putString("base",base.text.toString().trim()).putString("api_key",key.text.toString()).putString("packages",packages.text.toString()).putString("device_id",device.text.toString().trim()).apply() }
+    private fun save() {
+        val worker=base.text.toString().trim()
+        require(worker.startsWith("https://",true)) { "Use an HTTPS PAYNEX Worker URL" }
+        getSharedPreferences("localproof",MODE_PRIVATE).edit()
+            .putString("base",worker)
+            .putString("api_key_enc",SecretStore.encrypt(key.text.toString()))
+            .remove("api_key")
+            .putString("packages",packages.text.toString())
+            .putString("device_id",device.text.toString().trim()).apply()
+    }
     private fun toast(value:String)=Toast.makeText(this,value,Toast.LENGTH_LONG).show()
 }

@@ -25,6 +25,8 @@ test("limited merchant API key routes require the limited-access gate", () => {
 test("sandbox key auth remains confined to limited merchant routes", () => {
   assert.match(worker, /FROM sandbox_api_keys k JOIN merchants m/);
   assert.match(worker, /UPDATE sandbox_api_keys SET last_used_at/);
+  assert.match(worker, /\/api\/v1\/sandbox\/me/);
+  assert.match(worker, /\/api\/v1\/sandbox\/checkouts/);
   assert.match(worker, /FROM api_keys k JOIN merchants m/);
 });
 

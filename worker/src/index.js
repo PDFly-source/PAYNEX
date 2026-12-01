@@ -1025,7 +1025,7 @@ export default {
           if (active?.limited_access || active?.active_keys || active?.transactions || active?.payment_links || active?.checkout_sessions || active?.provider_connections) return json({error:"This merchant has active access or payment assets. Revoke/review those through their dedicated workflow before archiving."},409,origin);
           const updated = await env.DB.prepare("UPDATE merchants SET status='suspended' WHERE id=? AND status='pending'").bind(merchantId).run();
           if (!updated.meta?.changes) return json({error:"Merchant status changed; refresh the queue and retry"},409,origin);
-          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.pending_archived','merchant',?,?)").bind(makeId(),merchantId,merchantId,JSON.stringify({reason,previous_status:"pending",preserved_history:true})).run();
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'merchant.pending_archived','merchant',?,?)").bind(makeId(),merchantId,adminAuth.email,merchantId,JSON.stringify({reason,previous_status:"pending",preserved_history:true})).run();
           return json({merchant_id:merchantId,status:"suspended",archived_pending:true,preserved_history:true,note:"Pending merchant archived; linked application and audit history were preserved."},200,origin);
         }
         const match = url.pathname.match(/^\/api\/admin\/merchants\/([0-9a-f-]{36})\/(approve|suspend|reactivate)$/i);

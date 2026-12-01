@@ -26,6 +26,7 @@ jobs:
       - name: Check Worker and onboarding script syntax
         run: |
           node --check worker/src/index.js
+          node --check worker/src/localproof.js
           node --check scripts/provision-merchant.mjs
           node --check scripts/approve-merchant.mjs
       - name: Install Worker dependencies

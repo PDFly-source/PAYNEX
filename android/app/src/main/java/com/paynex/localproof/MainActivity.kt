@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.CheckBox
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -28,11 +29,20 @@ class MainActivity : Activity() {
         packages=field("Allowed UPI app package names, comma-separated",prefs.getString("packages","")!!)
         device=field("Enrolled device ID",prefs.getString("device_id","")!!)
         listOf(base,key,packages,device).forEach { root.addView(it) }
-        status=TextView(this).apply { text="No notification content is uploaded. Only parsed amount/reference metadata is sent."; textSize=14f }
+        status=TextView(this).apply { text="Notification access reads only the app notifications you explicitly allow. Parsing happens locally; only amount/reference metadata, app package, parser version and observation time may be sent. This is NOT bank verification and never marks payments paid."; textSize=14f }
         root.addView(status)
+        val consent=CheckBox(this).apply {
+            text="I understand the data collection described above and explicitly consent to enable notification observation."
+            isChecked=prefs.getBoolean("consent",false)
+        }
+        root.addView(consent)
         root.addView(Button(this).apply { text="Save settings"; setOnClickListener { save(); toast("Settings saved locally") } })
         root.addView(Button(this).apply { text="Enroll this device"; setOnClickListener { save(); Thread { try { val response=JSONObject(Api.enroll(base.text.toString(),key.text.toString())); runOnUiThread { device.setText(response.getString("device_id")); save(); status.text="Device enrolled. Keep the private key on this phone."; } } catch(e:Exception) { runOnUiThread { status.text=e.message; } } }.start() } })
-        root.addView(Button(this).apply { text="Enable notification access"; setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } })
+        root.addView(Button(this).apply { text="Enable notification access"; setOnClickListener {
+            if(!consent.isChecked) { status.text="Please read and accept the disclosure first."; return@setOnClickListener }
+            prefs.edit().putBoolean("consent",true).apply()
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } })
         root.addView(Button(this).apply { text="Disconnect (revoke device)"; setOnClickListener { save(); Thread { try { val url=java.net.URL(base.text.toString().trimEnd('/')+"/api/v1/localproof/devices/"+device.text.toString()); val c=url.openConnection() as java.net.HttpURLConnection; c.requestMethod="DELETE"; c.setRequestProperty("Authorization","Bearer "+key.text); val code=c.responseCode; runOnUiThread { status.text=if(code in 200..299) "Device revoked. You can disable notification access in Android Settings." else "Revoke failed: HTTP $code"; }; } catch(e:Exception){runOnUiThread{status.text=e.message}} }.start() } })
         setContentView(root)
     }

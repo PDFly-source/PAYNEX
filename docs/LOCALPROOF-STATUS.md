@@ -7,7 +7,7 @@
 - Merchant-authenticated device enrollment, listing and revocation.
 - Public-only P-256 JWK registration; the Android private signing key is generated and retained by Android Keystore.
 - ECDSA signed event requests over `timestamp.nonce.raw_request_body`, with five-minute request freshness, one-time per-device nonce storage, event UUID uniqueness and revoked-device checks.
-- Strict payload allowlist; full notification body/text is never sent. The server stores only parsed amount, currency, source package, parser version, observed time, UTR hash and canonical payload hash.
+- Strict payload allowlist; full notification body/text is never sent. The server stores only parsed amount, currency, source package, parser version, observed time, untrusted parsed direction (credit/debit/unknown), UTR hash and canonical payload hash.
 - Merchant dashboard panel to list paired devices, view recent observations and revoke a device.
 - Android companion with explicit consent checkbox, package allowlist, local-only notification parsing, HTTPS-only Worker URL, encrypted API-key storage using Android Keystore and revoke control.
 - Idempotent D1 migration 0028 and schema snapshot; staging/production workflow wiring and Android debug-APK CI workflow.
@@ -25,6 +25,7 @@ Every device observation is returned as `OBSERVED_UNVERIFIED`. It is not bank co
 - The private signing key is non-exportable in Android Keystore. The merchant API key is encrypted at rest with an Android Keystore AES-GCM key.
 - Revoke the device in the app/dashboard to invalidate its server identity. Disable notification access in Android Settings to stop the OS listener as well.
 - Notification formats vary by bank, UPI app, language and OS version; unsupported formats are ignored.
+- The first companion version has no durable offline retry queue; failed network submissions are not guaranteed to be delivered later.
 
 ## Remaining release gates
 

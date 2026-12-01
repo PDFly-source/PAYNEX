@@ -42,7 +42,7 @@ jobs:
           grep -q "paynex-api.sbn50088.workers.dev/dashboard" docs/dashboard/index.html
           grep -q "Test API health" docs/docs/index.html
           grep -q "menuToggle" docs/index.html
-          grep -q "no Android companion APK" docs/LOCALPROOF-STATUS.md
+          grep -q "Android companion source" docs/LOCALPROOF-STATUS.md
           node scripts/validate-pages.mjs
       - uses: actions/configure-pages@v5
         with:

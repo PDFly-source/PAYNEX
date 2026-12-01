@@ -10,14 +10,15 @@ import { redactPublicConfig } from "./public-config.js";
 import { buildMerchantCollectionJournal, isBalancedJournal } from "./ledger.js";
 import { PROVIDER_ADAPTERS } from "./provider-adapters.js";
 import { parseBankStatementCsv } from "./statement-csv.js";
+import { handleLocalProofRequest } from "./localproof.js";
 import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+    "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -560,8 +561,8 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": origin,
-          "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key",
+          "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+          "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature",
           "access-control-max-age": "600",
           "vary": "Origin"
         }
@@ -592,6 +593,10 @@ export default {
           }
         });
       }
+    }
+    if (url.pathname.startsWith("/api/v1/localproof/")) {
+      const localProofResponse = await handleLocalProofRequest(request, env, origin, authenticate, json);
+      if (localProofResponse) return localProofResponse;
     }
     if (request.method === "POST" && url.pathname === "/api/admin/key-login") {
       if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);

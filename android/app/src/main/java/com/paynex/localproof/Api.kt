@@ -7,6 +7,7 @@ import java.util.UUID
 
 object Api {
     private fun request(base: String, path: String, method: String, apiKey: String, body: String): String {
+        require(base.startsWith("https://",true)) { "HTTPS Worker URL required" }
         val url=URL(base.trimEnd('/')+path)
         val connection=(url.openConnection() as HttpURLConnection).apply {
             requestMethod=method; connectTimeout=12000; readTimeout=12000
@@ -27,6 +28,7 @@ object Api {
         return request(base,"/api/v1/localproof/devices","POST",apiKey,body)
     }
     fun send(base:String,deviceId:String,event:JSONObject) {
+        require(base.startsWith("https://",true)) { "HTTPS Worker URL required" }
         val raw=event.toString()
         val timestamp=System.currentTimeMillis().toString()
         val nonce=Base64Url.randomNonce()

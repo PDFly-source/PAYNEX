@@ -55,9 +55,9 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
       await env.DB.batch([
         env.DB.prepare("DELETE FROM localproof_nonces WHERE expires_at < ?").bind(now),
         env.DB.prepare("INSERT INTO localproof_nonces (device_id,nonce_hash,expires_at,used_at) VALUES (?,?,?,datetime('now'))").bind(id,nonceHash,now+600),
-        env.DB.prepare("INSERT INTO localproof_observations (id,merchant_id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,canonical_payload_hash,match_state) VALUES (?,?,?,?,'android_notification_observation',?,?,?,?,?,?,?,'unmatched')").bind(crypto.randomUUID(),device.merchant_id,id,event,pkg,parser,amount,currency,observed,utrHash,payloadHash),
+        env.DB.prepare("INSERT INTO localproof_observations (id,merchant_id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,canonical_payload_hash,match_state) SELECT ?,merchant_id,id,?,'android_notification_observation',?,?,?,?,?,?,?,'unmatched' FROM localproof_devices WHERE id=? AND status='active'").bind(crypto.randomUUID(),event,pkg,parser,amount,currency,observed,utrHash,payloadHash,id),
         env.DB.prepare("UPDATE localproof_devices SET last_seen_at=datetime('now') WHERE id=? AND status='active'").bind(id),
-        env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) VALUES (?,?,?,'observation_received',?,?)").bind(crypto.randomUUID(),device.merchant_id,id,event,JSON.stringify({amount_present:amount!==null,reference_present:Boolean(utrHash),source_package:pkg}))
+        env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) SELECT ?,merchant_id,device_id,'observation_received',?,? FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(crypto.randomUUID(),event,JSON.stringify({amount_present:amount!==null,reference_present:Boolean(utrHash),source_package:pkg}),id,event)
       ]);
     } catch {
       const duplicate=await env.DB.prepare("SELECT id FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(id,event).first();

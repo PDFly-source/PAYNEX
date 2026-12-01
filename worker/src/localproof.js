@@ -3,6 +3,7 @@ const MAX_EVENT_BYTES = 8192;
 const CLOCK_SKEW_MS = 300000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+const PACKAGE_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){1,5}$/;
 const sha256 = async value => {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2,"0")).join("");
@@ -49,16 +50,18 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
     const event=text(body.event_uuid,64), pkg=text(body.source_package,180), parser=text(body.parser_version,40), observed=text(body.observed_at,40);
     const amount=body.amount_minor==null?null:Number(body.amount_minor), currency=text(body.currency||"INR",3).toUpperCase();
     const utr=text(body.utr,80).replace(/\s+/g,"").toUpperCase();
-    if(!UUID_RE.test(event)||!pkg||!parser||!Number.isFinite(Date.parse(observed))||(amount!==null&&(!Number.isSafeInteger(amount)||amount<1||amount>10000000000))||currency!=="INR"||(utr&&!/^[A-Z0-9]{6,80}$/.test(utr))) return respond({error:"Invalid observation fields"},400);
+    const observedMs=Date.parse(observed);
+    if(!UUID_RE.test(event)||!PACKAGE_RE.test(pkg)||!/^[A-Za-z0-9._-]{1,32}$/.test(parser)||!Number.isFinite(observedMs)||observedMs>Date.now()+5*60*1000||observedMs<Date.now()-7*24*60*60*1000||(amount!==null&&(!Number.isSafeInteger(amount)||amount<1||amount>10000000000))||currency!=="INR"||(utr&&!/^[A-Z0-9]{6,80}$/.test(utr))) return respond({error:"Invalid observation fields"},400);
     const now=Math.floor(Date.now()/1000), nonceHash=await sha256(nonce), payloadHash=await sha256(raw), utrHash=utr?await sha256(utr):null;
     try {
-      await env.DB.batch([
+      const batchResult = await env.DB.batch([
         env.DB.prepare("DELETE FROM localproof_nonces WHERE expires_at < ?").bind(now),
         env.DB.prepare("INSERT INTO localproof_nonces (device_id,nonce_hash,expires_at,used_at) VALUES (?,?,?,datetime('now'))").bind(id,nonceHash,now+600),
         env.DB.prepare("INSERT INTO localproof_observations (id,merchant_id,device_id,event_uuid,source,source_package,parser_version,amount_minor,currency,observed_at,utr_hash,canonical_payload_hash,match_state) SELECT ?,merchant_id,id,?,'android_notification_observation',?,?,?,?,?,?,?,'unmatched' FROM localproof_devices WHERE id=? AND status='active'").bind(crypto.randomUUID(),event,pkg,parser,amount,currency,observed,utrHash,payloadHash,id),
         env.DB.prepare("UPDATE localproof_devices SET last_seen_at=datetime('now') WHERE id=? AND status='active'").bind(id),
         env.DB.prepare("INSERT INTO localproof_audit_events (id,merchant_id,device_id,action,resource_id,metadata_json) SELECT ?,merchant_id,device_id,'observation_received',?,? FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(crypto.randomUUID(),event,JSON.stringify({amount_present:amount!==null,reference_present:Boolean(utrHash),source_package:pkg}),id,event)
       ]);
+      if (Number(batchResult?.[2]?.meta?.changes || 0) === 0) return respond({error:"Device was revoked before the observation could be stored"},401);
     } catch {
       const duplicate=await env.DB.prepare("SELECT id FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(id,event).first();
       return respond({error:duplicate?"Duplicate observation event":"Replay, duplicate nonce or storage conflict",duplicate:Boolean(duplicate)},409);

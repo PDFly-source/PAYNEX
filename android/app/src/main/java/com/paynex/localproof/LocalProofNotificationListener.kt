@@ -28,11 +28,14 @@ class LocalProofNotificationListener : NotificationListenerService() {
         val amount=amountRegex.find(localText)?.groupValues?.getOrNull(1)?.replace(",","")?.toBigDecimalOrNull()
         val utr=Regex("(?i)\\b(?:UTR|RRN|UPI REF(?:ERENCE)?|REF(?:ERENCE)? NO)\\s*[:#-]?\\s*([A-Z0-9]{8,22})\\b").find(localText)?.groupValues?.getOrNull(1)
         if(amount==null && utr==null) return
+        val hasCredit=Regex("(?i)\\b(credited|received|deposited|credit to|added to)\\b").containsMatchIn(localText)
+        val hasDebit=Regex("(?i)\\b(debited|sent|paid|withdrawn|spent|debit from)\\b").containsMatchIn(localText)
+        val direction=if(hasCredit && !hasDebit) "credit" else if(hasDebit && !hasCredit) "debit" else "unknown"
         val minor=amount?.multiply(java.math.BigDecimal(100))?.toLong()
         val observed=SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX",Locale.US).format(Date(sbn.postTime))
         val event=JSONObject().put("event_uuid",UUID.randomUUID().toString())
             .put("source_package",sbn.packageName).put("parser_version","android-0.1.0")
-            .put("currency","INR").put("observed_at",observed)
+            .put("currency","INR").put("direction",direction).put("observed_at",observed)
         if(minor!=null && minor>0) event.put("amount_minor",minor)
         if(!utr.isNullOrBlank()) event.put("utr",utr)
         Thread { try { Api.send(base,deviceId,event) } catch (_:Exception) { /* No silent paid-state action; user can inspect API/device state. */ } }.start()

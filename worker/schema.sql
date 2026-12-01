@@ -368,6 +368,7 @@ CREATE TABLE IF NOT EXISTS localproof_observations (
   source_package TEXT NOT NULL,
   parser_version TEXT NOT NULL,
   amount_minor INTEGER CHECK(amount_minor IS NULL OR amount_minor > 0),
+  direction TEXT NOT NULL DEFAULT 'unknown' CHECK(direction IN ('credit','debit','unknown')),
   currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency='INR'),
   observed_at TEXT NOT NULL,
   utr_hash TEXT,
@@ -389,3 +390,5 @@ CREATE TABLE IF NOT EXISTS localproof_audit_events (
 CREATE INDEX IF NOT EXISTS idx_localproof_devices_merchant_status ON localproof_devices(merchant_id,status);
 CREATE INDEX IF NOT EXISTS idx_localproof_observations_merchant_received ON localproof_observations(merchant_id,received_at);
 CREATE INDEX IF NOT EXISTS idx_localproof_nonces_expiry ON localproof_nonces(expires_at);
+
+-- Existing installations add direction with migration 0029_localproof_observation_direction.sql.

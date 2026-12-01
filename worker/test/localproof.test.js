@@ -37,3 +37,46 @@ test("LocalProof merchant routes require an authenticated active merchant", asyn
   assert.equal(authCalls,1);
   assert.equal(result.status,401);
 });
+
+test("valid signed LocalProof event is observation-only and cannot change payment state", async () => {
+  const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+  const jwk = await crypto.subtle.exportKey("jwk",pair.publicKey);
+  const deviceId = "123e4567-e89b-42d3-a456-426614174000";
+  const body = JSON.stringify({
+    event_uuid:"123e4567-e89b-42d3-a456-426614174001",
+    source_package:"com.example.upi",
+    parser_version:"android-0.1.0",
+    amount_minor:12345,
+    currency:"INR",
+    observed_at:new Date().toISOString(),
+    utr:"ABCD12345678"
+  });
+  const timestamp=String(Date.now()), nonce="0123456789abcdef0123456789abcdef";
+  const message=timestamp+"."+nonce+"."+body;
+  const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},pair.privateKey,new TextEncoder().encode(message));
+  const b64url=Buffer.from(signature).toString("base64url");
+  const statements=[];
+  const db={
+    prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){return sql.includes("FROM localproof_devices")?{id:deviceId,merchant_id:"merchant-A",public_key_jwk:JSON.stringify(jwk),status:"active"}:null;}};},
+    async batch(items){statements.push(...items);return [{meta:{changes:0}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}];}
+  };
+  const request=new Request("https://paynex.example/api/v1/localproof/events",{
+    method:"POST",
+    headers:{
+      "content-type":"application/json",
+      "x-localproof-device":deviceId,
+      "x-localproof-timestamp":timestamp,
+      "x-localproof-nonce":nonce,
+      "x-localproof-signature":b64url
+    },
+    body
+  });
+  const result=await handleLocalProofRequest(request,{DB:db},"*",async()=>null,json);
+  assert.equal(result.status,202);
+  const data=await result.json();
+  assert.equal(data.state,"OBSERVED_UNVERIFIED");
+  assert.equal(data.bank_verified,false);
+  assert.equal(data.payment_marked_paid,false);
+  assert.equal(data.fulfilment_triggered,false);
+  assert.equal(statements.some(x=>/UPDATE\\s+(payment_attempts|orders|transactions)|INSERT\\s+INTO\\s+ledger/i.test(x.sql)),false);
+});

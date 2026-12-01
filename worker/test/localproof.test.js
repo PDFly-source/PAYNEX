@@ -48,6 +48,7 @@ test("valid signed LocalProof event is observation-only and cannot change paymen
     parser_version:"android-0.1.0",
     amount_minor:12345,
     currency:"INR",
+    direction:"credit",
     observed_at:new Date().toISOString(),
     utr:"ABCD12345678"
   });

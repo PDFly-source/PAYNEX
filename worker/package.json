@@ -16,7 +16,9 @@
     "db:migrate:auth:staging": "wrangler d1 execute paynex-v2-staging --remote --env staging --file=./migrations/0010_better_auth_core.sql",
     "db:migrate:auth:production": "wrangler d1 execute paynex-db --remote --file=./migrations/0010_better_auth_core.sql",
     "db:migrate:paynex10:local": "wrangler d1 execute paynex-db --local --file=./migrations/0018_pay-nex-10-system-foundation.sql && wrangler d1 execute paynex-db --local --file=./migrations/0019_direct_upi_ownership_gate.sql",
-    "db:migrate:v2-ledger:local": "wrangler d1 execute paynex-db --local --file=./migrations/0020_v2_double_entry_ledger.sql"
+    "db:migrate:v2-ledger:local": "wrangler d1 execute paynex-db --local --file=./migrations/0020_v2_double_entry_ledger.sql",
+    "db:migrate:personal:local": "wrangler d1 execute paynex-db --local --file=./migrations/0031_personal_collection_lane.sql",
+    "db:migrate:personal:staging": "wrangler d1 execute paynex-v2-staging --remote --env staging --file=./migrations/0031_personal_collection_lane.sql"
   },
   "dependencies": {
     "better-auth": "^1.4.0"

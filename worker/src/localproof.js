@@ -1,4 +1,5 @@
 // LocalProof server contract: signed device observations are reconciliation hints only.
+import { matchPendingObservations } from "./personal-lane.js";
 const MAX_EVENT_BYTES = 8192;
 const CLOCK_SKEW_MS = 300000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -66,6 +67,9 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
       const duplicate=await env.DB.prepare("SELECT id FROM localproof_observations WHERE device_id=? AND event_uuid=?").bind(id,event).first();
       return respond({error:duplicate?"Duplicate observation event":"Replay, duplicate nonce or storage conflict",duplicate:Boolean(duplicate)},409);
     }
+    // A credit observation may satisfy a pending personal collection order. This only
+    // produces observed_paid; owner attestation is still required to confirm.
+    try { await matchPendingObservations(env, device.merchant_id); } catch { /* matching is best-effort */ }
     return respond({accepted:true,observation_id:event,state:"OBSERVED_UNVERIFIED",bank_verified:false,payment_marked_paid:false,fulfilment_triggered:false},202);
   }
   const merchantId=await authenticate(request,env);

@@ -9,35 +9,68 @@ import java.util.Locale
 import java.util.UUID
 
 class LocalProofNotificationListener : NotificationListenerService() {
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        Diag.note(this, "listener", "connected")
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        Diag.note(this, "listener", "disconnected")
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if(sbn==null) return
-        val prefs=getSharedPreferences("localproof",MODE_PRIVATE)
-        if(!prefs.getBoolean("consent",false)) return
-        val deviceId=prefs.getString("device_id","").orEmpty()
-        val base=prefs.getString("base","").orEmpty()
-        val allow=prefs.getString("packages","").orEmpty().split(',').map{it.trim()}.filter{it.isNotBlank()}.toSet()
-        if(deviceId.isBlank()||base.isBlank()||sbn.packageName !in allow) return
-        val extras=sbn.notification.extras
+        if (sbn == null) return
+        Diag.bump(this, "count_seen")
+        Diag.note(this, "last_package", sbn.packageName)
+        Diag.recordPackage(this, sbn.packageName)
+
+        val prefs = getSharedPreferences("localproof", MODE_PRIVATE)
+        if (!prefs.getBoolean("consent", false)) { Diag.note(this, "last_reason", "consent off"); return }
+        val deviceId = prefs.getString("device_id", "").orEmpty()
+        val base = prefs.getString("base", "").orEmpty()
+        val allow = prefs.getString("packages", "").orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (deviceId.isBlank()) { Diag.note(this, "last_reason", "no device id"); return }
+        if (base.isBlank()) { Diag.note(this, "last_reason", "no worker url"); return }
+        if (sbn.packageName !in allow) { Diag.note(this, "last_reason", "package not allowed"); return }
+        Diag.bump(this, "count_allowed")
+
+        val extras = sbn.notification.extras
         // Notification text is read locally for parsing only; it is never placed in the request.
-        val localText=listOf(
+        val localText = listOf(
             extras.getCharSequence("android.title")?.toString().orEmpty(),
             extras.getCharSequence("android.text")?.toString().orEmpty(),
             extras.getCharSequence("android.bigText")?.toString().orEmpty()
         ).joinToString(" ").take(3000)
-        val amountRegex=Regex("(?i)(?:INR|Rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
-        val amount=amountRegex.find(localText)?.groupValues?.getOrNull(1)?.replace(",","")?.toBigDecimalOrNull()
-        val utr=Regex("(?i)\\b(?:UTR|RRN|UPI REF(?:ERENCE)?|REF(?:ERENCE)? NO)\\s*[:#-]?\\s*([A-Z0-9]{8,22})\\b").find(localText)?.groupValues?.getOrNull(1)
-        if(amount==null && utr==null) return
-        val hasCredit=Regex("(?i)\\b(credited|received|deposited|credit to|added to)\\b").containsMatchIn(localText)
-        val hasDebit=Regex("(?i)\\b(debited|sent|paid|withdrawn|spent|debit from)\\b").containsMatchIn(localText)
-        val direction=if(hasCredit && !hasDebit) "credit" else if(hasDebit && !hasCredit) "debit" else "unknown"
-        val minor=amount?.multiply(java.math.BigDecimal(100))?.toLong()
-        val observed=SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX",Locale.US).format(Date(sbn.postTime))
-        val event=JSONObject().put("event_uuid",UUID.randomUUID().toString())
-            .put("source_package",sbn.packageName).put("parser_version","android-0.1.0")
-            .put("currency","INR").put("direction",direction).put("observed_at",observed)
-        if(minor!=null && minor>0) event.put("amount_minor",minor)
-        if(!utr.isNullOrBlank()) event.put("utr",utr)
-        Thread { try { Api.send(base,deviceId,event) } catch (_:Exception) { /* No silent paid-state action; user can inspect API/device state. */ } }.start()
+        val amountRegex = Regex("(?i)(?:INR|Rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
+        val amount = amountRegex.find(localText)?.groupValues?.getOrNull(1)?.replace(",", "")?.toBigDecimalOrNull()
+        val utr = Regex("(?i)\\b(?:UTR|RRN|UPI REF(?:ERENCE)?|REF(?:ERENCE)? NO)\\s*[:#-]?\\s*([A-Z0-9]{8,22})\\b").find(localText)?.groupValues?.getOrNull(1)
+        if (amount == null && utr == null) { Diag.note(this, "last_reason", "no amount or reference"); return }
+        val hasCredit = Regex("(?i)\\b(credited|received|deposited|credit to|added to)\\b").containsMatchIn(localText)
+        val hasDebit = Regex("(?i)\\b(debited|sent|paid|withdrawn|spent|debit from)\\b").containsMatchIn(localText)
+        val direction = if (hasCredit && !hasDebit) "credit" else if (hasDebit && !hasCredit) "debit" else "unknown"
+        Diag.note(this, "last_reason", "parsed direction=$direction")
+
+        val minor = amount?.multiply(java.math.BigDecimal(100))?.toLong()
+        val observed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date(sbn.postTime))
+        val event = JSONObject().put("event_uuid", UUID.randomUUID().toString())
+            .put("source_package", sbn.packageName).put("parser_version", "android-0.2.0")
+            .put("currency", "INR").put("direction", direction).put("observed_at", observed)
+        if (minor != null && minor > 0) event.put("amount_minor", minor)
+        if (!utr.isNullOrBlank()) event.put("utr", utr)
+
+        Thread {
+            try {
+                Api.send(base, deviceId, event)
+                Diag.bump(this, "count_sent")
+                Diag.note(this, "last_result", "sent ok")
+                Diag.note(this, "last_error", "")
+            } catch (e: Exception) {
+                Diag.bump(this, "count_failed")
+                Diag.note(this, "last_result", "send failed")
+                Diag.note(this, "last_error", e.message ?: e.javaClass.simpleName)
+            }
+        }.start()
     }
 }

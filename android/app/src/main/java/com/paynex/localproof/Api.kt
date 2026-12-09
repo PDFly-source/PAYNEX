@@ -27,6 +27,7 @@ object Api {
             .put("public_key_jwk",DeviceCrypto.publicJwk()).toString()
         return request(base,"/api/v1/localproof/devices","POST",apiKey,body)
     }
+    fun devices(base:String,apiKey:String):String = request(base,"/api/v1/localproof/devices","GET",apiKey,"")
     fun send(base:String,deviceId:String,event:JSONObject) {
         require(base.startsWith("https://",true)) { "HTTPS Worker URL required" }
         val raw=event.toString()

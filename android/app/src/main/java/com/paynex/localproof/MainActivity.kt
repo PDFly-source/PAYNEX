@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var pill: TextView
     private lateinit var consent: CheckBox
+    private lateinit var diag: TextView
 
     private val prefs by lazy { getSharedPreferences("localproof", MODE_PRIVATE) }
 
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
         status = findViewById(R.id.tvStatus)
         pill = findViewById(R.id.tvPill)
         consent = findViewById(R.id.cbConsent)
+        diag = findViewById(R.id.tvDiag)
 
         base.setText(prefs.getString("base", "https://paynex-api.sbn50088.workers.dev"))
         key.setText(SecretStore.decrypt(prefs.getString("api_key_enc", "")))
@@ -73,13 +75,45 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btnEnroll).setOnClickListener { enroll() }
         findViewById<Button>(R.id.btnRevoke).setOnClickListener { revoke() }
+        findViewById<Button>(R.id.btnDiagRefresh).setOnClickListener {
+            refreshDiag()
+            toast("Diagnostics refreshed")
+        }
+        findViewById<Button>(R.id.btnDiagCheck).setOnClickListener { checkConnection() }
 
         refreshPill()
+        refreshDiag()
     }
 
     override fun onResume() {
         super.onResume()
         refreshPill()
+        refreshDiag()
+    }
+
+    private fun refreshDiag() {
+        diag.text = Diag.snapshot(this)
+    }
+
+    private fun checkConnection() {
+        val worker = base.text.toString().trim()
+        val apiKey = key.text.toString().trim()
+        if (!worker.startsWith("https://", true) || apiKey.isBlank()) {
+            status.text = "Add the Worker URL and API key first."
+            return
+        }
+        status.text = "Checking the Worker…"
+        Thread {
+            try {
+                val body = Api.devices(worker, apiKey)
+                runOnUiThread {
+                    status.text = "Worker reachable. " + if (body.contains("\"devices\"")) "Devices listed OK." else "Unexpected response."
+                    refreshPill()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Connection failed: " + (e.message ?: e.javaClass.simpleName) }
+            }
+        }.start()
     }
 
     private fun enroll() {

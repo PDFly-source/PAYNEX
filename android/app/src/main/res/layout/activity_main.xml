@@ -286,6 +286,66 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Diagnostics -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginTop="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eyebrow_diag"
+                style="@style/PaynexEyebrow" />
+
+            <TextView
+                android:id="@+id/tvDiag"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="11dp"
+                android:text="@string/diag_initial"
+                android:textColor="@color/paynex_label"
+                android:textSize="10.5sp"
+                android:lineSpacingExtra="4dp"
+                android:fontFamily="monospace" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:text="@string/diag_hint"
+                android:textColor="@color/paynex_hint"
+                android:textSize="10sp"
+                android:fontFamily="@font/dmsans" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="14dp">
+
+                <Button
+                    android:id="@+id/btnDiagRefresh"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/btn_diag_refresh"
+                    style="@style/PaynexButtonSecondary" />
+
+                <Button
+                    android:id="@+id/btnDiagCheck"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:text="@string/btn_diag_check"
+                    style="@style/PaynexButtonSecondary" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Status / result -->
         <TextView
             android:id="@+id/tvStatus"

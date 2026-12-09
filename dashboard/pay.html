@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pay · PAYNEX</title>
+<meta name="robots" content="noindex,nofollow">
+<style>
+  :root{
+    --canvas:#08111E; --panel:#14243A; --panel2:#0E1B2B; --line:#269DB3CC;
+    --accent:#B8F477; --accent2:#8FD65B; --ink:#142416;
+    --text:#E9F1F7; --muted:#8FA6BC; --red:#FF7889; --amber:#F4C66A;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);
+    font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  body{min-height:100vh;background:
+    radial-gradient(900px 500px at 15% -10%, #2A4A68 0%, transparent 60%),
+    radial-gradient(700px 400px at 110% 110%, #1C3B52 0%, transparent 55%), var(--canvas)}
+  .wrap{max-width:520px;margin:0 auto;padding:28px 20px 56px}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:26px}
+  .mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--ink);
+    display:grid;place-items:center;font-weight:800;font-size:15px;letter-spacing:.02em}
+  .brand b{font-family:"Manrope",system-ui,sans-serif;letter-spacing:.02em;font-size:16px}
+  .card{background:linear-gradient(160deg,var(--panel),var(--panel2));border:1px solid var(--line);
+    border-radius:16px;padding:20px;margin-bottom:16px}
+  .label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .amount{font-family:"Manrope",system-ui,sans-serif;font-size:44px;font-weight:800;line-height:1.05;letter-spacing:-.01em}
+  .amount small{font-size:20px;font-weight:600;color:var(--muted);margin-left:6px}
+  .sub{color:var(--muted);font-size:14px;margin-top:8px;line-height:1.5}
+  .pill{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:650;padding:7px 12px;border-radius:999px;
+    border:1px solid var(--line);background:#0B1929}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--amber)}
+  .dot.ok{background:var(--accent)}
+  .dot.bad{background:var(--red)}
+  button{width:100%;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:750;
+    font-family:"Manrope",system-ui,sans-serif;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    color:var(--ink);cursor:pointer;letter-spacing:.02em}
+  button:disabled{opacity:.55;cursor:default}
+  a.open{display:block;text-align:center;text-decoration:none;margin-top:12px;padding:14px;border-radius:12px;
+    border:1px solid var(--accent);color:var(--accent);font-weight:700}
+  #qr{background:#fff;padding:12px;border-radius:12px;display:none;margin:16px auto 10px;width:max-content}
+  .kv{display:flex;justify-content:space-between;gap:14px;padding:9px 0;
+    border-bottom:1px solid #1E3247;font-size:13.5px}
+  .kv:last-child{border-bottom:0}
+  .kv span{color:var(--muted)}
+  .kv b{font-weight:650;word-break:break-all;text-align:right}
+  .err{color:var(--red);font-size:14px;margin-top:10px;min-height:18px}
+  .note{color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:14px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><div class="mark">P</div><b>PAYNEX</b></div>
+
+  <div class="card" id="intro">
+    <div class="label">Payment request</div>
+    <div class="amount" id="amount">—</div>
+    <div class="sub" id="desc">Loading this payment request…</div>
+  </div>
+
+  <div class="card" id="action">
+    <button id="pay" disabled>Create payment request</button>
+    <div class="err" id="error"></div>
+  </div>
+
+  <div class="card hidden" id="payPanel">
+    <div class="label">Status</div>
+    <div class="pill" style="margin-bottom:14px"><i class="dot" id="dot"></i><span id="statusText">Waiting for payment</span></div>
+    <div class="label">Pay this exact amount</div>
+    <div class="amount" id="payable" style="font-size:32px"></div>
+    <div class="sub">The paise matter. Pay the amount exactly as shown so the credit can be matched to this request.</div>
+    <div id="qr"></div>
+    <a class="open hidden" id="upiOpen" href="#" rel="noopener">Open UPI app</a>
+    <div style="margin-top:18px">
+      <div class="kv"><span>Reference</span><b id="ref">—</b></div>
+      <div class="kv"><span>Expires</span><b id="expires">—</b></div>
+    </div>
+  </div>
+
+  <p class="note">
+    PAYNEX never holds your money. The payment goes straight to the payee's own UPI ID, and this page only
+    reports what that payee confirms in their own UPI app. A detected credit is shown as pending until the payee
+    attests it.
+  </p>
+</div>
+
+<script src="/vendor/qrcode.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const token = new URLSearchParams(location.search).get("t") || "";
+let publicToken = null;
+let timer = null;
+
+const money = (minor) => "₹" + (Number(minor) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const when = (value) => {
+  if (!value) return "—";
+  const raw = String(value);
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? raw.replace(" ", "T") + "Z" : raw;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? raw : date.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+};
+
+function fail(message) {
+  $("error").textContent = message;
+}
+
+function setStatus(status, label) {
+  $("statusText").textContent = label || status;
+  $("dot").className = "dot" + (status === "confirmed" ? " ok" : (status === "expired" || status === "cancelled" ? " bad" : ""));
+}
+
+async function load() {
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) { fail("This payment link is not valid."); return; }
+  try {
+    const res = await fetch("/api/v1/personal/public/checkout/" + encodeURIComponent(token), { headers: { accept: "application/json" } });
+    const data = await res.json();
+    if (!res.ok || !data.available) {
+      $("amount").textContent = "Unavailable";
+      $("desc").textContent = data.reason === "link_exhausted" || data.reason === "link_used"
+        ? "This payment request has already been used."
+        : "This payment link is no longer active. Ask the payee for a fresh one.";
+      return;
+    }
+    $("amount").innerHTML = money(data.base_amount_minor) + "<small>+ paise</small>";
+    $("desc").textContent = (data.label ? data.label + ". " : "") + (data.note || "Pay the exact amount shown after you create the request.");
+    $("pay").disabled = false;
+  } catch {
+    fail("Could not reach the payment service. Check your connection and retry.");
+  }
+}
+
+async function createOrder() {
+  $("pay").disabled = true;
+  $("error").textContent = "";
+  try {
+    const res = await fetch("/api/v1/personal/public/checkout/" + encodeURIComponent(token) + "/orders", {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+    });
+    const data = await res.json();
+    if (!res.ok) { fail(data.error || "This payment request could not be created."); return; }
+    publicToken = data.public_token;
+    $("action").classList.add("hidden");
+    $("payPanel").classList.remove("hidden");
+    $("payable").textContent = money(data.payable_amount_minor);
+    $("ref").textContent = data.reference;
+    $("expires").textContent = when(data.expires_at);
+    if (data.upi_intent) {
+      $("upiOpen").href = data.upi_intent;
+      $("upiOpen").classList.remove("hidden");
+      if (window.QRCode) {
+        const box = $("qr");
+        box.innerHTML = "";
+        new QRCode(box, { text: data.upi_intent, width: 208, height: 208, colorDark: "#071321", colorLight: "#ffffff", correctLevel: QRCode.CorrectLevel.M });
+        box.style.display = "block";
+      }
+    }
+    setStatus("pending", "Waiting for payment");
+    poll();
+  } catch {
+    fail("Could not create the payment request. Retry in a moment.");
+    $("pay").disabled = false;
+  }
+}
+
+async function poll() {
+  if (!publicToken) return;
+  try {
+    const res = await fetch("/api/v1/personal/public/orders/" + encodeURIComponent(publicToken), { headers: { accept: "application/json" } });
+    if (res.ok) {
+      const data = await res.json();
+      const order = data.order || {};
+      setStatus(order.status, order.status_label);
+      if (order.status !== "pending") {
+        $("qr").style.display = "none";
+        $("upiOpen").classList.add("hidden");
+        if (order.status === "confirmed" || order.status === "expired" || order.status === "cancelled") return;
+      }
+    }
+  } catch { /* keep polling; a transient failure is not a payment result */ }
+  timer = setTimeout(poll, 6000);
+}
+
+$("pay").addEventListener("click", createOrder);
+window.addEventListener("beforeunload", () => clearTimeout(timer));
+load();
+</script>
+</body>
+</html>

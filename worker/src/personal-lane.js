@@ -17,6 +17,7 @@
  * PAYNEX never holds, pools or settles customer funds in this lane.
  */
 import { buildUpiIntent } from "./providers/upi-intent.js";
+import { newPublicToken, validateCheckoutLinkInput } from "./public-link.js";
 
 export const PERSONAL_ORDER_STATUSES = ["pending", "observed_paid", "confirmed", "expired", "cancelled"];
 export const MAX_OFFSET_PAISE = 9;
@@ -219,6 +220,94 @@ export async function matchPendingObservations(env, merchantId) {
   return { matched, ambiguous };
 }
 
+/**
+ * Create one personal collection order.
+ *
+ * Shared by the owner-authenticated route and the public checkout path, so caps,
+ * allowlist, offset allocation, audit events and the response shape stay identical
+ * whichever door the order came through. A public caller can only ever pass the
+ * amount and customer reference that the owner already fixed on a checkout link.
+ */
+export async function createPersonalOrder(env, { merchantId, amountMinor, customerRef = null, note = null }) {
+  const profile = await env.DB.prepare(
+    "SELECT * FROM personal_collection_profiles WHERE merchant_id=?"
+  ).bind(merchantId).first();
+  if (!profile) return { ok: false, status: 409, body: { error: "Configure the personal collection profile first" } };
+  if (!Number(profile.enabled)) return { ok: false, status: 409, body: { error: "Personal collection lane is disabled" } };
+
+  const customer = text(customerRef, 120) || null;
+  if (profile.allowlist_only === 1) {
+    if (!customer) return { ok: false, status: 400, body: { error: "A customer reference is required because this lane is allowlist-only" } };
+    const allowed = await env.DB.prepare(
+      "SELECT 1 AS ok FROM personal_collection_allowlist WHERE merchant_id=? AND customer_ref=?"
+    ).bind(merchantId, customer).first();
+    if (!allowed) return { ok: false, status: 403, body: { error: "This customer reference is not on the personal collection allowlist" } };
+  }
+
+  await env.DB.prepare("UPDATE personal_collection_orders SET status='expired' WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')").bind(merchantId).run();
+  const totals = await receivedTotals(env, merchantId);
+  const cap = checkCaps({ amountMinor, ...totals, profile });
+  if (!cap.ok) return { ok: false, status: 429, body: { error: "Personal collection cap blocked this order", reason: cap.reason, caps: {
+    daily_cap_minor: Number(profile.daily_cap_minor),
+    monthly_cap_minor: Number(profile.monthly_cap_minor),
+    max_order_minor: Number(profile.max_order_minor),
+    max_open_orders: Number(profile.max_open_orders)
+  } } };
+
+  const occupied = await env.DB.prepare(
+    "SELECT offset_paise FROM personal_collection_orders WHERE merchant_id=? AND base_amount_minor=? AND status IN ('pending','observed_paid')"
+  ).bind(merchantId, amountMinor).all();
+  const offset = allocateOffset(amountMinor, (occupied.results || []).map((row) => row.offset_paise));
+  if (offset === null) {
+    return { ok: false, status: 409, body: { error: "All unique amount slots for this base amount are in use; try again after a pending order expires", base_amount_minor: amountMinor } };
+  }
+
+  const payable = amountMinor + offset;
+  const ref = reference();
+  let intent;
+  try {
+    intent = buildUpiIntent({ upiId: profile.upi_id, payeeName: profile.payee_name, amountMinor: payable, currency: "INR", transactionId: ref });
+  } catch (error) {
+    return { ok: false, status: 400, body: { error: error.message } };
+  }
+  const id = crypto.randomUUID();
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO personal_collection_orders
+           (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,expires_at)
+         VALUES (?,?,?,?,?,?,'INR',?,?,'pending',datetime('now','+${ORDER_TTL_MINUTES} minutes'))`
+      ).bind(id, merchantId, ref, amountMinor, offset, payable, text(note, 200) || null, customer),
+      env.DB.prepare(
+        "INSERT INTO personal_collection_events (id,merchant_id,order_id,kind,detail_json) VALUES (?,?,?,'order_created',?)"
+      ).bind(crypto.randomUUID(), merchantId, id, JSON.stringify({ base_amount_minor: amountMinor, offset_paise: offset, payable_amount_minor: payable, customer_ref: customer }))
+    ]);
+  } catch {
+    return { ok: false, status: 409, body: { error: "Could not reserve this unique amount; retry with the same or a different amount" } };
+  }
+  const row = await env.DB.prepare("SELECT expires_at,created_at FROM personal_collection_orders WHERE id=?").bind(id).first();
+  return {
+    ok: true,
+    status: 201,
+    body: {
+      order_id: id,
+      reference: ref,
+      status: "pending",
+      base_amount_minor: amountMinor,
+      offset_paise: offset,
+      payable_amount_minor: payable,
+      currency: "INR",
+      upi_intent: intent,
+      qr_payload: intent,
+      expires_at: row?.expires_at || null,
+      created_at: row?.created_at || null,
+      lane: "personal_collection",
+      bank_verified: false,
+      note: "Customer pays this exact amount including paise. PAYNEX marks it observed_paid from a signed device observation and confirmed only after your attestation."
+    }
+  };
+}
+
 export async function handlePersonalLaneRequest(request, env, origin, authenticate, json) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -338,80 +427,13 @@ export async function handlePersonalLaneRequest(request, env, origin, authentica
   if (path === "/api/v1/personal/orders" && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return respond({ error: "Invalid JSON" }, 400); }
-    const profile = await env.DB.prepare(
-      "SELECT * FROM personal_collection_profiles WHERE merchant_id=?"
-    ).bind(merchantId).first();
-    if (!profile) return respond({ error: "Configure the personal collection profile first" }, 409);
-    if (!Number(profile.enabled)) return respond({ error: "Personal collection lane is disabled" }, 409);
-
-    const amountMinor = Number(body.amount_minor);
-    const customerRef = text(body.customer_ref, 120) || null;
-    if (profile.allowlist_only === 1) {
-      if (!customerRef) return respond({ error: "A customer reference is required because this lane is allowlist-only" }, 400);
-      const allowed = await env.DB.prepare(
-        "SELECT 1 AS ok FROM personal_collection_allowlist WHERE merchant_id=? AND customer_ref=?"
-      ).bind(merchantId, customerRef).first();
-      if (!allowed) return respond({ error: "This customer reference is not on the personal collection allowlist" }, 403);
-    }
-
-    await env.DB.prepare("UPDATE personal_collection_orders SET status='expired' WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')").bind(merchantId).run();
-    const totals = await receivedTotals(env, merchantId);
-    const cap = checkCaps({ amountMinor, ...totals, profile });
-    if (!cap.ok) return respond({ error: "Personal collection cap blocked this order", reason: cap.reason, caps: {
-      daily_cap_minor: Number(profile.daily_cap_minor),
-      monthly_cap_minor: Number(profile.monthly_cap_minor),
-      max_order_minor: Number(profile.max_order_minor),
-      max_open_orders: Number(profile.max_open_orders)
-    } }, 429);
-
-    const occupied = await env.DB.prepare(
-      "SELECT offset_paise FROM personal_collection_orders WHERE merchant_id=? AND base_amount_minor=? AND status IN ('pending','observed_paid')"
-    ).bind(merchantId, amountMinor).all();
-    const offset = allocateOffset(amountMinor, (occupied.results || []).map((row) => row.offset_paise));
-    if (offset === null) {
-      return respond({ error: "All unique amount slots for this base amount are in use; try again after a pending order expires", base_amount_minor: amountMinor }, 409);
-    }
-
-    const payable = amountMinor + offset;
-    const ref = reference();
-    let intent;
-    try {
-      intent = buildUpiIntent({ upiId: profile.upi_id, payeeName: profile.payee_name, amountMinor: payable, currency: "INR", transactionId: ref });
-    } catch (error) {
-      return respond({ error: error.message }, 400);
-    }
-    const id = crypto.randomUUID();
-    try {
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO personal_collection_orders
-             (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,expires_at)
-           VALUES (?,?,?,?,?,?,'INR',?,?,'pending',datetime('now','+${ORDER_TTL_MINUTES} minutes'))`
-        ).bind(id, merchantId, ref, amountMinor, offset, payable, text(body.note, 200) || null, customerRef),
-        env.DB.prepare(
-          "INSERT INTO personal_collection_events (id,merchant_id,order_id,kind,detail_json) VALUES (?,?,?,'order_created',?)"
-        ).bind(crypto.randomUUID(), merchantId, id, JSON.stringify({ base_amount_minor: amountMinor, offset_paise: offset, payable_amount_minor: payable, customer_ref: customerRef }))
-      ]);
-    } catch {
-      return respond({ error: "Could not reserve this unique amount; retry with the same or a different amount" }, 409);
-    }
-    const row = await env.DB.prepare("SELECT expires_at,created_at FROM personal_collection_orders WHERE id=?").bind(id).first();
-    return respond({
-      order_id: id,
-      reference: ref,
-      status: "pending",
-      base_amount_minor: amountMinor,
-      offset_paise: offset,
-      payable_amount_minor: payable,
-      currency: "INR",
-      upi_intent: intent,
-      qr_payload: intent,
-      expires_at: row?.expires_at || null,
-      created_at: row?.created_at || null,
-      lane: "personal_collection",
-      bank_verified: false,
-      note: "Customer pays this exact amount including paise. PAYNEX marks it observed_paid from a signed device observation and confirmed only after your attestation."
-    }, 201);
+    const created = await createPersonalOrder(env, {
+      merchantId,
+      amountMinor: Number(body.amount_minor),
+      customerRef: body.customer_ref,
+      note: body.note
+    });
+    return respond(created.body, created.status);
   }
 
   if (path === "/api/v1/personal/orders" && request.method === "GET") {
@@ -495,6 +517,68 @@ export async function handlePersonalLaneRequest(request, env, origin, authentica
         note: "Recorded as owner-confirmed from a signed device observation. PAYNEX did not access your bank account."
       }, 200);
     }
+  }
+
+  // ---- public checkout links ----
+  if (path === "/api/v1/personal/checkout-links" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return respond({ error: "Invalid JSON" }, 400); }
+    let input;
+    try { input = validateCheckoutLinkInput(body); } catch (error) { return respond({ error: error.message }, 400); }
+    const profile = await env.DB.prepare(
+      "SELECT enabled FROM personal_collection_profiles WHERE merchant_id=?"
+    ).bind(merchantId).first();
+    if (!profile) return respond({ error: "Configure the personal collection profile first" }, 409);
+    if (!Number(profile.enabled)) return respond({ error: "Personal collection lane is disabled" }, 409);
+    const allowed = await env.DB.prepare(
+      "SELECT 1 AS ok FROM personal_collection_allowlist WHERE merchant_id=? AND customer_ref=?"
+    ).bind(merchantId, input.customerRef).first();
+    if (!allowed) return respond({ error: "Add this customer reference to the personal collection allowlist first" }, 403);
+
+    const token = newPublicToken();
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO personal_collection_checkout_links
+         (id,merchant_id,token,label,base_amount_minor,customer_ref,note,max_uses,expires_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`
+    ).bind(id, merchantId, token, input.label, input.amountMinor, input.customerRef, input.note, input.maxUses, input.expiresAt).run();
+    await env.DB.prepare(
+      "INSERT INTO personal_collection_events (id,merchant_id,order_id,kind,detail_json) VALUES (?,?,NULL,'checkout_link_created',?)"
+    ).bind(crypto.randomUUID(), merchantId, JSON.stringify({
+      link_id: id, base_amount_minor: input.amountMinor, customer_ref: input.customerRef, max_uses: input.maxUses
+    })).run();
+    return respond({
+      link_id: id,
+      token,
+      public_path: "/pay.html?t=" + token,
+      base_amount_minor: input.amountMinor,
+      customer_ref: input.customerRef,
+      max_uses: input.maxUses,
+      expires_at: input.expiresAt,
+      lane: "personal_collection",
+      bank_verified: false,
+      note: "Share this path on your Worker host. The amount and customer reference are fixed server-side, so the merchant API key is never exposed."
+    }, 201);
+  }
+
+  if (path === "/api/v1/personal/checkout-links" && request.method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at,created_at
+         FROM personal_collection_checkout_links WHERE merchant_id=? ORDER BY created_at DESC LIMIT 200`
+    ).bind(merchantId).all();
+    return respond({ links: (rows.results || []).map((row) => ({
+      ...row,
+      public_path: "/pay.html?t=" + row.token,
+      uses_remaining: Math.max(0, Number(row.max_uses) - Number(row.uses))
+    })) }, 200);
+  }
+
+  const linkRoute = path.match(/^\/api\/v1\/personal\/checkout-links\/([A-Za-z0-9-]{8,64})$/);
+  if (linkRoute && request.method === "DELETE") {
+    const result = await env.DB.prepare(
+      "UPDATE personal_collection_checkout_links SET enabled=0, updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+    ).bind(linkRoute[1], merchantId).run();
+    return respond({ disabled: Number(result.meta?.changes || 0) }, 200);
   }
 
   // ---- reconciliation ----

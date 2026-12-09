@@ -4,56 +4,216 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.CheckBox
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 
+/**
+ * PAYNEX LocalProof device console.
+ *
+ * Visual language mirrors the PAYNEX merchant dashboard: deep navy canvas, lime
+ * accent, Manrope headings, DM Sans body copy, glassy cards and pill status chips.
+ *
+ * Behaviour is unchanged from the previous build: settings live in the same
+ * "localproof" preferences, the API key stays encrypted by the Android Keystore,
+ * and a notification observation never marks a payment paid.
+ */
 class MainActivity : Activity() {
     private lateinit var base: EditText
     private lateinit var key: EditText
     private lateinit var packages: EditText
     private lateinit var device: EditText
     private lateinit var status: TextView
+    private lateinit var pill: TextView
+    private lateinit var consent: CheckBox
+    private lateinit var diag: TextView
+
+    private val prefs by lazy { getSharedPreferences("localproof", MODE_PRIVATE) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefs=getSharedPreferences("localproof",MODE_PRIVATE)
-        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(32,32,32,32) }
-        fun field(hint:String,value:String="",secret:Boolean=false)=EditText(this).apply { this.hint=hint; setText(value); if(secret) inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        root.addView(TextView(this).apply { text="PAYNEX LocalProof\nDevice observation only — not bank verification"; textSize=20f })
-        base=field("PAYNEX Worker URL",prefs.getString("base","https://paynex-api.sbn50088.workers.dev")!!)
-        key=field("Merchant API key (encrypted with Android Keystore)",SecretStore.decrypt(prefs.getString("api_key_enc","")),true)
-        packages=field("Allowed UPI app package names, comma-separated",prefs.getString("packages","")!!)
-        device=field("Enrolled device ID",prefs.getString("device_id","")!!)
-        listOf(base,key,packages,device).forEach { root.addView(it) }
-        status=TextView(this).apply { text="Notification access reads only the app notifications you explicitly allow. Parsing happens locally; only amount/reference metadata, app package, parser version and observation time may be sent. This is NOT bank verification and never marks payments paid."; textSize=14f }
-        root.addView(status)
-        val consent=CheckBox(this).apply {
-            text="I understand the data collection described above and explicitly consent to enable notification observation."
-            isChecked=prefs.getBoolean("consent",false)
+        setContentView(R.layout.activity_main)
+
+        base = findViewById(R.id.etBase)
+        key = findViewById(R.id.etKey)
+        packages = findViewById(R.id.etPackages)
+        device = findViewById(R.id.etDevice)
+        status = findViewById(R.id.tvStatus)
+        pill = findViewById(R.id.tvPill)
+        consent = findViewById(R.id.cbConsent)
+        diag = findViewById(R.id.tvDiag)
+
+        base.setText(prefs.getString("base", "https://paynex-api.sbn50088.workers.dev"))
+        key.setText(SecretStore.decrypt(prefs.getString("api_key_enc", "")))
+        packages.setText(prefs.getString("packages", ""))
+        device.setText(prefs.getString("device_id", ""))
+        consent.isChecked = prefs.getBoolean("consent", false)
+
+        consent.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean("consent", checked).apply()
+            refreshPill()
         }
-        root.addView(consent)
-        root.addView(Button(this).apply { text="Save settings"; setOnClickListener { save(); toast("Settings saved locally") } })
-        root.addView(Button(this).apply { text="Enroll this device"; setOnClickListener { save(); Thread { try { val response=JSONObject(Api.enroll(base.text.toString(),key.text.toString())); runOnUiThread { device.setText(response.getString("device_id")); save(); status.text="Device enrolled. Keep the private key on this phone."; } } catch(e:Exception) { runOnUiThread { status.text=e.message; } } }.start() } })
-        root.addView(Button(this).apply { text="Enable notification access"; setOnClickListener {
-            if(!consent.isChecked) { status.text="Please read and accept the disclosure first."; return@setOnClickListener }
-            prefs.edit().putBoolean("consent",true).apply()
+
+        findViewById<Button>(R.id.btnSave).setOnClickListener {
+            save()
+            status.text = getString(R.string.status_ready)
+            toast("Settings saved locally")
+            refreshPill()
+        }
+
+        findViewById<Button>(R.id.btnNotification).setOnClickListener {
+            if (!consent.isChecked) {
+                status.text = "Please read and accept the disclosure first."
+                return@setOnClickListener
+            }
+            prefs.edit().putBoolean("consent", true).apply()
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        } })
-        root.addView(Button(this).apply { text="Disconnect (revoke device)"; setOnClickListener { prefs.edit().putBoolean("consent",false).apply(); save(); Thread { try { require(base.text.toString().startsWith("https://",true)) { "Use an HTTPS PAYNEX Worker URL" }; val url=java.net.URL(base.text.toString().trimEnd('/')+"/api/v1/localproof/devices/"+device.text.toString()); val c=url.openConnection() as java.net.HttpURLConnection; c.requestMethod="DELETE"; c.setRequestProperty("Authorization","Bearer "+key.text); val code=c.responseCode; runOnUiThread { status.text=if(code in 200..299) "Device revoked. You can disable notification access in Android Settings." else "Revoke failed: HTTP $code"; }; } catch(e:Exception){runOnUiThread{status.text=e.message}} }.start() } })
-        setContentView(root)
+        }
+
+        findViewById<Button>(R.id.btnEnroll).setOnClickListener { enroll() }
+        findViewById<Button>(R.id.btnRevoke).setOnClickListener { revoke() }
+        findViewById<Button>(R.id.btnDiagRefresh).setOnClickListener {
+            refreshDiag()
+            toast("Diagnostics refreshed")
+        }
+        findViewById<Button>(R.id.btnDiagCheck).setOnClickListener { checkConnection() }
+
+        refreshPill()
+        refreshDiag()
     }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPill()
+        refreshDiag()
+    }
+
+    private fun refreshDiag() {
+        diag.text = Diag.snapshot(this)
+    }
+
+    private fun checkConnection() {
+        val worker = base.text.toString().trim()
+        val apiKey = key.text.toString().trim()
+        if (!worker.startsWith("https://", true) || apiKey.isBlank()) {
+            status.text = "Add the Worker URL and API key first."
+            return
+        }
+        status.text = "Checking the Worker…"
+        Thread {
+            try {
+                val body = Api.devices(worker, apiKey)
+                runOnUiThread {
+                    status.text = "Worker reachable. " + if (body.contains("\"devices\"")) "Devices listed OK." else "Unexpected response."
+                    refreshPill()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Connection failed: " + (e.message ?: e.javaClass.simpleName) }
+            }
+        }.start()
+    }
+
+    private fun enroll() {
+        val worker = base.text.toString().trim()
+        val apiKey = key.text.toString().trim()
+        if (!worker.startsWith("https://", true)) {
+            status.text = "Use an HTTPS PAYNEX Worker URL."
+            return
+        }
+        if (apiKey.isBlank()) {
+            status.text = "Add the merchant API key before enrolling."
+            return
+        }
+        save()
+        status.text = "Enrolling this device with PAYNEX…"
+        Thread {
+            try {
+                val response = JSONObject(Api.enroll(worker, apiKey))
+                val id = response.getString("device_id")
+                runOnUiThread {
+                    device.setText(id)
+                    save()
+                    status.text = "Device enrolled. The private key stays on this phone; only signed, minimised observations are sent."
+                    refreshPill()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = e.message ?: "Enrollment failed." }
+            }
+        }.start()
+    }
+
+    private fun revoke() {
+        val worker = base.text.toString().trim()
+        val apiKey = key.text.toString()
+        val id = device.text.toString().trim()
+        if (id.isBlank()) {
+            status.text = "No enrolled device to revoke."
+            return
+        }
+        status.text = "Revoking this device…"
+        Thread {
+            try {
+                require(worker.startsWith("https://", true)) { "Use an HTTPS PAYNEX Worker URL" }
+                val url = java.net.URL(worker.trimEnd('/') + "/api/v1/localproof/devices/" + id)
+                val connection = url.openConnection() as java.net.HttpURLConnection
+                connection.requestMethod = "DELETE"
+                connection.setRequestProperty("Authorization", "Bearer " + apiKey)
+                val code = connection.responseCode
+                connection.disconnect()
+                runOnUiThread {
+                    if (code in 200..299) {
+                        prefs.edit().putBoolean("consent", false).apply()
+                        consent.isChecked = false
+                        device.setText("")
+                        save()
+                        status.text = "Device revoked. You can disable notification access in Android Settings."
+                    } else {
+                        status.text = "Revoke failed: HTTP $code"
+                    }
+                    refreshPill()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = e.message ?: "Revoke failed." }
+            }
+        }.start()
+    }
+
+    private fun refreshPill() {
+        val enrolled = device.text.toString().trim().isNotBlank()
+        val notified = notificationAccessGranted()
+        val label: String
+        val accent: Boolean
+        when {
+            !enrolled -> { label = getString(R.string.pill_not_enrolled); accent = false }
+            !consent.isChecked -> { label = getString(R.string.pill_consent_missing); accent = false }
+            notified -> { label = getString(R.string.pill_active); accent = true }
+            else -> { label = getString(R.string.pill_configured); accent = false }
+        }
+        pill.text = label
+        pill.setTextColor(getColor(if (accent) R.color.paynex_accent else R.color.paynex_muted))
+        pill.setCompoundDrawablesWithIntrinsicBounds(
+            if (accent) R.drawable.bg_dot else R.drawable.bg_dot_amber, 0, 0, 0
+        )
+    }
+
+    private fun notificationAccessGranted(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        return enabled.split(":").any { it.contains(packageName) }
+    }
+
     private fun save() {
-        val worker=base.text.toString().trim()
-        getSharedPreferences("localproof",MODE_PRIVATE).edit()
-            .putString("base",worker)
-            .putString("api_key_enc",SecretStore.encrypt(key.text.toString()))
+        val worker = base.text.toString().trim()
+        prefs.edit()
+            .putString("base", worker)
+            .putString("api_key_enc", SecretStore.encrypt(key.text.toString()))
             .remove("api_key")
-            .putString("packages",packages.text.toString())
-            .putString("device_id",device.text.toString().trim()).apply()
+            .putString("packages", packages.text.toString())
+            .putString("device_id", device.text.toString().trim())
+            .apply()
     }
-    private fun toast(value:String)=Toast.makeText(this,value,Toast.LENGTH_LONG).show()
+
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
 }

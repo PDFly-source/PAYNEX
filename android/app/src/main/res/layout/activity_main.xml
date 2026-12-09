@@ -1,0 +1,386 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent"
+    android:fillViewport="true"
+    android:clipToPadding="false"
+    android:scrollbars="none"
+    android:paddingTop="10dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="30dp">
+
+        <!-- Brand header -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_logo"
+                android:gravity="center"
+                android:text="P"
+                android:textColor="@color/paynex_accent_ink"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:fontFamily="@font/manrope" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:layout_marginStart="13dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/brand"
+                    android:textColor="@color/paynex_text"
+                    android:textSize="18sp"
+                    android:letterSpacing="0.12"
+                    android:textStyle="bold"
+                    android:fontFamily="@font/manrope" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/brand_sub"
+                    android:textColor="@color/paynex_muted"
+                    android:textSize="11sp"
+                    android:fontFamily="@font/dmsans"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Status pill -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/tvPill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill"
+                android:drawableStart="@drawable/bg_dot_amber"
+                android:drawablePadding="8dp"
+                android:paddingStart="13dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:text="@string/pill_not_enrolled"
+                android:textColor="@color/paynex_muted"
+                android:textSize="11sp"
+                android:letterSpacing="0.03"
+                android:fontFamily="@font/dmsans" />
+        </LinearLayout>
+
+        <!-- Connection -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginTop="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eyebrow_connection"
+                style="@style/PaynexEyebrow" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_worker"
+                style="@style/PaynexLabel" />
+
+            <EditText
+                android:id="@+id/etBase"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/hint_worker"
+                android:inputType="textUri"
+                android:importantForAutofill="no"
+                style="@style/PaynexInput" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_key"
+                style="@style/PaynexLabel" />
+
+            <EditText
+                android:id="@+id/etKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/hint_key"
+                android:inputType="textPassword"
+                android:importantForAutofill="no"
+                style="@style/PaynexInput" />
+
+            <Button
+                android:id="@+id/btnSave"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/btn_save"
+                style="@style/PaynexButtonPrimary" />
+        </LinearLayout>
+
+        <!-- Consent -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginTop="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eyebrow_consent"
+                style="@style/PaynexEyebrow" />
+
+            <CheckBox
+                android:id="@+id/cbConsent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/paynex_accent"
+                android:text="@string/consent_title"
+                android:textColor="@color/paynex_text"
+                android:textSize="12sp"
+                android:lineSpacingExtra="3dp"
+                android:fontFamily="@font/dmsans" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/consent_body"
+                android:textColor="@color/paynex_muted"
+                android:textSize="11sp"
+                android:lineSpacingExtra="4dp"
+                android:fontFamily="@font/dmsans" />
+        </LinearLayout>
+
+        <!-- Observation scope -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginTop="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eyebrow_observation"
+                style="@style/PaynexEyebrow" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_packages"
+                style="@style/PaynexLabel" />
+
+            <EditText
+                android:id="@+id/etPackages"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/hint_packages"
+                android:inputType="textNoSuggestions"
+                android:textSize="12sp"
+                android:importantForAutofill="no"
+                style="@style/PaynexInput" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:text="@string/packages_hint"
+                android:textColor="@color/paynex_hint"
+                android:textSize="10sp"
+                android:fontFamily="@font/dmsans" />
+
+            <Button
+                android:id="@+id/btnNotification"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/btn_notification"
+                style="@style/PaynexButtonSecondary" />
+        </LinearLayout>
+
+        <!-- Device -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginTop="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eyebrow_device"
+                style="@style/PaynexEyebrow" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_device"
+                style="@style/PaynexLabel" />
+
+            <EditText
+                android:id="@+id/etDevice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="@string/hint_device"
+                android:inputType="textNoSuggestions"
+                android:textSize="12sp"
+                android:importantForAutofill="no"
+                style="@style/PaynexInput" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="16dp">
+
+                <Button
+                    android:id="@+id/btnEnroll"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/btn_enroll"
+                    style="@style/PaynexButtonPrimary" />
+
+                <Button
+                    android:id="@+id/btnRevoke"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:text="@string/btn_revoke"
+                    style="@style/PaynexButtonDanger" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Diagnostics -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="18dp"
+            android:layout_marginTop="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eyebrow_diag"
+                style="@style/PaynexEyebrow" />
+
+            <TextView
+                android:id="@+id/tvDiag"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="11dp"
+                android:text="@string/diag_initial"
+                android:textColor="@color/paynex_label"
+                android:textSize="10.5sp"
+                android:lineSpacingExtra="4dp"
+                android:fontFamily="monospace" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:text="@string/diag_hint"
+                android:textColor="@color/paynex_hint"
+                android:textSize="10sp"
+                android:fontFamily="@font/dmsans" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="14dp">
+
+                <Button
+                    android:id="@+id/btnDiagRefresh"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/btn_diag_refresh"
+                    style="@style/PaynexButtonSecondary" />
+
+                <Button
+                    android:id="@+id/btnDiagCheck"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:text="@string/btn_diag_check"
+                    style="@style/PaynexButtonSecondary" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Status / result -->
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_notice"
+            android:padding="13dp"
+            android:text="@string/status_ready"
+            android:textColor="@color/paynex_amber_text"
+            android:textSize="11sp"
+            android:lineSpacingExtra="4dp"
+            android:fontFamily="@font/dmsans" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:paddingStart="13dp"
+            android:paddingEnd="13dp"
+            android:text="@string/notice"
+            android:textColor="@color/paynex_muted"
+            android:textSize="10sp"
+            android:lineSpacingExtra="3dp"
+            android:fontFamily="@font/dmsans" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:text="@string/footer"
+            android:textColor="#657894"
+            android:textSize="9sp"
+            android:letterSpacing="0.08"
+            android:fontFamily="@font/dmsans" />
+    </LinearLayout>
+</ScrollView>

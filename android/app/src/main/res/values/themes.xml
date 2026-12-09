@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PAYNEX" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_app</item>
+        <item name="android:colorBackground">@color/paynex_bg</item>
+        <item name="android:statusBarColor">@color/paynex_bg</item>
+        <item name="android:navigationBarColor">@color/paynex_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorAccent">@color/paynex_accent</item>
+        <item name="android:colorControlActivated">@color/paynex_accent</item>
+        <item name="android:textColorPrimary">@color/paynex_text</item>
+        <item name="android:textColorSecondary">@color/paynex_muted</item>
+        <item name="android:textColorHint">@color/paynex_hint</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+
+    <style name="PaynexEyebrow">
+        <item name="android:textSize">9sp</item>
+        <item name="android:letterSpacing">0.2</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/paynex_accent</item>
+        <item name="android:fontFamily">@font/manrope</item>
+    </style>
+
+    <style name="PaynexLabel">
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/paynex_label</item>
+        <item name="android:fontFamily">@font/dmsans</item>
+        <item name="android:layout_marginTop">14dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+    </style>
+
+    <style name="PaynexInput">
+        <item name="android:background">@drawable/bg_input</item>
+        <item name="android:textColor">@color/paynex_text</item>
+        <item name="android:textColorHint">@color/paynex_hint</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">@font/dmsans</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">13dp</item>
+        <item name="android:paddingBottom">13dp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <style name="PaynexButtonPrimary">
+        <item name="android:background">@drawable/bg_btn_primary</item>
+        <item name="android:textColor">@color/paynex_accent_ink</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.02</item>
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="PaynexButtonSecondary">
+        <item name="android:background">@drawable/bg_btn_secondary</item>
+        <item name="android:textColor">@color/paynex_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.02</item>
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="PaynexButtonDanger">
+        <item name="android:background">@drawable/bg_btn_danger</item>
+        <item name="android:textColor">@color/paynex_red_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+</resources>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PAYNEX LocalProof</string>
+    <string name="brand">PAYNEX</string>
+    <string name="brand_sub">LocalProof · device observation</string>
+    <string name="eyebrow_connection">CONNECTION</string>
+    <string name="eyebrow_consent">CONSENT</string>
+    <string name="eyebrow_observation">OBSERVATION SCOPE</string>
+    <string name="eyebrow_device">DEVICE</string>
+    <string name="label_worker">Worker URL</string>
+    <string name="label_key">Merchant API key</string>
+    <string name="label_packages">Allowed UPI app packages</string>
+    <string name="label_device">Enrolled device ID</string>
+    <string name="hint_worker">https://paynex-api.sbn50088.workers.dev</string>
+    <string name="hint_key">Encrypted with the Android Keystore</string>
+    <string name="hint_packages">com.paytm.app, com.phonepe.app, com.google.android.apps.nbu.paisa.user</string>
+    <string name="hint_device">Not enrolled yet</string>
+    <string name="btn_save">Save settings</string>
+    <string name="btn_notification">Enable notification access</string>
+    <string name="btn_enroll">Enroll this device</string>
+    <string name="btn_revoke">Revoke device</string>
+    <string name="consent_title">I understand the data collection described below and explicitly consent to enable notification observation.</string>
+    <string name="consent_body">Notification access reads only the app notifications you explicitly allow. Parsing happens locally; only amount and reference metadata, app package, parser version and observation time may be sent. This is NOT bank verification and never marks a payment paid.</string>
+    <string name="notice">Device observation only. A signed notification never marks a payment paid; the owner must still confirm the credit in their own UPI app.</string>
+    <string name="status_ready">Ready. Save your connection settings to begin.</string>
+    <string name="pill_not_enrolled">Not enrolled</string>
+    <string name="pill_consent_missing">Consent required</string>
+    <string name="pill_active">Observation active</string>
+    <string name="pill_configured">Enrolled · notification access off</string>
+    <string name="footer">PAYNEX · personal collection lane · v0.2.0</string>
+    <string name="packages_hint">Comma-separated package names. Only these apps are observed.</string>
+</resources>

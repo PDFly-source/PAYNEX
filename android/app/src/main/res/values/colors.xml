@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paynex_bg">#08111E</color>
+    <color name="paynex_panel">#101C2C</color>
+    <color name="paynex_panel2">#14243A</color>
+    <color name="paynex_line">#269DB3CC</color>
+    <color name="paynex_line_soft">#1A9DB3CC</color>
+    <color name="paynex_text">#F3F7FC</color>
+    <color name="paynex_muted">#96A8BD</color>
+    <color name="paynex_label">#AEBDD2</color>
+    <color name="paynex_hint">#6F83A1</color>
+    <color name="paynex_accent">#B8F477</color>
+    <color name="paynex_accent_deep">#8FD65B</color>
+    <color name="paynex_accent_ink">#142416</color>
+    <color name="paynex_blue">#77C8FF</color>
+    <color name="paynex_amber">#F4C66A</color>
+    <color name="paynex_amber_bg">#2C2618</color>
+    <color name="paynex_amber_line">#66542B</color>
+    <color name="paynex_amber_text">#E9D49E</color>
+    <color name="paynex_red">#FF7889</color>
+    <color name="paynex_red_bg">#3E222D</color>
+    <color name="paynex_red_line">#663344</color>
+    <color name="paynex_red_text">#FF9BA7</color>
+    <color name="paynex_input_bg">#091625</color>
+    <color name="paynex_btn_bg">#172A41</color>
+    <color name="paynex_white_12">#1FFFFFFF</color>
+    <color name="paynex_white_20">#33FFFFFF</color>
+</resources>

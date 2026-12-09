@@ -12,6 +12,7 @@ import { PROVIDER_ADAPTERS } from "./provider-adapters.js";
 import { parseBankStatementCsv } from "./statement-csv.js";
 import { handleLocalProofRequest } from "./localproof.js";
 import { handlePersonalLaneRequest } from "./personal-lane.js";
+import { handlePublicCheckoutRequest } from "./personal-checkout.js";
 import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
@@ -604,6 +605,10 @@ export default {
           }
         });
       }
+    }
+    if (url.pathname.startsWith("/api/v1/personal/public/")) {
+      const publicCheckoutResponse = await handlePublicCheckoutRequest(request, env, origin, json);
+      if (publicCheckoutResponse) return publicCheckoutResponse;
     }
     if (url.pathname.startsWith("/api/v1/personal/")) {
       const personalResponse = await handlePersonalLaneRequest(request, env, origin, authenticate, json);

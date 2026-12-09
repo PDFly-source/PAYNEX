@@ -72,7 +72,8 @@ pending ──credit observation (exact amount, in window)──▶ observed_pai
 
 ## API
 
-All routes require merchant authentication.
+All routes require merchant authentication, except the `/public/` routes described in
+[Public checkout path](#public-checkout-path).
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -87,17 +88,57 @@ All routes require merchant authentication.
 | `POST` | `/api/v1/personal/orders/{id}/confirm` | owner attestation → `confirmed` |
 | `POST` | `/api/v1/personal/reconcile` | match unmatched credit observations |
 | `GET` | `/api/v1/personal/unmatched` | credits with no matching order |
+| `POST` | `/api/v1/personal/checkout-links` | mint a public payment link (fixed amount + customer ref) |
+| `GET` | `/api/v1/personal/checkout-links` | list links with remaining uses |
+| `DELETE` | `/api/v1/personal/checkout-links/{id}` | disable a link |
 
 `confirm` requires `{"owner_attests_credit_visible": true}` and an existing signed
 observation; it cannot be used to confirm an order with no device evidence.
+
+## Public checkout path
+
+A website, web app or Android app cannot hold the merchant API key. Instead the owner
+mints a link whose amount and `customer_ref` are fixed server-side, and the payer only
+ever sees that one link.
+
+| Method | Route | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/personal/public/checkout/{token}` | none | preview amount, label and remaining uses |
+| `POST` | `/api/v1/personal/public/checkout/{token}/orders` | none | create one order from the link's fixed amount |
+| `GET` | `/api/v1/personal/public/orders/{public_token}` | none | order status for the payer |
+
+`dashboard/pay.html?t={token}` is the ready-made payer page: it previews the link,
+creates the order, renders the UPI QR and polls the status until the order leaves
+`pending`.
+
+Rules that keep the public path narrow:
+
+- The caller cannot choose an amount or a customer reference. Both come from the link,
+  so caps, the allowlist, the unique paise offset and the audit events behave exactly
+  as they do for an owner-created order.
+- Each link has a `max_uses` budget and an optional `expires_at`. A use is reserved with
+  a conditional `UPDATE` before the order is attempted and released again if the order
+  is refused, so two payers cannot both consume the last slot.
+- The status is readable only through a random 48 character `public_token` stored in
+  `personal_collection_public_orders`. The view carries no merchant id, no internal
+  customer reference and no observation id, and the UPI intent is withheld once the
+  order is no longer payable.
+- No public route can reach `confirmed`. A payer polling a status can never attest a
+  payment; only the owner can, and only against a signed device observation.
+
+Order creation is shared: `createPersonalOrder()` in `worker/src/personal-lane.js` is
+used by both the owner route and the public route, so the two doors cannot drift.
 
 ## Deployment
 
 ```bash
 cd worker
-npm run db:migrate:personal:local      # local D1
+npm run db:migrate:personal:local      # local D1 (0031 lane, 0032 public links)
 npm run db:migrate:personal:staging    # staging D1 (paynex-v2-staging)
 ```
+
+`0032_public_checkout_links.sql` is additive and idempotent (no `ALTER TABLE`), so it is
+safe to re-apply. Both deploy workflows apply it and then verify the two new tables.
 
 Apply the migration before deploying the Worker bundle. Never deploy the Worker first.
 
@@ -115,3 +156,8 @@ Apply the migration before deploying the Worker bundle. Never deploy the Worker 
 `worker/test/personal-lane.test.js` covers offset allocation and exhaustion, every cap
 branch, credit/debit direction handling, exact-amount matching with the paise offset, the
 time window and grace period, ambiguity reporting, and route authentication.
+
+`worker/test/public-checkout.test.js` covers token shape, link validation, the disabled /
+exhausted / expired link states, the public order view (no internal identifiers, intent
+withheld after `pending`), the atomic use reservation and its release on refusal, and
+token-scoped status reads.

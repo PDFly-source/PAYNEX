@@ -217,3 +217,14 @@ The supplied report says two real ₹1.01 credits arrived before the package nam
 - [LocalProof status](LOCALPROOF-STATUS.md)
 - [LocalProof safety and limitations](PERSONAL-UPI-SAFETY-AND-LIMITATIONS.md)
 - [Latest work log](PAYNEX-LATEST-WORK.md)
+
+
+### Staging integration and scheduled-sweep follow-up — 10 December 2026
+
+The post-merge staging deployment workflow **48548429871** completed successfully on main commit `94533f7a378b2081e872dedfa1dd8da949c02d16`. Its job uploaded the `/personal.html` asset to the staging Worker, deployed `paynex-api-v2-staging` version `26ddde5b-6f96-4877-bf33-7fccf250b51f`, and passed the staging `/health` contract check (`ok:true`, `mode:collection-only`, `pending_until_authorised_verification`). The production guarded workflow from the same main push was **skipped**.
+
+The staging environment's configured cron was found to be monthly-only (`0 2 1 * *`), so the new personal sweep could not be verified on a minute cadence. PR #44 (`fix/staging-sweep-cron`) changes only the staging Wrangler cron to include `* * * * *` while retaining the monthly invoice cron. This is a staging-only configuration change; it does not deploy production or alter payment records. PR #44 CI is running and must pass before the change can be merged/deployed.
+
+The owner console static asset is confirmed uploaded to the staging Worker by the deployment log. A full authenticated owner-dashboard browser/API flow and live scheduled-sweep execution have not yet been evidenced; do not treat asset upload and health check as those end-to-end tests.
+
+The GitHub Pages deployment workflow for the documentation branch completed its build job, but the deploy job was skipped for the non-main branch. The canonical Pages site was not changed by that docs branch workflow.

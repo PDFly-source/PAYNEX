@@ -47,4 +47,6 @@ database_name = "paynex-v2-staging"
 database_id = "dc516ecb-1cf7-4065-82f8-9a76be22ed38"
 
 [env.staging.triggers]
-crons = ["0 2 1 * *"]
+# Run the staging sweep every minute so scheduled execution, retries and
+# reminder deduplication can be verified without waiting for the monthly job.
+crons = ["* * * * *", "0 2 1 * *"]

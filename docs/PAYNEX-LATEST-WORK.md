@@ -264,3 +264,10 @@ The PR #40 scheduler selects at most 25 due merchants and orders by `last_sweep_
 9. Keep production blocked until the separate exact approval `DEPLOY-PRODUCTION`.
 
 No external reminder delivery channel is implemented; current reminders are in-dashboard only. No payment is automatically confirmed and `bank_verified` remains `false`.
+
+
+### Scheduler fairness follow-up — PR #41
+
+PR #41 was opened against the PR #40 feature branch (not directly against main) to add a 15-minute retry backoff for recently failed merchant sweeps and deterministic ordering. Failed lanes remain due and retry after the backoff. A regression assertion covers the query policy. GitHub Actions run **48502850728** was still in progress when recorded; validation is pending.
+
+Do not merge the sweep stack until PR #41 CI passes and the combined PR #40/#41 result is reviewed. PR #41: https://github.com/PDFly-source/PAYNEX/pull/41

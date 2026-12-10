@@ -43,21 +43,18 @@ class LocalProofNotificationListener : NotificationListenerService() {
             extras.getCharSequence("android.text")?.toString().orEmpty(),
             extras.getCharSequence("android.bigText")?.toString().orEmpty()
         ).joinToString(" ").take(3000)
-        val amountRegex = Regex("(?i)(?:INR|Rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
-        val amount = amountRegex.find(localText)?.groupValues?.getOrNull(1)?.replace(",", "")?.toBigDecimalOrNull()
-        val utr = Regex("(?i)\\b(?:UTR|RRN|UPI REF(?:ERENCE)?|REF(?:ERENCE)? NO)\\s*[:#-]?\\s*([A-Z0-9]{8,22})\\b").find(localText)?.groupValues?.getOrNull(1)
-        if (amount == null && utr == null) { Diag.note(this, "last_reason", "no amount or reference"); return }
-        val hasCredit = Regex("(?i)\\b(credited|received|deposited|credit to|added to)\\b").containsMatchIn(localText)
-        val hasDebit = Regex("(?i)\\b(debited|sent|paid|withdrawn|spent|debit from)\\b").containsMatchIn(localText)
-        val direction = if (hasCredit && !hasDebit) "credit" else if (hasDebit && !hasCredit) "debit" else "unknown"
+        val parsed = NotificationParser.parse(localText)
+        if (!parsed.hasSignal) { Diag.note(this, "last_reason", "no amount or reference"); return }
+        val direction = parsed.direction
         Diag.note(this, "last_reason", "parsed direction=$direction")
 
-        val minor = amount?.multiply(java.math.BigDecimal(100))?.toLong()
+        val minor = parsed.amountMinor
+        val utr = parsed.utr
         val observed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date(sbn.postTime))
         // Keep the raw notification key on-device; only the stable UUID is sent.
         val stableId = ObservationIdentity.stableId(sbn.packageName, sbn.key, sbn.postTime)
         val event = JSONObject().put("event_uuid", stableId)
-            .put("source_package", sbn.packageName).put("parser_version", "android-0.3.0")
+            .put("source_package", sbn.packageName).put("parser_version", "android-0.3.1")
             .put("currency", "INR").put("direction", direction).put("observed_at", observed)
         if (minor != null && minor > 0) event.put("amount_minor", minor)
         if (!utr.isNullOrBlank()) event.put("utr", utr)

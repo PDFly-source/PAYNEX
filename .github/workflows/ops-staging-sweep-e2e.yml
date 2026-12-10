@@ -37,23 +37,23 @@ jobs:
         run: |
           set -euo pipefail
           cat > /tmp/seed.sql <<'SQL'
-INSERT OR REPLACE INTO merchants (id,business_name,email,upi_id,currency,status,upi_account_type,upi_ownership_verified)
-VALUES ('fixture-sweep-merchant','Fixture Sweep','fixture@paynex.test','fixture@upi','INR','active','personal',0);
-INSERT OR REPLACE INTO personal_collection_profiles (merchant_id,upi_id,payee_name,account_type,enabled,daily_cap_minor,monthly_cap_minor,max_order_minor,max_open_orders,allowlist_only,sweep_interval_hours,last_sweep_at,risk_acknowledged_at)
-VALUES ('fixture-sweep-merchant','fixture@upi','Fixture Sweep','personal',1,200000,2000000,200000,5,0,1,datetime('now','-2 hours'),datetime('now'));
-INSERT OR REPLACE INTO personal_collection_allowlist (merchant_id,customer_ref,label)
-VALUES ('fixture-sweep-merchant','FIXTURE-CUST','fixture');
-INSERT OR REPLACE INTO personal_collection_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,status,expires_at,customer_ref,note)
-VALUES ('fixture-order-expired','fixture-sweep-merchant','FIXTURE-EXPIRED-1',10000,1,10001,'INR','pending',datetime('now','-2 hours'),'FIXTURE-CUST','fixture expired order');
-INSERT OR REPLACE INTO personal_collection_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,status,expires_at,customer_ref,note)
-VALUES ('fixture-order-active','fixture-sweep-merchant','FIXTURE-ACTIVE-1',20000,2,20002,'INR','pending',datetime('now','+2 hours'),'FIXTURE-CUST','fixture active order');
-INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
-VALUES ('fixture-link-live','fixture-sweep-merchant','fixture-checkout-token-0001','Fixture link',25000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','+1 hour'));
-INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
-VALUES ('fixture-link-disabled','fixture-sweep-merchant','fixture-checkout-token-disabled',  'Fixture disabled',15000,'FIXTURE-CUST','fixture note',0,3,0,datetime('now','+1 hour'));
-INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
-VALUES ('fixture-link-expired','fixture-sweep-merchant','fixture-checkout-token-expired',  'Fixture expired',12000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','-1 hour'));
-SQL
+          INSERT OR REPLACE INTO merchants (id,business_name,email,upi_id,currency,status,upi_account_type,upi_ownership_verified)
+          VALUES ('fixture-sweep-merchant','Fixture Sweep','fixture@paynex.test','fixture@upi','INR','active','personal',0);
+          INSERT OR REPLACE INTO personal_collection_profiles (merchant_id,upi_id,payee_name,account_type,enabled,daily_cap_minor,monthly_cap_minor,max_order_minor,max_open_orders,allowlist_only,sweep_interval_hours,last_sweep_at,risk_acknowledged_at)
+          VALUES ('fixture-sweep-merchant','fixture@upi','Fixture Sweep','personal',1,200000,2000000,200000,5,0,1,datetime('now','-2 hours'),datetime('now'));
+          INSERT OR REPLACE INTO personal_collection_allowlist (merchant_id,customer_ref,label)
+          VALUES ('fixture-sweep-merchant','FIXTURE-CUST','fixture');
+          INSERT OR REPLACE INTO personal_collection_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,status,expires_at,customer_ref,note)
+          VALUES ('fixture-order-expired','fixture-sweep-merchant','FIXTURE-EXPIRED-1',10000,1,10001,'INR','pending',datetime('now','-2 hours'),'FIXTURE-CUST','fixture expired order');
+          INSERT OR REPLACE INTO personal_collection_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,status,expires_at,customer_ref,note)
+          VALUES ('fixture-order-active','fixture-sweep-merchant','FIXTURE-ACTIVE-1',20000,2,20002,'INR','pending',datetime('now','+2 hours'),'FIXTURE-CUST','fixture active order');
+          INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
+          VALUES ('fixture-link-live','fixture-sweep-merchant','fixture-checkout-token-0001','Fixture link',25000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','+1 hour'));
+          INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
+          VALUES ('fixture-link-disabled','fixture-sweep-merchant','fixture-checkout-token-disabled',  'Fixture disabled',15000,'FIXTURE-CUST','fixture note',0,3,0,datetime('now','+1 hour'));
+          INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
+          VALUES ('fixture-link-expired','fixture-sweep-merchant','fixture-checkout-token-expired',  'Fixture expired',12000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','-1 hour'));
+          SQL
           npx wrangler d1 execute paynex-v2-staging --remote --env staging --file=/tmp/seed.sql --json
 
       - name: Pre-sweep read-only state
@@ -97,14 +97,14 @@ SQL
             -d '{"base_amount_minor":1,"payable_amount_minor":1,"amount_minor":1}' \
             "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-0001/orders"
           cat /tmp/order.json; echo
-          python3 - <<'PYEOF'
+          python3 -c "
           import json
           d=json.load(open('/tmp/order.json'))
           assert d.get('payable_amount_minor') != 1, 'caller-supplied amount was honoured'
           assert d.get('bank_verified') is False, 'bank_verified must be false'
           open('/tmp/status_path','w').write(d.get('status_url',''))
-          print('order created:', d.get('order_id'), 'payable_minor:', d.get('payable_amount_minor'), 'status:', d.get('status'))
-          PYEOF
+          print('order created:', d.get('order_id'), '| payable_minor:', d.get('payable_amount_minor'), '| status:', d.get('status'))
+          "
           echo "### order status by public token"
           SP=$(cat /tmp/status_path)
           curl -s -w "\nHTTP %{http_code}\n" "$BASE$SP"
@@ -114,7 +114,7 @@ SQL
           curl -s -w "\nHTTP %{http_code}\n" "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-expired"
           echo "### unknown token"
           curl -s -w "\nHTTP %{http_code}\n" "$BASE/api/v1/personal/public/checkout/ffffffffffffffffffff"
-          echo "### exhaustion: two more uses then one beyond max_uses"
+          echo "### exhaustion: uses 2, 3, then beyond max_uses"
           for i in 2 3 4; do
             curl -s -o /tmp/u$i.json -w "use $i HTTP %{http_code}\n" -X POST -H 'Content-Type: application/json' -d '{}' \
               "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-0001/orders"
@@ -125,16 +125,16 @@ SQL
         if: always()
         run: |
           cat > /tmp/cleanup.sql <<'SQL'
-DELETE FROM personal_collection_public_orders WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_collection_checkout_links WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_collection_events WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_collection_allowlist WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM personal_collection_profiles WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM audit_logs WHERE merchant_id='fixture-sweep-merchant';
-DELETE FROM merchants WHERE id='fixture-sweep-merchant';
-SQL
+          DELETE FROM personal_collection_public_orders WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_collection_checkout_links WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_collection_events WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_collection_allowlist WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM personal_collection_profiles WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM audit_logs WHERE merchant_id='fixture-sweep-merchant';
+          DELETE FROM merchants WHERE id='fixture-sweep-merchant';
+          SQL
           npx wrangler d1 execute paynex-v2-staging --remote --env staging --file=/tmp/cleanup.sql --json
           npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS fixture_rows FROM merchants WHERE id='fixture-sweep-merchant'" --json

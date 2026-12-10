@@ -261,3 +261,14 @@ PR #46 (`feat/android: harden LocalProof parsing and background delivery UX`) re
 - `android-debug-apk`: PASS, including `:app:testDebugUnitTest`, `:app:assembleDebug` and APK artifact upload.
 
 The PR has no submitted review yet. The physical-device results are now recorded as user-confirmed evidence; do not mislabel them as automated CI tests. Production deployment was not performed. Keep PR #46 unmerged until review/approval is complete.
+
+
+### Post-production release verification — 10 December 2026
+
+The guarded production release of `3ac39fe51d589cbb09c23815a622ef4527079995` (PR #47, run 48608712190) completed all 35 steps. Operational verification afterwards is recorded in `docs/POST-RELEASE-VERIFICATION-20261210.md`, with the restore procedure in `docs/RESTORE-RUNBOOK.md`.
+
+Summary of verified evidence: Worker suite **234/234 pass** locally and CI green on the release commit; migration `0033` applied and idempotent on re-apply; production D1 read-only checks show both sweep tables, one `completed` scheduled sweep run at `2026-12-10 17:51:26`, zero duplicate reminder dedupe keys, zero overdue pending personal orders and zero sweep audit rows claiming `bank_verified:true`; the sweep code path was executed against an isolated copy of the production backup and correctly expired a stale order, raised two reminders once per day, deduplicated on re-run, recorded a forced failure without moving `last_sweep_at`, and never changed `transactions` or confirmed an order; the release backup was restored and forward-migrated in isolation with integrity ok and no row loss; public routes reject unknown tokens, malformed tokens and caller-supplied amounts while `/api/config` stays redacted and Phase C stays locked.
+
+PR #46 (LocalProof parser hardening, `parser_version android-0.3.1`) and PR #22 (admin merchant portal links) are merged. PRs #43, #39, #31, #16 and #15 remain open: #43/#39 are superseded documentation and now conflict with `main`; #31 needs an owner scope decision for the native owner app; #16/#15 are stale drafts whose foundation is already on `main`.
+
+Still owner-executed or externally blocked: authenticated dashboard journeys, a real public checkout payment with owner verification, merchant-account journeys, a physical-device LocalProof run against the post-release Worker including device revocation, a legitimate staging personal lane for live staging sweep evidence, credential rotation, and the native owner app decision. Automatic bank verification remains unavailable by design (`PROVIDER_ADAPTERS` is empty, Phase C hard-locked); LocalProof can only produce `observed_paid`, never `confirmed`.

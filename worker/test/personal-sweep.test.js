@@ -140,10 +140,12 @@ test("a failed sweep records the failure and leaves the lane due for a retry", a
   assert.equal(touchedSweepTimestamp, undefined, "a failed sweep must not claim the lane was swept");
 });
 
-test("the scheduled runner sweeps every due merchant and reports the tally", async () => {
+test("the scheduled runner applies a failed-lane backoff and stable ordering", async () => {
+  let dueQuery = "";
   const env = {
     DB: {
       prepare(sql) {
+        if (sql.includes("personal_collection_profiles")) dueQuery = sql;
         return {
           bind(...args) {
             return {
@@ -165,4 +167,8 @@ test("the scheduled runner sweeps every due merchant and reports the tally", asy
   assert.equal(result.ran, 2);
   assert.equal(result.bank_verified, false);
   assert.equal(result.completed + result.failed, 2);
+  assert.match(dueQuery, /NOT EXISTS\s*\(\s*SELECT 1 FROM personal_sweep_runs/i);
+  assert.match(dueQuery, /r\.status='failed'/);
+  assert.match(dueQuery, /datetime\('now', '-15 minutes'\)/);
+  assert.match(dueQuery, /ORDER BY p\.last_sweep_at IS NOT NULL, p\.last_sweep_at ASC, p\.merchant_id ASC/);
 });

@@ -230,7 +230,7 @@ The user confirmed that all three LocalProof checks were completed successfully 
 
 **Evidence classification:** these are user-confirmed physical-device results, not telemetry independently collected by CI or by this repository integration. The checks validate notification detection, background delivery and retry behavior only. They do not prove bank settlement or authorize payment confirmation. LocalProof remains an observation source; owner verification remains the only confirmation authority and `bank_verified` remains false.
 
-PR #46 (`feat/android: harden LocalProof parsing and background delivery UX`) remains open and unmerged, targeting `main`. Head commit: `b90086b42544fd05dbec919a28bb46d8d064ed9f`. GitHub Actions run **48575329604** completed successfully:
+PR #46 (`feat/android: harden LocalProof parsing and background delivery UX`) remains open and unmerged, targeting `main`. Head commit: `d0b81d454b75f36849846a4e0a265216d8ae3da4`. GitHub Actions run **48575329604** completed successfully:
 - `worker-tests`: PASS, including Worker/auth syntax, local D1 migration validation and Worker tests.
 - `android-debug-apk`: PASS, including `:app:testDebugUnitTest`, `:app:assembleDebug` and APK artifact upload.
 

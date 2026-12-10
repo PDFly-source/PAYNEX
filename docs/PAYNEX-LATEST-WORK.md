@@ -271,3 +271,10 @@ No external reminder delivery channel is implemented; current reminders are in-d
 PR #41 was opened against the PR #40 feature branch (not directly against main) to add a 15-minute retry backoff for recently failed merchant sweeps and deterministic ordering. Failed lanes remain due and retry after the backoff. A regression assertion covers the query policy. GitHub Actions run **48502850728** was still in progress when recorded; validation is pending.
 
 Do not merge the sweep stack until PR #41 CI passes and the combined PR #40/#41 result is reviewed. PR #41: https://github.com/PDFly-source/PAYNEX/pull/41
+
+
+### CI correction note — PR #41
+
+The first PR #41 workflow run **48502850728** completed with failure: 233/234 tests passed. The failing assertion was in the new regression test's mock capture: a later profile UPDATE statement overwrote the captured scheduler SELECT. The test mock was corrected to capture only the exact scheduler SELECT statement in commit `a900253b92f16f730ea2dd8b5dda2463cc6511b5`.
+
+At the time of this documentation update, GitHub's commit-workflow lookup had not returned a workflow run for that corrective commit. Therefore the correction is **not yet CI-verified**. Do not merge PR #41 or its parent sweep PR #40 until a fresh run completes successfully and the full suite is green.

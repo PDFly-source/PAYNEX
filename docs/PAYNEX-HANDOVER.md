@@ -2,7 +2,7 @@
 **Last reviewed:** 10 December 2026  
 **Repository:** [PDFly-source/PAYNEX](https://github.com/PDFly-source/PAYNEX)  
 **Default branch:** `main`  
-**Main commit reviewed:** `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`
+**Main commit reviewed:** `0746c1b910ca259e21495b940899371566d52996` (handover audit, 10 December 2026)
 
 ## 1. Product purpose and non-negotiable boundary
 
@@ -139,12 +139,20 @@ Do not interpret “Continue and complete” as blanket authorization to bypass 
 
 ### P0 — guarded production release verification for PR #36
 
-- Inspect the actual latest production workflow run and its job logs.
-- Confirm migration 0032 exists in production D1.
-- Confirm production Worker and GitHub Pages payer UI are updated.
-- Smoke-test public checkout preview, order creation, QR/UPI intent and token-scoped status.
-- Confirm public routes cannot transition an order to `confirmed`.
-- Do not manually dispatch production deployment or bypass confirmation gates without the user's required approval.
+**Status: verified, and the answer is "not deployed".** Read-only probes on 10 December 2026:
+
+| Probe | Staging | Production |
+| --- | --- | --- |
+| `GET /health` | `ok:true, mode:collection-only` | `ok:true, mode:collection-only` |
+| `GET /api/v1/personal/public/checkout/<bogus token>` | `link_not_found` | `{"error":"Unauthorised"}` |
+| `GET /pay?t=bogus` | `200` | `404` |
+
+The public checkout route and the payer page are absent from production, so production runs the pre-#36 bundle. Staging carries the PR #36 behaviour. Nothing was deployed during the audit; production still requires the explicit `DEPLOY-PRODUCTION` approval.
+
+Remaining before a production release:
+- Confirm migration 0032 in production D1 (it is applied by the guarded production workflow, which has not run for this release).
+- Confirm the production Worker bundle and the GitHub Pages payer page.
+- Smoke-test public preview, order creation, UPI intent, token-scoped status, and that no public route can reach `confirmed`.
 
 ### P1 — owner dashboard
 
@@ -156,6 +164,8 @@ Build the missing owner-facing screen for:
 - Sweep status, next due time and clear failure states.
 
 The agent reports that these screens are not yet complete; API endpoints alone are not a finished dashboard.
+
+**Update 10 December 2026:** `dashboard/personal.html` is implemented and open for review as PR #37. It covers overview metrics, orders with search/filter/timeline, guarded owner confirmation (attestation checkbox only, `observed_paid` only), unmatched credits with reconciliation, checkout links with allowlist management and disable, and LocalProof device revocation. It was verified against a real local Worker and local D1 with headless Chrome, not only by inspection. It is not merged, not linked from `dashboard/index.html`, and not deployed.
 
 ### P1 — daily sweep reminder / automation
 

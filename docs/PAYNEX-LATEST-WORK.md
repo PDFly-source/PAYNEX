@@ -1,7 +1,7 @@
 # PAYNEX — Latest Work and Decision Log
 **Last updated:** 10 December 2026  
 **Repository:** [PDFly-source/PAYNEX](https://github.com/PDFly-source/PAYNEX)  
-**Main commit reviewed:** `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`
+**Main commit reviewed:** `0746c1b910ca259e21495b940899371566d52996` (handover audit: `0746c1b`)
 
 This log consolidates the supplied agent reports and the user's explicit decisions. It separates completed work, reported deployment evidence, outstanding tasks and decisions still needed.
 
@@ -23,6 +23,46 @@ This log consolidates the supplied agent reports and the user's explicit decisio
 | Credential rotation | Open / security priority | Old merchant key and Cloudflare token flagged in report |
 | ₹2.02 bookkeeping decision | Waiting for owner | Two ₹1.01 credits; no LocalProof observation |
 | Old PR triage | Waiting for fresh inventory and owner decision | Historical report mentioned 11 open PRs |
+
+## Verified handover audit — 10 December 2026 (read-only)
+
+This section records only what was executed and observed during the read-only handover audit. Nothing here was inferred from an earlier report.
+
+### Repository state
+
+- `main` = `0746c1b910ca259e21495b940899371566d52996` (`docs: record PAYNEX agent reports and user decision history`).
+- PR #35 merged at `1a51670`, PR #36 merged at `35c7083`, both confirmed from the API, not from report text.
+- 11 open PRs remain: #31, #22, #16, #15, #13, #12, #11, #10, #9, #7, #6.
+
+### Local test suite
+
+`cd worker && npm install && node --test` on `0746c1b`: **219 tests, 219 pass, 0 fail** (duration ~1.1 s). This matches the CI figure and confirms the earlier "228" figure was a grep artefact, not a real test count.
+
+### Environment probes (unauthenticated, read-only)
+
+| Probe | Staging (`paynex-api-v2-staging`) | Production (`paynex-api`) |
+| --- | --- | --- |
+| `GET /health` | `{"ok":true,"mode":"collection-only"}` | `{"ok":true,"mode":"collection-only"}` |
+| `GET /api/v1/personal/public/checkout/<bogus>` | `{"available":false,"reason":"link_not_found"}` | `{"error":"Unauthorised"}` |
+| `GET /api/v1/personal/orders` (no key) | `401` | `401` |
+| `GET /pay?t=bogus` | `200` | `404` |
+
+**Conclusion (verified):** the public checkout route and the payer page exist on staging and do **not** exist on production. PR #36 has therefore not been deployed to production. Production still serves the pre-#36 bundle. This is the P0 question answered with evidence rather than with a report.
+
+### Migration script defect found and fixed
+
+`docs/PERSONAL-COLLECTION-MODE.md` documents `npm run db:migrate:personal:local` / `:staging` as applying "0031 lane, 0032 public links", but both scripts applied only `0031`. `worker-tests.yml` also validated 0028, 0029 and 0031 locally while never validating 0032. Both are fixed in PR #38; the new script was executed against a clean local D1 and created all six `personal_collection_*` tables, and a second run exited 0.
+
+### Review-ready changes opened by this audit
+
+- **PR #37** — `dashboard/personal.html`, the owner console for the personal collection lane (overview, orders and timeline, guarded owner confirmation, unmatched credits, checkout links, LocalProof devices). Verified against a real local Worker plus local D1 with headless Chrome; CI green, 219 tests, Android debug APK built.
+- **PR #38** — migration 0032 wiring in the documented npm scripts plus local CI validation of 0032. CI green.
+
+### Android audit (code reading, no device run)
+
+Present: Keystore-backed key storage and signing (`DeviceCrypto`, `SecretStore`), per-request timestamp + nonce + signature, server-side nonce table, package allowlist from preferences, `event_uuid` per notification, diagnostics panel.
+
+Missing: no offline queue or retry (an observation is lost if the upload fails), no Android unit or instrumentation test source set, no battery-optimisation guidance in code, and duplicate notifications arriving twice produce two different `event_uuid` values. CI builds the debug APK (1,015,632 bytes on PR #38's run) but no physical-device run has been recorded.
 
 ## 1. Chronological record of user instructions and agent outcomes
 

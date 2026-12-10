@@ -295,3 +295,14 @@ Implementation on `feat/localproof-durable-observation-queue`:
 **Verification status:** the first PR workflow run **48527760306** passed the Worker test job (including existing migration checks and Worker tests) but the Android build job failed. The failure detail is being investigated. A later workflow run was triggered after further fixes; do not claim Android CI is green until that run completes successfully. No emulator or physical-device test has been run. The implementation is therefore reviewable but not yet verified complete.
 
 LocalProof remains observation-only. It cannot confirm a payment or set `bank_verified=true`.
+
+
+### Follow-up status — 10 December 2026 (latest GitHub check)
+
+- PR #42 is open against `main` for Android LocalProof durable observations. The branch uses a bounded encrypted FIFO, stable notification event IDs, WorkManager network-constrained retry with exponential backoff, duplicate-event acknowledgement, and consent/revocation queue clearing. Unit tests for stable event identity were added and the workflow invokes `testDebugUnitTest` before assembling the debug APK.
+- Workflow run **48527760306** and rerun **48532775640** both passed the Worker job (syntax, D1 migrations already covered by that workflow, and Worker tests) but the Android job failed while resolving Gradle dependencies: Maven Central returned HTTP **429 Too Many Requests**. This is a dependency repository rate limit, not evidence of a Kotlin compiler failure. A new run **48542510907** on commit `9bb421847f1ad72af249e023dbac1906371d65ce` was observed in progress; final result is pending. Do not describe PR #42 as CI-green until both jobs pass on the current head.
+- PR #41 targets PR #40's feature branch (it is a dependent change, not an independent `main` PR). Keep its dependency relationship intact when integrating the sweep.
+- PRs #37, #38, #39, #40 and #41 remain open and unmerged at this check. No staging or production deployment was performed by this follow-up.
+- No emulator or physical-device test is evidenced. Android CI/build evidence must not be described as device verification.
+- Security credential rotation remains blocked on owner-controlled Cloudflare/dashboard access. The historical ₹2.02 bookkeeping item remains untouched pending owner decision.
+- Production remains explicitly out of scope; do not deploy production.

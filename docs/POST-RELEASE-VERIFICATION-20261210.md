@@ -149,3 +149,40 @@ owner-executed acceptance tests (see §8).
 6. Credential rotation, native owner app decision (PR #31), and the historical ₹2.02 bookkeeping question.
 7. Automatic bank verification remains unavailable by design: no trusted live bank feed and no authorized
    provider adapter is registered (`PROVIDER_ADAPTERS` is empty; Phase C is hard-locked).
+
+
+## 10. Live staging sweep and public checkout execution — 10 December 2026
+
+Run [48616811876](https://github.com/PDFly-source/PAYNEX/actions/runs/48616811876) (`Ops - staging personal lane sweep and public checkout e2e`) executed every step successfully. It writes only to staging D1 (`paynex-v2-staging`), uses deterministic `fixture-` ids, and deletes every fixture row in an `always()` cleanup step; the final check reported `fixture_rows: 0`.
+
+### 10.1 Scheduled sweep actually executes (staging cron)
+
+Controlled lane: one enabled profile with `sweep_interval_hours=1`, `last_sweep_at` two hours in the past, one pending order already past `expires_at`, one active pending order.
+
+| Stage | Evidence |
+| --- | --- |
+| Before the cron | `personal_sweep_runs` = 0 for the lane; both orders `pending` |
+| After the minute cron | run row `status=completed`, `expired_orders=1`, `reminders_created=1`; order states `expired` 1 / `pending` 1; reminder `pending_orders` with `dedupe_key = fixture-sweep-merchant:pending_orders:2026-12-10`; `last_sweep_at = 2026-12-10 18:30:50`; 1 `personal_collection.sweep_completed` audit row |
+
+### 10.2 Reminder deduplication (second live sweep, same UTC day)
+
+The lane's `last_sweep_at` was backdated to make it due again, then the cron swept it a second time:
+`runs = 2`, `SUM(reminders_created) = 1`, reminder rows still `1`, duplicate `dedupe_key` groups `0`.
+
+### 10.3 Public checkout end-to-end (unauthenticated, staging Worker)
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/personal/public/checkout/<live token>` | 200, `available:true`, `uses_remaining:3`, `bank_verified:false` |
+| `POST .../orders` with `{"base_amount_minor":1,"payable_amount_minor":1,"amount_minor":1}` | 201, server-fixed `base_amount_minor 25000`, `offset_paise 1`, `payable_amount_minor 25001`; caller amounts ignored; UPI intent `am=250.01`; `public_token` + `status_url` returned; `bank_verified:false` |
+| `GET /api/v1/personal/public/orders/<public token>` | 200, `status:pending`, label "Waiting for payment", `bank_verified:false`, no merchant id, no customer reference, no observation ids |
+| Disabled link | 410 `link_disabled` |
+| Expired link | 410 `link_expired` |
+| Unknown token | 404 `link_not_found` |
+| Uses 2 and 3, then a 4th attempt on `max_uses=3` | 201, 201, then 410 `link_exhausted` |
+
+### 10.4 What this still does not prove
+
+The payer did not actually transfer money, so `observed_paid` and `confirmed` transitions were not
+exercised end-to-end. Those need a real payment into the merchant's own UPI account plus the owner's
+attestation, and the staging fixture lane was removed afterwards.

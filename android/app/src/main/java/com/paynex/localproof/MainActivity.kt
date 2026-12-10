@@ -88,6 +88,9 @@ class MainActivity : Activity() {
             toast("Diagnostics refreshed")
         }
         findViewById<Button>(R.id.btnDiagCheck).setOnClickListener { checkConnection() }
+        findViewById<Button>(R.id.btnBatterySettings).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
 
         refreshPill()
         refreshDiag()

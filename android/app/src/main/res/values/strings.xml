@@ -10,7 +10,8 @@
     <string name="eyebrow_diag">DIAGNOSTICS</string>
     <string name="btn_diag_refresh">Refresh</string>
     <string name="btn_diag_check">Check connection</string>
-    <string name="diag_hint">On-device counters only. Notification text, amounts and references are never stored here.</string>
+    <string name="btn_battery_settings">Background delivery settings</string>
+    <string name="diag_hint">On-device counters only. Notification text, amounts and references are never stored here. Battery restrictions can delay background delivery.</string>
     <string name="diag_initial">Tap refresh after a test payment to see what the listener saw.</string>
     <string name="label_worker">Worker URL</string>
     <string name="label_key">Merchant API key</string>

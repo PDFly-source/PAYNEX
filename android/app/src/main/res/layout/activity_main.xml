@@ -344,6 +344,14 @@
                     android:text="@string/btn_diag_check"
                     style="@style/PaynexButtonSecondary" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/btnBatterySettings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/btn_battery_settings"
+                style="@style/PaynexButtonSecondary" />
         </LinearLayout>
 
         <!-- Status / result -->

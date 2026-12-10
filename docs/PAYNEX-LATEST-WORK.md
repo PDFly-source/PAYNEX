@@ -218,3 +218,20 @@ Main CI workflow **48554344688** completed successfully on main SHA `679981303f1
 GitHub Pages workflow **48554344630** completed both build and deploy jobs successfully. This was an automatic Pages deployment; PR #44 changed only staging Wrangler cron configuration, not dashboard source. The guarded production Worker workflow **48554344683** completed as `skipped`; production Worker and production D1 were not deployed or migrated.
 
 Documentation PR #43 remains open for review. Its branch's Pages deploy job was skipped; merging it to main may trigger another GitHub Pages deployment. Credential rotation, physical Android testing, old PR cleanup, and the historical ₹2.02 bookkeeping decision remain outstanding. No credentials were rotated and no ₹2.02 bookkeeping entries were created.
+
+
+### Physical-device validation and PR #46 — 10 December 2026
+
+The user confirmed that all three LocalProof checks were completed successfully on a physical Android device after installing the PR #46 debug APK:
+
+- **Notification access:** incoming notifications were detected by LocalProof.
+- **Battery/background delivery:** after removing battery-optimization restrictions, background delivery worked.
+- **Offline retry:** while network connectivity was unavailable, the observation was queued; after connectivity returned, retry/delivery succeeded.
+
+**Evidence classification:** these are user-confirmed physical-device results, not telemetry independently collected by CI or by this repository integration. The checks validate notification detection, background delivery and retry behavior only. They do not prove bank settlement or authorize payment confirmation. LocalProof remains an observation source; owner verification remains the only confirmation authority and `bank_verified` remains false.
+
+PR #46 (`feat/android: harden LocalProof parsing and background delivery UX`) remains open and unmerged, targeting `main`. Head commit: `b90086b42544fd05dbec919a28bb46d8d064ed9f`. GitHub Actions run **48575329604** completed successfully:
+- `worker-tests`: PASS, including Worker/auth syntax, local D1 migration validation and Worker tests.
+- `android-debug-apk`: PASS, including `:app:testDebugUnitTest`, `:app:assembleDebug` and APK artifact upload.
+
+The PR has no submitted review yet. The physical-device results are now recorded as user-confirmed evidence; do not mislabel them as automated CI tests. Production deployment was not performed. Keep PR #46 unmerged until review/approval is complete.

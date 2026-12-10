@@ -352,3 +352,18 @@ Cloudflare read-only Worker inspection found `paynex-api-v2-staging` on deployme
 The staging D1 database initially lacked `personal_sweep_runs` and `personal_sweep_reminders`. The additive, idempotent SQL from `worker/migrations/0033_personal_sweep.sql` was then applied directly to the staging D1 database only. A subsequent read-only query confirmed both tables and the expected `personal_sweep_runs` columns. Existing LocalProof and personal collection tables (including checkout links/orders) were also present before the 0033 application.
 
 This verifies the staging Worker bundle and D1 schema components separately; it does **not** establish full browser/API end-to-end smoke tests or that the deployed asset bundle includes the latest owner console. No payment rows were created or modified, no sweep was manually executed, and no production resource was accessed or deployed.
+
+
+### Final staging sweep-cron integration and CI verification — 10 December 2026
+
+PR #44 (`fix/staging-sweep-cron`) was merged into `main` as `679981303f10a80f39d934eada23a474962dd8ba`. It enables the minute-level cron only under `[env.staging.triggers]` and retains the monthly invoice schedule. Production Wrangler cron settings were not changed by this PR.
+
+Staging deployment workflow **48554344679** completed successfully from the merged main commit. All staging migration steps completed, including LocalProof schema and personal collection / public checkout schema verification; the staging Worker deployed successfully and the workflow's health + pending-only payment policy smoke-test step passed. Cloudflare reports staging Worker version **99**, version ID `f1bf506f-1a8e-43c8-9cdc-893a1507ffa3`, deployment ID `6063a3f2-559a-47be-be79-7f4940374b22`, created `2026-12-10T13:17:17Z`. Its script handlers include `fetch` and `scheduled`; staging D1 contains `personal_sweep_runs` and `personal_sweep_reminders`.
+
+Read-only staging D1 counts after deployment: `personal_collection_profiles=0`, enabled profiles `0`, `personal_sweep_runs=0`, `personal_sweep_reminders=0`, and `personal_collection_orders=0`. Therefore the scheduled handler is deployed, but no live merchant profile exists in staging to generate a real sweep run/reminder. Do not claim the scheduled reminder workflow was end-to-end exercised; this requires a legitimate staging merchant/profile and due test data. No payment/order rows were inserted or modified during this check.
+
+Main CI workflow **48554344688** completed successfully on the same main SHA: Worker regression test job passed; Android job passed `:app:testDebugUnitTest` and `:app:assembleDebug`; APK artifact `paynex-localproof-debug-apk` uploaded (2,591,614 bytes; SHA-256 `3addebb5e192c1d6de59524257b6dec385829bdb2aedea910602296215f928e9`). This is CI/unit-test evidence only; emulator and physical-device verification remain outstanding.
+
+The same main push triggered GitHub Pages workflow **48554344630**, and its build and deploy jobs both succeeded. This was an automatic Pages deployment; the only main-branch change in PR #44 was the staging Wrangler cron config, not dashboard source. This Pages deployment was not an intentional PAYNEX production Worker release. The guarded production Worker workflow **48554344683** completed as `skipped`; production Worker and production D1 were not deployed or migrated.
+
+Documentation PR #43 remains open for review. The docs branch's Pages deploy job was skipped; merging the docs PR into main may trigger another GitHub Pages deployment. Credential rotation, physical Android testing, old PR cleanup, and the historical ₹2.02 bookkeeping decision remain outstanding. No credentials were rotated and no ₹2.02 bookkeeping entries were created.

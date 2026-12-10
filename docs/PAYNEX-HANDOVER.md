@@ -2,127 +2,216 @@
 **Last reviewed:** 10 December 2026  
 **Repository:** [PDFly-source/PAYNEX](https://github.com/PDFly-source/PAYNEX)  
 **Default branch:** `main`  
-**Reviewed main commit:** `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`
+**Main commit reviewed:** `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`
 
-## 1. Product and operating boundary
+## 1. Product purpose and non-negotiable boundary
 
-PAYNEX is a self-hosted payment collection platform built around Cloudflare Workers and D1. The current personal collection lane (Route B) is an owner-operated, tightly capped UPI flow. It does not make PAYNEX a payment aggregator, PSP, bank integration, or custodian of customer funds.
+PAYNEX is a self-hosted payment collection platform built around Cloudflare Workers and D1. The current Route B / Personal Collection Mode is an owner-operated, tightly capped UPI collection lane. It is not a PSP, payment aggregator, bank feed, or custodian of customer funds.
 
-**Core trust rule:** PAYNEX never claims bank verification for a LocalProof notification observation. A signed Android observation can move an order to `observed_paid`; only the owner can attest that the credit is visible and move it to `confirmed`. Every response in this lane must continue to report `bank_verified: false`.
+**Core trust rule:** LocalProof observations are not bank verification. A valid signed Android observation can move an order to `observed_paid`; only the owner, after seeing the credit in their own UPI/bank app, can attest and move it to `confirmed`. This lane must continue to report `bank_verified: false`.
 
-A bank-issued small-merchant QR remains the preferred compliant route for sustained commercial collection. A personal VPA is not made compliant or risk-free by software caps.
+A bank-issued small-merchant QR remains the preferred compliant route for sustained commercial collection. Software caps do not make personal VPA commercial collection risk-free or compliant.
 
-## 2. Repository and deployment locations
+## 2. Repository and deployment map
 
 | Component | Location |
 | --- | --- |
-| Source repository | `https://github.com/PDFly-source/PAYNEX` |
+| Repository | `https://github.com/PDFly-source/PAYNEX` |
 | Default branch | `main` |
 | Worker source | `worker/src/` |
 | D1 migrations | `worker/migrations/` |
 | Worker tests | `worker/test/` |
-| Android companion | `android/` |
-| Static dashboard / payer page | `dashboard/` |
-| Collection design notes | `docs/PERSONAL-COLLECTION-MODE.md` |
+| Android LocalProof companion | `android/` |
+| Dashboard and payer page | `dashboard/` |
+| Personal collection spec | `docs/PERSONAL-COLLECTION-MODE.md` |
 | LocalProof status | `docs/LOCALPROOF-STATUS.md` |
+| This handover | `docs/PAYNEX-HANDOVER.md` |
+| Latest work log | `docs/PAYNEX-LATEST-WORK.md` |
 | Production Worker | `https://paynex-api.sbn50088.workers.dev` |
 | Staging Worker | `https://paynex-api-v2-staging.sbn50088.workers.dev` |
 | Production D1 | `paynex-db` |
 | Staging D1 | `paynex-v2-staging` |
 
-Do not put live API keys, Cloudflare tokens, private signing keys, personal UPI details, bank receipts/UTRs, customer data, or device identifiers in this public repository or in public documentation. Keep secrets in the approved secret store and device keys in Android Keystore.
+Never commit live `pn_live_...` merchant keys, Cloudflare API tokens, private signing keys, personal UPI details, bank receipts/UTRs, customer information, or device identifiers. Store secrets only in the approved secret manager; Android private keys remain in Android Keystore.
 
-## 3. Current implementation status (10 Dec 2026)
+## 3. Current implementation status
 
-### Personal collection lane — shipped
+### 3.1 Personal collection lane — migration 0031
 
-- Worker module and additive migration `0031_personal_collection_lane.sql`.
-- Owner-authenticated profile, allowlist, order creation/list/detail, cancellation, confirmation and reconciliation routes.
-- Unique paise offsets distinguish concurrent orders with the same base amount.
-- Exact-amount credit matching uses a bounded time window and reports ambiguity rather than guessing.
-- Signed LocalProof device observations are minimised; raw notification text is not uploaded or stored.
-- `observed_paid` and `confirmed` remain separate states; `bank_verified` remains false.
-- The lane and migration 0031 were reported deployed to production in the supplied work log (PRs #32–#34).
+- Owner-authenticated profile, allowlist, order creation/list/detail, cancellation, confirmation and reconciliation.
+- Unique paise offset differentiates concurrent orders with the same base amount.
+- Exact-amount credit matching uses a bounded time window and reports ambiguity instead of guessing.
+- LocalProof uploads minimised signed observations; raw notification text is parsed locally and discarded.
+- State progression is `pending → observed_paid → confirmed`.
+- The earlier work report says migration 0031 and the personal lane were applied to staging and production during the PR #32–#34 work.
 
-### Android LocalProof — integrated
+### 3.2 LocalProof Android companion — PR #35 merged and staging deployed
 
-- PR #35 was merged on 9 Dec 2026.
-- The Android companion UI was rebuilt in the PAYNEX dashboard visual language.
-- Connection, consent, observation scope, device and diagnostics cards, status pill, adaptive launcher icon and app theme are included.
-- Existing enrollment, revocation, notification-access and Keystore protections were retained.
-- The merged PR states the existing `android-debug-apk` CI job builds and uploads the debug APK.
+PR #35 was merged to `main` at `1a516707a1bd8036b8e0bc250176fbae2dbef399` on 9 December 2026.
 
-### Public checkout links — merged, deployment gate must be checked
+Included:
+- Premium PAYNEX dark visual system, brand header and live state pill.
+- Connection, Consent, Observation scope, Device and Diagnostics cards.
+- Adaptive launcher icon and app theme.
+- Existing enrollment, revocation, notification access and Keystore protections retained.
+- Existing CI job builds/uploads the `android-debug-apk` artifact.
 
-- PR #36 was merged; main commit `35c7083`.
-- Owner-authenticated routes mint, list and disable fixed-amount checkout links.
-- Public routes preview a link, create an order using its server-fixed amount/customer reference, and expose token-scoped payer status.
-- The payer page is `dashboard/pay.html?t={token}`.
-- The caller never receives the merchant API key and cannot choose an arbitrary amount or customer reference.
-- Link use limits and optional expiry are enforced; a use is reserved atomically and released if order creation is refused.
-- Public status cannot attest or confirm a payment.
-- Migration `0032_public_checkout_links.sql` is included in both staging and guarded-production deployment workflows and mirrored in `worker/schema.sql`.
-- The main-branch Worker test workflow run #851 completed successfully. PR #36 reports 219 passing Worker tests.
-- **Do not assume migration 0032 or the new public checkout path is live in production until the guarded production workflow and post-deploy smoke checks are confirmed.** Code merge and CI success are not proof of production rollout.
+The user's explicit instruction was **“Merge and deployed”**. The agent report says:
+- Main Worker tests succeeded.
+- A manual `Deploy PAYNEX Staging API` dispatch was run because PR #35 only changed `android/**`, outside the staging workflow path filters.
+- Staging deploy reported 24 migration steps, Worker deployment and health smoke test all green.
+- Staging health returned `{"ok":true,"mode":"collection-only"}`; production was reported healthy but was not redeployed by this staging operation.
+- Both handover documents were updated at that time.
 
-## 4. Current API surface
+### 3.3 Public checkout links — PR #36 merged and staging deployed
 
-All owner routes below require merchant authentication.
+PR #36, “public checkout links so sites can take payments without the merchant key,” was merged to `main` at `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`.
+
+Implementation:
+- Owner can create, list and disable a fixed-amount link.
+- Amount and `customer_ref` are fixed server-side; payer cannot choose either.
+- Link has a use limit and optional expiry; use reservation is atomic and released if order creation is refused.
+- Public routes preview link, create an order from fixed link data, and return token-scoped payer status.
+- Payer UI: `dashboard/pay.html?t={token}`; the user-facing short URL is `/pay?t={token}` (the report says Cloudflare redirects `/pay.html` to `/pay`).
+- Public status omits internal merchant/customer/observation identifiers.
+- No public route can attest or confirm a payment. A signed observation and owner attestation remain required.
+- Migration `0032_public_checkout_links.sql` is additive/idempotent and included in staging and guarded-production workflows, with schema verification; mirrored in `worker/schema.sql`.
+
+The user's explicit instruction was **“Merge and all 2 docs update o koriba”**. The agent report says:
+- PR #36 merged at `35c7083`.
+- Push triggered staging because it changed `worker/**`.
+- Migration 0032 application and table verification succeeded.
+- Staging Worker deploy and health smoke test succeeded.
+- Worker tests and GitHub Pages deploy succeeded.
+- Staging smoke tests: payer page served; bogus token returned `link_not_found`; unauthenticated owner route returned `401`.
+- The production release remained guarded and required a manual dispatch/approval.
+
+Repository evidence separately reviewed:
+- Main-branch Worker workflow run #851 completed successfully.
+- PR #36 reports 219 passing Worker tests, including 11 public-checkout cases.
+- These CI and staging results do **not** establish that PR #36's production migration/Worker rollout has happened.
+
+## 4. API surface
+
+Owner-authenticated routes:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET / POST | `/api/v1/personal/profile` | Read / save owner profile and risk settings |
 | GET / POST | `/api/v1/personal/allowlist` | List / add allowed customer references |
 | DELETE | `/api/v1/personal/allowlist/{ref}` | Remove an allowed reference |
-| POST | `/api/v1/personal/orders` | Create an owner order |
+| POST | `/api/v1/personal/orders` | Create owner order |
 | GET | `/api/v1/personal/orders` | List orders |
-| GET | `/api/v1/personal/orders/{id}` | Read order and event history |
-| POST | `/api/v1/personal/orders/{id}/cancel` | Cancel a pending order |
+| GET | `/api/v1/personal/orders/{id}` | Read order and event timeline |
+| POST | `/api/v1/personal/orders/{id}/cancel` | Cancel pending order |
 | POST | `/api/v1/personal/orders/{id}/confirm` | Owner attestation after credit is visible |
-| POST | `/api/v1/personal/reconcile` | Expire stale orders and rerun matching |
-| GET | `/api/v1/personal/unmatched` | Read unmatched credit observations |
-| POST | `/api/v1/personal/checkout-links` | Create a fixed-amount public link |
+| POST | `/api/v1/personal/reconcile` | Reconcile observations / stale orders |
+| GET | `/api/v1/personal/unmatched` | List unmatched credit observations |
+| POST | `/api/v1/personal/checkout-links` | Mint fixed-amount public link |
 | GET | `/api/v1/personal/checkout-links` | List links and remaining uses |
-| DELETE | `/api/v1/personal/checkout-links/{id}` | Disable a link |
+| DELETE | `/api/v1/personal/checkout-links/{id}` | Disable link |
 
-Public, unauthenticated payer routes:
+Public payer routes:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | `/api/v1/personal/public/checkout/{token}` | Preview a link |
-| POST | `/api/v1/personal/public/checkout/{token}/orders` | Create an order from fixed link data |
-| GET | `/api/v1/personal/public/orders/{public_token}` | Read payer-safe order status |
+| GET | `/api/v1/personal/public/checkout/{token}` | Preview link |
+| POST | `/api/v1/personal/public/checkout/{token}/orders` | Create order from fixed link data |
+| GET | `/api/v1/personal/public/orders/{public_token}` | Read payer-safe status |
 
-LocalProof device routes remain under `/api/v1/localproof/`.
+LocalProof device APIs remain under `/api/v1/localproof/`.
 
-## 5. Risk and safety controls
+## 5. User decisions and instructions captured
 
-- Keep the personal lane allowlist-only and retain the configured low caps; do not increase limits merely to increase volume.
-- Do not accept third-party funds or describe this lane as a merchant acquiring facility.
-- Do not treat screenshots, typed UTRs, redirects, payer claims or notification text as bank proof.
-- Duplicate notifications from more than one UPI app are expected; the first valid observation may claim an order and later duplicates remain unmatched.
-- Notification delivery can fail due to OS restrictions, package-name changes, app format changes or network loss.
-- LocalProof is an observation source, not a bank feed. It has no chargeback protection.
-- Keep tax and accounting records and consult the bank/provider before using a personal VPA for commercial activity.
+This is the chronological record of the user's decisions from the supplied agent/user report exchange:
 
-## 6. Immediate next work (priority order)
+1. When PR #35 was ready, the agent asked for a merge instruction because the user's standing rule was to wait for explicit approval. The user replied **“Merge and deployed”**.
+2. After the PR #35 staging deployment, the user asked **“Atiya ki ki koribo ase”** (what remains to do).
+3. The agent identified public checkout, owner dashboard, sweep automation, Android APK installation/validation, two unrecorded ₹1.01 payments, old PR cleanup, and credential rotation as remaining topics.
+4. The user instructed **“Continue kora and complete kora”**.
+5. PR #36 was built and opened. The agent again waited for explicit merge approval under the user's standing rule.
+6. The user replied **“Merge and all 2 docs update o koriba”**.
+7. PR #36 was merged and staging deployment/smoke tests were reported successful. The user has not yet supplied a decision on the ₹2.02 bookkeeping question or the old PR cleanup strategy.
 
-1. Verify the guarded production deployment for PR #36, migration 0032, Worker release and public payer page with smoke tests. Do not bypass the production confirmation gate.
-2. Complete physical-device validation on the target Android device: consent, pairing, notification parsing, signature verification, revocation, battery restrictions and network-loss behaviour.
-3. Build the owner dashboard for orders, unmatched observations, checkout links and sweep status.
-4. Implement a real sweep reminder/automation; the current sweep interval is a reminder/configuration, not proof of an automated transfer.
-5. Review and revoke any obsolete device enrollment after confirming the currently active device.
-6. Add operational monitoring and clear user-facing explanations for pending, observed, confirmed, expired, cancelled and unmatched states.
+Do not interpret “Continue and complete” as blanket authorization to bypass guarded production approval, invent bookkeeping entries, or close unrelated PRs. Preserve the explicit production gate.
 
-## 7. Release and migration discipline
+## 6. Outstanding work — priority order
 
-- Pushes to `main` trigger the staging workflow.
-- Production is guarded. Use the documented `DEPLOY-PRODUCTION` confirmation and the required Google redirect confirmation; never infer approval from a successful staging run.
-- Add every new migration to both relevant deployment workflows and verify the resulting D1 schema before Worker rollout.
-- Keep migrations additive/idempotent where possible. D1 SQL execution does not accept transaction wrappers embedded in migration files in this project; follow the repository workflow.
-- After production rollout, check Worker health, unauthenticated owner-route rejection, public checkout preview/order/status, and that no public route can confirm a payment.
+### P0 — guarded production release verification for PR #36
 
-## 8. Related documents
+- Inspect the actual latest production workflow run and its job logs.
+- Confirm migration 0032 exists in production D1.
+- Confirm production Worker and GitHub Pages payer UI are updated.
+- Smoke-test public checkout preview, order creation, QR/UPI intent and token-scoped status.
+- Confirm public routes cannot transition an order to `confirmed`.
+- Do not manually dispatch production deployment or bypass confirmation gates without the user's required approval.
+
+### P1 — owner dashboard
+
+Build the missing owner-facing screen for:
+- Orders and their state timeline.
+- Unmatched credits and safe review actions.
+- Checkout link creation/list/disable and remaining uses.
+- Paired LocalProof devices and revocation.
+- Sweep status, next due time and clear failure states.
+
+The agent reports that these screens are not yet complete; API endpoints alone are not a finished dashboard.
+
+### P1 — daily sweep reminder / automation
+
+The earlier report describes a 12-hour sweep reminder field, not a completed automated daily sweep. Build real reminders/automation with delivery visibility and owner-controlled acknowledgement. Do not claim that PAYNEX automatically transfers or sweeps money between bank accounts unless an actual authorised integration exists.
+
+### P1 — Android physical-device validation
+
+Install the latest CI-built `android-debug-apk` (not the older v0.2.0 APK mentioned in the report) on the target Android 16 device. Test consent, notification access, package allowlisting, parsing, signature submission, duplicate events, revocation, battery restrictions and network loss/recovery. CI build success is not physical-device validation.
+
+### P1 — security credential rotation
+
+The supplied report says a live `pn_live_...` merchant API key and Cloudflare token are old, and that the merchant key had been pasted into a phone for some time. Treat both as potentially exposed:
+- Rotate/revoke the merchant key through the proper owner/admin flow.
+- Rotate the Cloudflare token through Cloudflare's secure controls.
+- Update only the required GitHub Actions/Worker secrets after rotation.
+- Verify old credentials no longer work.
+- Never ask the user to paste secrets into chat or put them in docs, issues, commits or logs.
+
+The report says the agent could not locate `paynex_api_key.txt` in its sandbox and therefore could not inspect live orders, unmatched items or devices. No live account inspection is claimed here.
+
+### P1 — old pull request triage
+
+The user-supplied report mentioned 11 old open PRs from 28 Nov–1 Dec, including:
+- PRs #15 and #16 reportedly from the same `feature/pay-nex-10-system-foundation` branch (possible duplicate).
+- PR #31 reportedly overlaps the now-merged LocalProof Android work in PR #35.
+
+This is a historical report, not a fresh live PR inventory. Recheck current PR states and diffs before acting. Do not merge or close the remaining PRs without a review and an explicit decision. PR #35 and #36 are already merged.
+
+### P2 — ₹2.02 unrecorded payments: owner decision required
+
+The supplied report says two real ₹1.01 credits arrived before the package name was corrected, so they exist in the bank/UPI account but were not recorded by the LocalProof lane. The report says there is no observation, so they cannot be automatically matched.
+
+- Do not fabricate LocalProof observations or mark these as automatically matched.
+- Do not create confirmed PAYNEX orders without proper evidence and owner review.
+- Keep a separate manual accounting note only if the owner chooses that approach, preserving actual bank statement evidence and date/reference privately.
+- The user has not yet decided whether to create a manual bookkeeping record.
+
+## 7. Risk and operating rules
+
+- Keep the personal lane allowlist-only and retain its configured low caps.
+- Do not present personal VPA collection as a merchant acquiring facility.
+- Screenshots, typed UTRs, redirects, payer claims and notification text are not bank proof.
+- Notifications may be delayed, duplicated, missing, spoofed or unparsable.
+- LocalProof is an observation source, not a bank feed and has no chargeback protection.
+- A personal VPA may be restricted by the bank if used for repeated commercial P2M activity.
+- Never expose merchant API keys in browser code, Android source, public URLs or payer pages.
+
+## 8. Deployment discipline
+
+- PR #35 required a manual staging workflow dispatch because its Android-only file changes did not match staging path filters; the report says that staging dispatch succeeded.
+- PR #36 changed Worker files and triggered staging automatically; the report says migration 0032, staging Worker, tests, Pages deploy and smoke tests passed.
+- Production is separately guarded. The required release confirmation phrase recorded in project history is `DEPLOY-PRODUCTION`; do not treat staging success as production approval.
+- Apply and verify D1 migrations before deploying Worker code that depends on them.
+- After any production release, verify health, unauthenticated owner-route rejection, payer checkout flow and the payment state authority boundary.
+
+## 9. Related documents
 
 - [Personal Collection Mode](PERSONAL-COLLECTION-MODE.md)
 - [LocalProof status](LOCALPROOF-STATUS.md)

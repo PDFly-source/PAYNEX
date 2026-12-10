@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import androidx.work.WorkManager
 
 /**
  * PAYNEX LocalProof device console.
@@ -54,6 +55,13 @@ class MainActivity : Activity() {
 
         consent.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean("consent", checked).apply()
+            if (!checked) {
+                WorkManager.getInstance(this).cancelUniqueWork("localproof-observation-drain")
+                ObservationQueue.clear(this)
+                status.text = "Consent withdrawn. Pending local observations were discarded."
+            } else {
+                ObservationDrainWorker.enqueue(this)
+            }
             refreshPill()
         }
 

@@ -12,7 +12,7 @@ class LocalProofNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         Diag.note(this, "listener", "connected")
-        drainPendingObservations()
+        ObservationDrainWorker.enqueue(this)
     }
 
     override fun onListenerDisconnected() {
@@ -69,24 +69,4 @@ class LocalProofNotificationListener : NotificationListenerService() {
         drainPendingObservations()
     }
 
-    private fun drainPendingObservations() {
-        val prefs = getSharedPreferences("localproof", MODE_PRIVATE)
-        if (!prefs.getBoolean("consent", false)) return
-        val base = prefs.getString("base", "").orEmpty()
-        if (base.isBlank()) return
-        Thread {
-            val failure = ObservationQueue.drain(this) { queuedDeviceId, queuedEvent ->
-                Api.send(base, queuedDeviceId, queuedEvent)
-                Diag.bump(this, "count_sent")
-                Diag.note(this, "last_result", "sent ok")
-                Diag.note(this, "last_error", "")
-            }
-            if (failure != null) {
-                Diag.bump(this, "count_failed")
-                Diag.note(this, "last_result", "queued for retry")
-                Diag.note(this, "last_error", failure.message ?: failure.javaClass.simpleName)
-            }
-        }.start()
-
-    }
 }

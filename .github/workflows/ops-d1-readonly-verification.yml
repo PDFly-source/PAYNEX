@@ -1,0 +1,68 @@
+name: Ops - D1 read-only verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ops/d1-readonly-verification
+    paths:
+      - .github/workflows/ops-d1-readonly-verification.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paynex-d1-readonly-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [production, staging]
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Read-only sweep, schema and safety checks
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.target }}" = "staging" ]; then
+            DB="paynex-v2-staging"
+            EXTRA="--env staging"
+          else
+            DB="paynex-db"
+            EXTRA=""
+          fi
+          echo "target=${{ matrix.target }} database=${DB}"
+          q() {
+            echo ""
+            echo "### ${2:-query}"
+            echo "\$ ${1}"
+            npx wrangler d1 execute "${DB}" --remote ${EXTRA} --command "${1}" --json
+          }
+          q "SELECT COUNT(*) AS total_runs, MAX(started_at) AS latest_run_at, MAX(CASE WHEN status='completed' THEN finished_at END) AS latest_completed_at FROM personal_sweep_runs" "sweep runs summary"
+          q "SELECT status, COUNT(*) AS n FROM personal_sweep_runs GROUP BY status ORDER BY status" "runs by status"
+          q "SELECT COUNT(*) AS runs_last_60min FROM personal_sweep_runs WHERE started_at >= datetime('now','-60 minutes')" "runs in last 60 minutes (cron liveness)"
+          q "SELECT id, trigger, status, started_at, finished_at, expired_orders, matched, ambiguous, pending_orders, unmatched_credits, reminders_created, error FROM personal_sweep_runs ORDER BY started_at DESC LIMIT 5" "latest 5 runs"
+          q "SELECT COUNT(*) AS reminders, COUNT(DISTINCT dedupe_key) AS distinct_dedupe_keys FROM personal_sweep_reminders" "reminder totals"
+          q "SELECT COUNT(*) AS duplicate_dedupe_keys FROM (SELECT dedupe_key FROM personal_sweep_reminders GROUP BY dedupe_key HAVING COUNT(*)>1)" "reminder dedupe violations (must be 0)"
+          q "SELECT COUNT(*) AS failed_runs FROM personal_sweep_runs WHERE status='failed'" "failed runs"
+          q "SELECT COUNT(*) AS overdue_pending_orders FROM personal_collection_orders WHERE status='pending' AND datetime(expires_at) <= datetime('now')" "overdue pending orders left unexpired (must be 0)"
+          q "SELECT status, COUNT(*) AS n FROM personal_collection_orders GROUP BY status ORDER BY status" "personal order states"
+          q "SELECT COUNT(*) AS lanes_with_last_sweep FROM personal_collection_profiles WHERE last_sweep_at IS NOT NULL" "lanes with last_sweep_at"
+          q "SELECT merchant_id, last_sweep_at FROM personal_collection_profiles ORDER BY last_sweep_at DESC LIMIT 5" "last_sweep_at per lane"
+          q "SELECT COUNT(*) AS sweep_audit_rows FROM audit_logs WHERE action LIKE 'personal.sweep%'" "sweep audit rows"
+          q "SELECT COUNT(*) AS sweep_claims_verification FROM audit_logs WHERE action LIKE 'personal.sweep%' AND (metadata_json LIKE '%bank_verified\":true%' OR metadata_json LIKE '%bank_verified\\\":true%')" "sweep audit rows claiming bank verification (must be 0)"
+          q "SELECT COUNT(*) AS sweep_tables FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders')" "sweep tables present"

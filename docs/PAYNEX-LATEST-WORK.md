@@ -232,3 +232,35 @@ The agent report says two actual ₹1.01 credits reached the owner's account bef
 - [Project handover](PAYNEX-HANDOVER.md)
 - [Personal Collection Mode](PERSONAL-COLLECTION-MODE.md)
 - [LocalProof status](LOCALPROOF-STATUS.md)
+
+## Follow-up implementation and review — 10 December 2026
+
+### GitHub state checked during this update
+- `main` remains at `0746c1b910ca259e21495b940899371566d52996`.
+- PRs #37, #38, #39 and #40 are open, unmerged, target `main`, and GitHub reports them mergeable.
+- PR #40 pull-request workflow run **48497545708** is completed with conclusion **success**.
+- No PR was merged or closed, and no migration or deployment was run during this update.
+
+### Latest reported implementation
+- **PR #37:** Owner console has overview, order search/filter/timeline, owner-attested confirmation, unmatched credits, checkout links, LocalProof devices and a Sweep tab. Its Sweep tab depends on PR #40 routes.
+- **PR #38:** Adds migration 0032 to the personal migration scripts and validates 0032 in CI.
+- **PR #40:** Adds migration 0033, scheduled/manual sweep orchestration, owner sweep routes, run history, daily reminder deduplication and acknowledgement.
+- **PR #39:** Documentation-only PR; this addendum is being added to its documentation branch.
+
+The agent report states 234/234 Worker tests passed locally and in PR #40 CI, migration 0033 applied twice locally, and a local Worker scenario expired three stale pending orders while preserving an `observed_paid` order. Those local D1/Worker execution results are reported evidence; the GitHub API independently confirms the PR #40 workflow run succeeded. Neither establishes staging or production deployment.
+
+### Integration review risk before merge
+The PR #40 scheduler selects at most 25 due merchants and orders by `last_sweep_at`. Failed merchants keep `last_sweep_at` unchanged so they remain due. Without a retry backoff or rotating cursor, the same first 25 failing merchants could be selected repeatedly and starve later due merchants. Add a fairness/backoff regression test and fix before production readiness.
+
+### Current backlog
+1. Resolve the scheduler fairness risk and re-run tests.
+2. Merge in dependency order only after explicit approval: #38 → #40 → #37 → #39.
+3. Deploy staging and test the combined migration 0032/0033, Worker APIs, owner console and GitHub Pages.
+4. Implement Android offline queue, retry, duplicate suppression, unit/instrumentation tests and battery guidance.
+5. Perform emulator and physical-device testing; no device test is currently evidenced.
+6. Rotate the potentially exposed merchant key and Cloudflare token using secure dashboards; never share secrets in chat.
+7. Re-audit old PRs before any closure decision.
+8. Leave the ₹2.02 historical payments untouched until the owner authorizes a clearly labelled manual bookkeeping note with evidence.
+9. Keep production blocked until the separate exact approval `DEPLOY-PRODUCTION`.
+
+No external reminder delivery channel is implemented; current reminders are in-dashboard only. No payment is automatically confirmed and `bank_verified` remains `false`.

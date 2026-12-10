@@ -174,6 +174,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (code in 200..299) {
                         prefs.edit().putBoolean("consent", false).apply()
+                        WorkManager.getInstance(this).cancelUniqueWork("localproof-observation-drain")
+                        ObservationQueue.clear(this)
                         consent.isChecked = false
                         device.setText("")
                         save()

@@ -16,7 +16,14 @@ object ObservationQueue {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val queue = read(SecretStore.decrypt(prefs.getString(KEY, "")))
             val id = event.optString("event_uuid")
-            if (queue.any { it.optJSONObject("event")?.optString("event_uuid") == id }) return@synchronized true
+            var duplicate = false
+            for (index in 0 until queue.length()) {
+                if (queue.optJSONObject(index)?.optJSONObject("event")?.optString("event_uuid") == id) {
+                    duplicate = true
+                    break
+                }
+            }
+            if (duplicate) return@synchronized true
             if (queue.length() >= MAX_ITEMS) return@synchronized false
             queue.put(JSONObject().put("device_id", deviceId).put("event", JSONObject(event.toString())))
             prefs.edit().putString(KEY, SecretStore.encrypt(queue.toString())).commit()

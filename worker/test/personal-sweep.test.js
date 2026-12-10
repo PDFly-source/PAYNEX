@@ -145,7 +145,7 @@ test("the scheduled runner applies a failed-lane backoff and stable ordering", a
   const env = {
     DB: {
       prepare(sql) {
-        if (sql.includes("personal_collection_profiles")) dueQuery = sql;
+        if (sql.includes("SELECT p.merchant_id FROM personal_collection_profiles")) dueQuery = sql;
         return {
           bind(...args) {
             return {

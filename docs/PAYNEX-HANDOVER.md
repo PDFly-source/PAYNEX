@@ -340,3 +340,14 @@ LocalProof remains observation-only. It cannot confirm a payment or set `bank_ve
 The Android job in workflow run **48542510907** exposed a real Kotlin compile error in `ObservationQueue.kt`: `JSONArray` does not provide the Kotlin `any` extension. The queue duplicate scan was changed to explicit indexed `JSONArray` iteration in commit `86ed033f9e64eefeb99f1033d2ce54e00e8efb17`.
 
 A fresh workflow run **48543979413** is now running on that exact commit. The Worker job has completed successfully, including the Worker test suite and local migration validation. The Android debug build is still running; no APK artifact or Android PASS is claimed until that job completes. PR #42 remains open and unmerged.
+
+
+### Final Android CI result — PR #42 (10 December 2026)
+
+GitHub Actions run **48543979413** completed successfully on Android PR #42 head commit `86ed033f9e64eefeb99f1033d2ce54e00e8efb17`.
+
+- `worker-tests`: **PASS** — 219 tests, 219 passed, 0 failed; Worker syntax checks and the LocalProof/personal-lane D1 migration validation steps also passed.
+- `android-debug-apk`: **PASS** — `:app:testDebugUnitTest` and `:app:assembleDebug` completed successfully; APK upload succeeded.
+- Artifact: `paynex-localproof-debug-apk`, 2,591,609 bytes, SHA-256 `2236962a9a15a711a562741b1e50215237253f7ecb8306c4774f4a3560e2cef9`, expires 24 December 2026. Run: https://github.com/PDFly-source/PAYNEX/actions/runs/48543979413
+
+This is CI/build verification only. Emulator and physical Android device testing remain outstanding. PR #42 is open and unmerged. No staging or production deployment was performed.

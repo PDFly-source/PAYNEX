@@ -300,3 +300,8 @@ A focused fix was opened as **PR #41**, targeting the PR #40 feature branch so t
 A regression test asserts that the scheduled query includes the failed-run exclusion window and stable ordering. GitHub Actions run **48502850728** was observed in progress at the time this note was written; do not treat the fix as validated until the run completes successfully and the integrated sweep PR is rechecked.
 
 PR #41: https://github.com/PDFly-source/PAYNEX/pull/41
+
+
+### CI correction note — PR #41
+
+The first PR #41 workflow run **48502850728** failed at 233/234 tests. The regression test mock captured a later profile UPDATE instead of only the scheduler SELECT. The mock was corrected in commit `a900253b92f16f730ea2dd8b5dda2463cc6511b5`. A fresh workflow run for that corrective commit was not returned by the GitHub workflow lookup during this session; the fix is therefore not CI-verified. Keep PR #41 and the dependent PR #40 unmerged until fresh CI passes.

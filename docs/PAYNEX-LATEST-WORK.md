@@ -306,3 +306,10 @@ LocalProof remains observation-only. It cannot confirm a payment or set `bank_ve
 - No emulator or physical-device test is evidenced. Android CI/build evidence must not be described as device verification.
 - Security credential rotation remains blocked on owner-controlled Cloudflare/dashboard access. The historical ₹2.02 bookkeeping item remains untouched pending owner decision.
 - Production remains explicitly out of scope; do not deploy production.
+
+
+### Android CI follow-up — compile defect fixed and latest run pending
+
+The Android job in workflow run **48542510907** exposed a real Kotlin compile error in `ObservationQueue.kt`: `JSONArray` does not provide the Kotlin `any` extension. The queue duplicate scan was changed to explicit indexed `JSONArray` iteration in commit `86ed033f9e64eefeb99f1033d2ce54e00e8efb17`.
+
+A fresh workflow run **48543979413** is now running on that exact commit. The Worker job has completed successfully, including the Worker test suite and local migration validation. The Android debug build is still running; no APK artifact or Android PASS is claimed until that job completes. PR #42 remains open and unmerged.

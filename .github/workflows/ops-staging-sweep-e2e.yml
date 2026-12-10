@@ -1,0 +1,140 @@
+name: Ops - staging personal lane sweep and public checkout e2e
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ops/staging-sweep-e2e
+    paths:
+      - .github/workflows/ops-staging-sweep-e2e.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paynex-staging-sweep-e2e
+  cancel-in-progress: false
+
+jobs:
+  staging-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      BASE: https://paynex-api-v2-staging.sbn50088.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Seed controlled fixture rows (staging D1 only)
+        run: |
+          set -euo pipefail
+          cat > /tmp/seed.sql <<'SQL'
+INSERT OR REPLACE INTO merchants (id,business_name,email,upi_id,currency,status,upi_account_type,upi_ownership_verified)
+VALUES ('fixture-sweep-merchant','Fixture Sweep','fixture@paynex.test','fixture@upi','INR','active','personal',0);
+INSERT OR REPLACE INTO personal_collection_profiles (merchant_id,upi_id,payee_name,account_type,enabled,daily_cap_minor,monthly_cap_minor,max_order_minor,max_open_orders,allowlist_only,sweep_interval_hours,last_sweep_at,risk_acknowledged_at)
+VALUES ('fixture-sweep-merchant','fixture@upi','Fixture Sweep','personal',1,200000,2000000,200000,5,0,1,datetime('now','-2 hours'),datetime('now'));
+INSERT OR REPLACE INTO personal_collection_allowlist (merchant_id,customer_ref,label)
+VALUES ('fixture-sweep-merchant','FIXTURE-CUST','fixture');
+INSERT OR REPLACE INTO personal_collection_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,status,expires_at,customer_ref,note)
+VALUES ('fixture-order-expired','fixture-sweep-merchant','FIXTURE-EXPIRED-1',10000,1,10001,'INR','pending',datetime('now','-2 hours'),'FIXTURE-CUST','fixture expired order');
+INSERT OR REPLACE INTO personal_collection_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,status,expires_at,customer_ref,note)
+VALUES ('fixture-order-active','fixture-sweep-merchant','FIXTURE-ACTIVE-1',20000,2,20002,'INR','pending',datetime('now','+2 hours'),'FIXTURE-CUST','fixture active order');
+INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
+VALUES ('fixture-link-live','fixture-sweep-merchant','fixture-checkout-token-0001','Fixture link',25000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','+1 hour'));
+INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
+VALUES ('fixture-link-disabled','fixture-sweep-merchant','fixture-checkout-token-disabled',  'Fixture disabled',15000,'FIXTURE-CUST','fixture note',0,3,0,datetime('now','+1 hour'));
+INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
+VALUES ('fixture-link-expired','fixture-sweep-merchant','fixture-checkout-token-expired',  'Fixture expired',12000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','-1 hour'));
+SQL
+          npx wrangler d1 execute paynex-v2-staging --remote --env staging --file=/tmp/seed.sql --json
+
+      - name: Pre-sweep read-only state
+        run: |
+          set -euo pipefail
+          q() { echo "### $2"; npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q "SELECT COUNT(*) AS runs FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant'" "runs before sweep"
+          q "SELECT status, COUNT(*) AS n FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant' GROUP BY status" "order states before sweep"
+
+      - name: Wait for the staging minute cron to sweep the due lane
+        run: sleep 150
+
+      - name: Post-sweep read-only state
+        run: |
+          set -euo pipefail
+          q() { echo "### $2"; npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q "SELECT trigger,status,expired_orders,pending_orders,unmatched_credits,reminders_created,started_at,finished_at,error FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant' ORDER BY started_at ASC" "fixture sweep runs"
+          q "SELECT status, COUNT(*) AS n FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant' GROUP BY status" "order states after sweep"
+          q "SELECT kind, dedupe_key FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant'" "reminders after sweep"
+          q "SELECT last_sweep_at FROM personal_collection_profiles WHERE merchant_id='fixture-sweep-merchant'" "lane last_sweep_at"
+          q "SELECT COUNT(*) AS n FROM audit_logs WHERE merchant_id='fixture-sweep-merchant' AND action LIKE 'personal_collection.sweep%'" "sweep audit rows"
+
+      - name: Reminder dedupe proof (second sweep, same UTC day)
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "UPDATE personal_collection_profiles SET last_sweep_at=datetime('now','-2 hours') WHERE merchant_id='fixture-sweep-merchant'" --json
+          echo "lane backdated to force a second sweep; waiting for cron"
+          sleep 120
+          q() { echo "### $2"; npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q "SELECT COUNT(*) AS runs, SUM(reminders_created) AS reminders_created FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant'" "runs and reminders created across sweeps"
+          q "SELECT COUNT(*) AS reminders FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant'" "reminder rows after second sweep"
+          q "SELECT COUNT(*) AS duplicate_keys FROM (SELECT dedupe_key FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant' GROUP BY dedupe_key HAVING COUNT(*)>1)" "duplicate dedupe keys (must be 0)"
+
+      - name: Public checkout end-to-end (unauthenticated, staging)
+        run: |
+          set -uo pipefail
+          echo "### live link read"
+          curl -s -w "\nHTTP %{http_code}\n" "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-0001"
+          echo "### create order while trying to override the amount"
+          curl -s -o /tmp/order.json -w "HTTP %{http_code}\n" -X POST -H 'Content-Type: application/json' \
+            -d '{"base_amount_minor":1,"payable_amount_minor":1,"amount_minor":1}' \
+            "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-0001/orders"
+          cat /tmp/order.json; echo
+          python3 - <<'PYEOF'
+          import json
+          d=json.load(open('/tmp/order.json'))
+          assert d.get('payable_amount_minor') != 1, 'caller-supplied amount was honoured'
+          assert d.get('bank_verified') is False, 'bank_verified must be false'
+          open('/tmp/status_path','w').write(d.get('status_url',''))
+          print('order created:', d.get('order_id'), 'payable_minor:', d.get('payable_amount_minor'), 'status:', d.get('status'))
+          PYEOF
+          echo "### order status by public token"
+          SP=$(cat /tmp/status_path)
+          curl -s -w "\nHTTP %{http_code}\n" "$BASE$SP"
+          echo "### disabled link"
+          curl -s -w "\nHTTP %{http_code}\n" "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-disabled"
+          echo "### expired link"
+          curl -s -w "\nHTTP %{http_code}\n" "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-expired"
+          echo "### unknown token"
+          curl -s -w "\nHTTP %{http_code}\n" "$BASE/api/v1/personal/public/checkout/ffffffffffffffffffff"
+          echo "### exhaustion: two more uses then one beyond max_uses"
+          for i in 2 3 4; do
+            curl -s -o /tmp/u$i.json -w "use $i HTTP %{http_code}\n" -X POST -H 'Content-Type: application/json' -d '{}' \
+              "$BASE/api/v1/personal/public/checkout/fixture-checkout-token-0001/orders"
+            head -c 160 /tmp/u$i.json; echo
+          done
+
+      - name: Cleanup fixture rows (always)
+        if: always()
+        run: |
+          cat > /tmp/cleanup.sql <<'SQL'
+DELETE FROM personal_collection_public_orders WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_collection_checkout_links WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_collection_events WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_collection_allowlist WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM personal_collection_profiles WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM audit_logs WHERE merchant_id='fixture-sweep-merchant';
+DELETE FROM merchants WHERE id='fixture-sweep-merchant';
+SQL
+          npx wrangler d1 execute paynex-v2-staging --remote --env staging --file=/tmp/cleanup.sql --json
+          npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS fixture_rows FROM merchants WHERE id='fixture-sweep-merchant'" --json

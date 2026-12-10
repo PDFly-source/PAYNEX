@@ -73,6 +73,7 @@ body{background:radial-gradient(ellipse at 82% -12%,#1d3953 0,transparent 38%),#
 .admin-nav a{min-height:45px;padding:0 13px;border:1px solid transparent;border-radius:12px;background:transparent;color:#a1b1c5;font-size:12px;font-weight:650;display:flex;align-items:center;gap:12px;text-decoration:none;transition:background .2s,border-color .2s,color .2s}
 .admin-nav a:hover{background:#ffffff0a;border-color:#ffffff10;color:#f4f8ff}
 .admin-nav a.active{background:linear-gradient(100deg,#b8f47720,#b8f47707);border-color:#b8f47726;color:#b8f477;box-shadow:inset 3px 0 #b8f477,0 8px 25px #0002}
+.admin-nav a.portal-link{border-color:#b8f47735;background:#b8f4770b;color:#c9edaa}.admin-nav a.portal-link:hover{background:#b8f47718;border-color:#b8f47770;color:#e4ffc7}
 .admin-nav a>span{white-space:nowrap}
 .admin-sidebar-foot{margin-top:auto;padding:18px 9px 0}
 .admin-secure{display:block;padding:10px;border:1px solid #b8f47720;border-radius:10px;background:#b8f47709;color:#b8f477;font-size:9px}
@@ -167,6 +168,9 @@ html{scroll-padding-top:88px}
   <a href="#billingPanel" data-admin-nav="billingPanel">▤ <span>Billing & invoices</span></a>
   <a href="#auditPanel" data-admin-nav="auditPanel">≋ <span>Audit log & reports</span></a>
   <a href="#healthPanel" data-admin-nav="healthPanel">⌁ <span>System health</span></a>
+  <div class="admin-label admin-extra-label">MERCHANT WORKSPACE</div>
+  <a class="portal-link" href="https://paynex-api.sbn50088.workers.dev/" target="_blank" rel="noopener noreferrer" aria-label="Open PAYNEX Merchant Portal in a new tab">↗ <span>Open Merchant Portal</span></a>
+  <a href="https://paynex-api.sbn50088.workers.dev/v2-payments.html" target="_blank" rel="noopener noreferrer">◇ <span>V2 Payment Operations</span></a>
   <div class="admin-label admin-extra-label">WORKER OPERATIONS</div>
   <a href="#legacyImportPanel" data-admin-nav="legacyImportPanel">⇧ <span>Legacy import</span></a>
   <a href="#refundPanel" data-admin-nav="refundPanel">↶ <span>Refunds</span></a>

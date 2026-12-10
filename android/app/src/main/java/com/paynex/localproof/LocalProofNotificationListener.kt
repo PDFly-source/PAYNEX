@@ -6,13 +6,13 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 class LocalProofNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         Diag.note(this, "listener", "connected")
+        ObservationDrainWorker.enqueue(this)
     }
 
     override fun onListenerDisconnected() {
@@ -54,23 +54,19 @@ class LocalProofNotificationListener : NotificationListenerService() {
 
         val minor = amount?.multiply(java.math.BigDecimal(100))?.toLong()
         val observed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date(sbn.postTime))
-        val event = JSONObject().put("event_uuid", UUID.randomUUID().toString())
-            .put("source_package", sbn.packageName).put("parser_version", "android-0.2.0")
+        // Keep the raw notification key on-device; only the stable UUID is sent.
+        val stableId = ObservationIdentity.stableId(sbn.packageName, sbn.key, sbn.postTime)
+        val event = JSONObject().put("event_uuid", stableId)
+            .put("source_package", sbn.packageName).put("parser_version", "android-0.3.0")
             .put("currency", "INR").put("direction", direction).put("observed_at", observed)
         if (minor != null && minor > 0) event.put("amount_minor", minor)
         if (!utr.isNullOrBlank()) event.put("utr", utr)
 
-        Thread {
-            try {
-                Api.send(base, deviceId, event)
-                Diag.bump(this, "count_sent")
-                Diag.note(this, "last_result", "sent ok")
-                Diag.note(this, "last_error", "")
-            } catch (e: Exception) {
-                Diag.bump(this, "count_failed")
-                Diag.note(this, "last_result", "send failed")
-                Diag.note(this, "last_error", e.message ?: e.javaClass.simpleName)
-            }
-        }.start()
+        if (!ObservationQueue.enqueue(this, deviceId, event)) {
+            Diag.note(this, "last_reason", "observation queue full")
+            return
+        }
+        ObservationDrainWorker.enqueue(this)
     }
+
 }

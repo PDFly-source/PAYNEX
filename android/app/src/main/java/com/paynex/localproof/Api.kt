@@ -47,6 +47,13 @@ object Api {
         val stream=if(code in 200..299) connection.inputStream else connection.errorStream
         val result=stream?.bufferedReader()?.use { it.readText() } ?: ""
         connection.disconnect()
+        if (code == 409) {
+            // A prior attempt may have reached the server before the app lost its
+            // response. Treat the server's event_uuid duplicate as an idempotent ACK
+            // so the durable queue can advance; nonce/replay conflicts are not ACKs.
+            val duplicate = try { JSONObject(result).optBoolean("duplicate", false) } catch (_: Exception) { false }
+            if (duplicate) return
+        }
         if(code !in 200..299) throw IllegalStateException("Observation rejected: HTTP $code $result")
     }
 }

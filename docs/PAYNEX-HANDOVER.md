@@ -291,3 +291,12 @@ The report's local execution evidence has not been independently reproduced in t
 - Production release remains separately guarded by the exact approval phrase `DEPLOY-PRODUCTION`.
 
 The payment trust boundary remains unchanged: LocalProof is an observation source; only owner attestation after independently checking the account can set an order to `confirmed`; `bank_verified` remains `false`.
+
+
+### Scheduler fairness follow-up — PR #41 (10 December 2026)
+
+A focused fix was opened as **PR #41**, targeting the PR #40 feature branch so the scheduler fix can be reviewed as a dependency of the sweep implementation. It adds a 15-minute exclusion window for merchants with a recent failed sweep and deterministic ordering by last successful sweep timestamp and merchant ID. Failed lanes remain due and eligible for retry after the backoff; this does not mark them complete or alter payment states.
+
+A regression test asserts that the scheduled query includes the failed-run exclusion window and stable ordering. GitHub Actions run **48502850728** was observed in progress at the time this note was written; do not treat the fix as validated until the run completes successfully and the integrated sweep PR is rechecked.
+
+PR #41: https://github.com/PDFly-source/PAYNEX/pull/41

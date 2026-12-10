@@ -202,3 +202,19 @@ The staging environment's configured cron was found to be monthly-only (`0 2 1 *
 The owner console static asset is confirmed uploaded to the staging Worker by the deployment log. A full authenticated owner-dashboard browser/API flow and live scheduled-sweep execution have not yet been evidenced; do not treat asset upload and health check as those end-to-end tests.
 
 The GitHub Pages deployment workflow for the documentation branch completed its build job, but the deploy job was skipped for the non-main branch. The canonical Pages site was not changed by that docs branch workflow.
+
+
+
+### Final staging sweep-cron integration and CI verification — 10 December 2026
+
+PR #44 (`fix/staging-sweep-cron`) merged into `main` as `679981303f10a80f39d934eada23a474962dd8ba`. It enables minute-level cron only under `[env.staging.triggers]`, retaining the monthly invoice schedule. Production cron configuration was not changed by this PR.
+
+Staging deployment workflow **48554344679** completed successfully from the merged main commit. All staging migrations completed, including LocalProof schema and personal collection / public checkout schema verification; the staging Worker deployed and the workflow health + pending-only payment policy smoke-test step passed. Cloudflare reports staging Worker version **99**, version ID `f1bf506f-1a8e-43c8-9cdc-893a1507ffa3`, deployment ID `6063a3f2-559a-47be-be79-7f4940374b22`, created `2026-12-10T13:17:17Z`. Script handlers include `fetch` and `scheduled`.
+
+Read-only staging D1 counts: `personal_collection_profiles=0`, enabled profiles `0`, `personal_sweep_runs=0`, `personal_sweep_reminders=0`, `personal_collection_orders=0`. Therefore the scheduled handler is deployed, but there is no staging merchant profile to produce a live sweep run/reminder. End-to-end scheduled reminder execution remains unverified until a legitimate staging profile and due test data exist. No payment/order rows were inserted or modified.
+
+Main CI workflow **48554344688** completed successfully on main SHA `679981303f10a80f39d934eada23a474962dd8ba`: Worker regression test job passed; Android job passed `:app:testDebugUnitTest` and `:app:assembleDebug`; APK artifact `paynex-localproof-debug-apk` uploaded (2,591,614 bytes; SHA-256 `3addebb5e192c1d6de59524257b6dec385829bdb2aedea910602296215f928e9`). CI/unit-test evidence only; emulator and physical-device verification remain outstanding.
+
+GitHub Pages workflow **48554344630** completed both build and deploy jobs successfully. This was an automatic Pages deployment; PR #44 changed only staging Wrangler cron configuration, not dashboard source. The guarded production Worker workflow **48554344683** completed as `skipped`; production Worker and production D1 were not deployed or migrated.
+
+Documentation PR #43 remains open for review. Its branch's Pages deploy job was skipped; merging it to main may trigger another GitHub Pages deployment. Credential rotation, physical Android testing, old PR cleanup, and the historical ₹2.02 bookkeeping decision remain outstanding. No credentials were rotated and no ₹2.02 bookkeeping entries were created.

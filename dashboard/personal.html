@@ -123,6 +123,7 @@
       <button data-tab="unmatched" type="button">Unmatched credits</button>
       <button data-tab="links" type="button">Checkout links</button>
       <button data-tab="devices" type="button">LocalProof devices</button>
+      <button data-tab="sweep" type="button">Sweep</button>
     </div>
     <div class="err" id="appError"></div>
 
@@ -262,6 +263,30 @@
         <div class="note">A device observation is an observation, not bank verification. A revoked device cannot reactivate itself without re-enrolling.</div>
       </div>
     </section>
+
+    <!-- SWEEP -->
+    <section data-panel="sweep" class="hidden">
+      <div class="card">
+        <h2>Sweep</h2>
+        <p class="hint">The scheduled sweep expires stale pending orders, re-runs observation matching and raises reminders. It never moves money and never confirms a payment.</p>
+        <div class="grid" id="sweepMetrics"><div class="loading">Loading…</div></div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn" id="runSweep" type="button">Run sweep now</button>
+          <button class="btn ghost" id="reloadSweep" type="button">Reload</button>
+        </div>
+        <div class="err" id="sweepError"></div>
+      </div>
+      <div class="card">
+        <h2>Open reminders</h2>
+        <p class="hint">One reminder per kind per day. Acknowledging records that you looked at it; it does not confirm or change any payment.</p>
+        <div id="sweepReminders" class="loading">Loading…</div>
+      </div>
+      <div class="card">
+        <h2>Execution history</h2>
+        <p class="hint">Last 10 sweep runs recorded in D1.</p>
+        <div id="sweepRuns" class="loading">Loading…</div>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -269,7 +294,7 @@
 (function(){
   "use strict";
   var key = "";
-  var state = { profile:null, orders:[], links:[], devices:[], unmatched:[], allowlist:[], selected:null };
+  var state = { profile:null, orders:[], links:[], devices:[], unmatched:[], allowlist:[], sweep:null, selected:null };
 
   function $(id){ return document.getElementById(id); }
   function esc(v){
@@ -363,6 +388,14 @@
       renderMetrics();
     });
   }
+  function loadSweep(){
+    return api("/api/v1/personal/sweep").then(function(d){
+      state.sweep = d;
+      renderSweep();
+      renderWarnings();
+    });
+  }
+
   function loadAllowlist(){
     return api("/api/v1/personal/allowlist").then(function(d){
       state.allowlist = (d && d.allowlist) || [];
@@ -374,7 +407,7 @@
     clear("appError");
     return Promise.all([
       loadProfile().catch(function(e){ throw e; }),
-      loadOrders(), loadLinks(), loadDevices(), loadUnmatched(), loadAllowlist()
+      loadOrders(), loadLinks(), loadDevices(), loadUnmatched(), loadAllowlist(), loadSweep()
     ]).then(function(){
       setLane(true, "Live data");
     }).catch(function(e){
@@ -414,7 +447,10 @@
     var items = [];
     if (!p.configured) items.push("The personal collection lane has no profile yet. Configure it before creating links or orders.");
     else if (!p.enabled) items.push("The personal collection lane is disabled. Checkout links cannot be created.");
-    if (p.sweep && p.sweep.sweep_due) items.push("A sweep check is due (last: " + when(p.sweep.last_sweep_at) + "). Reminders are manual in this build; no automatic transfer exists.");
+    if (p.sweep && p.sweep.sweep_due) items.push("A sweep check is due (last: " + when(p.sweep.last_sweep_at) + "). The sweep only expires stale orders and raises reminders; it never moves money.");
+    if (state.sweep && state.sweep.reminders && state.sweep.reminders.length) {
+      items.push(state.sweep.reminders.length + " sweep reminder(s) awaiting your acknowledgement.");
+    }
     if (state.unmatched.length) items.push(state.unmatched.length + " unmatched credit observation(s) need a decision.");
     var nearCap = false;
     if (p.usage && p.caps) {
@@ -639,6 +675,57 @@
     }
   }
 
+  function renderSweep(){
+    var d = state.sweep || {};
+    var cards = [
+      { label:"Due now", value: d.due ? "Yes" : "No", foot: "every " + (d.interval_hours || 24) + "h" },
+      { label:"Last sweep", value: d.last_sweep_at ? when(d.last_sweep_at) : "never", foot: d.enabled ? "lane enabled" : "lane disabled" },
+      { label:"Open reminders", value: (d.reminders || []).length, foot: "acknowledge to clear" },
+      { label:"Runs recorded", value: (d.runs || []).length, foot: "last 10 kept in view" }
+    ];
+    $("sweepMetrics").innerHTML = cards.map(function(c){
+      return '<div class="metric"><div class="label">' + esc(c.label) + '</div><div class="value">' + esc(c.value) +
+        '</div><div class="foot">' + esc(c.foot) + "</div></div>";
+    }).join("");
+
+    var reminders = d.reminders || [];
+    $("sweepReminders").innerHTML = reminders.length
+      ? '<table><thead><tr><th>Kind</th><th>Raised</th><th>Summary</th><th></th></tr></thead><tbody>' +
+        reminders.map(function(r){
+          var summary = "";
+          try { summary = JSON.stringify(r.summary || {}); } catch(e) { summary = ""; }
+          return "<tr><td>" + tag(r.kind) + "</td>" +
+            '<td class="muted">' + esc(when(r.created_at)) + "</td>" +
+            '<td class="mono">' + esc(summary) + "</td>" +
+            '<td><button class="btn ghost" data-ack="' + esc(r.id) + '" type="button">Acknowledge</button></td></tr>';
+        }).join("") + "</tbody></table>"
+      : '<div class="empty">No open reminders.</div>';
+    var ackNodes = document.querySelectorAll("[data-ack]");
+    for (var i = 0; i < ackNodes.length; i++) {
+      ackNodes[i].addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var id = this.getAttribute("data-ack");
+        var btn = this;
+        btn.disabled = true;
+        api("/api/v1/personal/sweep/reminders/" + encodeURIComponent(id) + "/acknowledge", { method: "POST", body: {} })
+          .then(loadSweep)
+          .catch(function(e){ err("sweepError", e.message); btn.disabled = false; });
+      });
+    }
+
+    var runs = d.runs || [];
+    $("sweepRuns").innerHTML = runs.length
+      ? '<table><thead><tr><th>Status</th><th>Trigger</th><th>Started</th><th>Expired</th><th>Matched</th><th>Pending</th><th>Unmatched</th><th>Reminders</th></tr></thead><tbody>' +
+        runs.map(function(r){
+          return "<tr><td>" + tag(r.status) + "</td><td>" + esc(r.trigger) + "</td>" +
+            '<td class="muted">' + esc(when(r.started_at)) + "</td>" +
+            "<td>" + esc(r.expired_orders) + "</td><td>" + esc(r.matched) + "</td>" +
+            "<td>" + esc(r.pending_orders) + "</td><td>" + esc(r.unmatched_credits) + "</td>" +
+            "<td>" + esc(r.reminders_created) + "</td></tr>";
+        }).join("") + "</tbody></table>"
+      : '<div class="empty">No sweep has run yet.</div>';
+  }
+
   function renderUnmatched(){
     $("unmatchedTable").innerHTML = state.unmatched.length
       ? '<table><thead><tr><th>Amount</th><th>Direction</th><th>Observed</th><th>Received</th><th>Reference</th><th>Match state</th></tr></thead><tbody>' +
@@ -787,6 +874,16 @@
   $("reconcile2").addEventListener("click", reconcile);
   $("createLink").addEventListener("click", createLink);
   $("addAllow").addEventListener("click", addAllow);
+  $("reloadSweep").addEventListener("click", function(){ loadSweep().catch(function(e){ err("sweepError", e.message); }); });
+  $("runSweep").addEventListener("click", function(){
+    clear("sweepError");
+    var btn = this;
+    btn.disabled = true;
+    api("/api/v1/personal/sweep/run", { method: "POST", body: {} }).then(function(){
+      return Promise.all([loadSweep(), loadOrders(), loadUnmatched()]);
+    }).then(function(){ btn.disabled = false; })
+      .catch(function(e){ err("sweepError", e.message); btn.disabled = false; });
+  });
   var tabButtons = document.querySelectorAll("#tabs button");
   for (var t = 0; t < tabButtons.length; t++) {
     tabButtons[t].addEventListener("click", function(){ showTab(this.getAttribute("data-tab")); });

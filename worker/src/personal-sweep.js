@@ -148,11 +148,19 @@ export async function sweepMerchant(env, merchantId, { nowMs = Date.now(), trigg
 
 export async function runPersonalSweep(env, { nowMs = Date.now(), trigger = "schedule" } = {}) {
   const due = await env.DB.prepare(
-    `SELECT merchant_id FROM personal_collection_profiles
-      WHERE enabled=1
-        AND (last_sweep_at IS NULL
-             OR datetime(last_sweep_at, '+' || sweep_interval_hours || ' hours') <= datetime('now'))
-      ORDER BY last_sweep_at IS NOT NULL, last_sweep_at ASC
+    `SELECT p.merchant_id FROM personal_collection_profiles p
+      WHERE p.enabled=1
+        AND (p.last_sweep_at IS NULL
+             OR datetime(p.last_sweep_at, '+' || p.sweep_interval_hours || ' hours') <= datetime('now'))
+        -- Failed lanes remain due, but receive a short retry backoff so a
+        -- repeatedly failing first page cannot starve other due merchants.
+        AND NOT EXISTS (
+          SELECT 1 FROM personal_sweep_runs r
+           WHERE r.merchant_id=p.merchant_id
+             AND r.status='failed'
+             AND r.started_at >= datetime('now', '-15 minutes')
+        )
+      ORDER BY p.last_sweep_at IS NOT NULL, p.last_sweep_at ASC, p.merchant_id ASC
       LIMIT ?`
   ).bind(MAX_SWEEP_MERCHANTS_PER_RUN).all();
   const merchants = (due && due.results) || [];

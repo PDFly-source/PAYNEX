@@ -19,11 +19,16 @@ class ObservationDrainWorker(
 
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("localproof", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("consent", false)) return Result.success()
+        val canSend = {
+            val current = applicationContext.getSharedPreferences("localproof", Context.MODE_PRIVATE)
+            current.getBoolean("consent", false) &&
+                current.getString("device_id", "").orEmpty().isNotBlank()
+        }
+        if (!canSend()) return Result.success()
         val base = prefs.getString("base", "").orEmpty()
         if (base.isBlank()) return Result.retry()
 
-        val failure = ObservationQueue.drain(applicationContext) { deviceId, event ->
+        val failure = ObservationQueue.drain(applicationContext, canSend) { deviceId, event ->
             Api.send(base, deviceId, event)
             Diag.bump(applicationContext, "count_sent")
             Diag.note(applicationContext, "last_result", "sent ok")

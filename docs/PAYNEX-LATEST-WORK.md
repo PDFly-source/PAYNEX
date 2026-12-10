@@ -343,3 +343,12 @@ Android CI verification on PR #42: run `48543979413` passed both jobs; Worker te
 Still pending: staging migration/deployment and integrated end-to-end smoke tests; credential rotation using owner-controlled account access; physical Android testing; historical ₹2.02 bookkeeping decision. No payment record was fabricated. Customer funds are never held by PAYNEX; LocalProof remains observation-only and `bank_verified` remains false unless the platform's separately verified semantics change (no such change in this stack).
 
 Production deployment was not performed. It remains separately guarded by the exact owner approval `DEPLOY-PRODUCTION`.
+
+
+### Staging verification follow-up — 10 December 2026
+
+Cloudflare read-only Worker inspection found `paynex-api-v2-staging` on deployment `9dd2bcb9-105c-46b2-b859-4c527d9d3eff`, version 98 (`26ddde5b-6f96-4877-bf33-7fccf250b51f`), deployed at 12:44:06Z. Inspection of the deployed Worker bundle confirmed the personal sweep routes, scheduled `runPersonalSweep`, failed-lane 15-minute backoff and deterministic merchant ordering, public checkout, and LocalProof handlers are present.
+
+The staging D1 database initially lacked `personal_sweep_runs` and `personal_sweep_reminders`. The additive, idempotent SQL from `worker/migrations/0033_personal_sweep.sql` was then applied directly to the staging D1 database only. A subsequent read-only query confirmed both tables and the expected `personal_sweep_runs` columns. Existing LocalProof and personal collection tables (including checkout links/orders) were also present before the 0033 application.
+
+This verifies the staging Worker bundle and D1 schema components separately; it does **not** establish full browser/API end-to-end smoke tests or that the deployed asset bundle includes the latest owner console. No payment rows were created or modified, no sweep was manually executed, and no production resource was accessed or deployed.

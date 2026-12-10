@@ -18,7 +18,9 @@ object ObservationQueue {
         if (queue.any { it.optJSONObject("event")?.optString("event_uuid") == id }) return true
         if (queue.length() >= MAX_ITEMS) return false
         queue.put(JSONObject().put("device_id", deviceId).put("event", JSONObject(event.toString())))
-        prefs.edit().putString(KEY, queue.toString()).commit()
+        val persisted = prefs.edit().putString(KEY, queue.toString()).commit()
+        if (persisted) ObservationDrainWorker.enqueue(context)
+        persisted
     }
 
     /** Oldest-first; remove only after successful server acknowledgement. */

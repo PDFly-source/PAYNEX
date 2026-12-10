@@ -169,7 +169,19 @@ The agent reports that these screens are not yet complete; API endpoints alone a
 
 ### P1 — daily sweep reminder / automation
 
-The earlier report describes a 12-hour sweep reminder field, not a completed automated daily sweep. Build real reminders/automation with delivery visibility and owner-controlled acknowledgement. Do not claim that PAYNEX automatically transfers or sweeps money between bank accounts unless an actual authorised integration exists.
+The earlier report described a 12-hour sweep reminder field, not a completed automated daily sweep.
+
+**Update 10 December 2026:** implemented and open for review as **PR #40** (`feat(personal): scheduled sweep`), with the owner-facing tab added to the console in **PR #37**.
+
+- Migration `0033_personal_sweep.sql` adds `personal_sweep_runs` and `personal_sweep_reminders` (additive, `CREATE IF NOT EXISTS`, mirrored into `schema.sql`).
+- The every-minute cron also calls `runPersonalSweep`. One indexed query selects lanes whose `last_sweep_at + sweep_interval_hours <= now`, so an idle cron costs one read.
+- Each run expires stale pending orders, re-runs the existing observation matcher, records counts and writes an `audit_logs` entry.
+- Reminders are deduped per merchant, kind and UTC day through a `UNIQUE dedupe_key` and `INSERT OR IGNORE`.
+- A failed run is marked `failed` and deliberately leaves `last_sweep_at` untouched, so the next cron retries. Because the due check is time-based rather than window-based, a missed cron is caught up on the next tick.
+- Owner routes: `GET /api/v1/personal/sweep`, `POST /api/v1/personal/sweep/run`, `POST /api/v1/personal/sweep/reminders/{id}/acknowledge`.
+- The sweep cannot confirm a payment or set `bank_verified`; it only expires and reminds.
+
+Not included: an outbound reminder channel. Delivery is in-dashboard so nothing requires a paid provider; email or webhook delivery would be a separate decision.
 
 ### P1 — Android physical-device validation
 

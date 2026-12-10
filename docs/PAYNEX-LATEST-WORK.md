@@ -57,6 +57,7 @@ This section records only what was executed and observed during the read-only ha
 
 - **PR #37** — `dashboard/personal.html`, the owner console for the personal collection lane (overview, orders and timeline, guarded owner confirmation, unmatched credits, checkout links, LocalProof devices). Verified against a real local Worker plus local D1 with headless Chrome; CI green, 219 tests, Android debug APK built.
 - **PR #38** — migration 0032 wiring in the documented npm scripts plus local CI validation of 0032. CI green.
+- **PR #40** — scheduled sweep: migration 0033 (`personal_sweep_runs`, `personal_sweep_reminders`), `personal-sweep.js`, cron wiring and three owner routes. Verified locally: 234 tests pass (15 new), migration idempotent, a live run expired 3 stale orders and raised 1 reminder, an immediate second run raised 0, acknowledgement returned 200 then 404, and the cron swept only when the lane was due. **PR #37** carries the matching Sweep tab in the console (verified in headless Chrome: one reminder rendered, acknowledge cleared it).
 
 ### Android audit (code reading, no device run)
 

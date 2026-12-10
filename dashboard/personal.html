@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Owner console · PAYNEX personal collection</title>
+<meta name="robots" content="noindex,nofollow">
+<style>
+  :root{
+    --canvas:#08111E; --panel:#14243A; --panel2:#0E1B2B; --line:#269DB3CC;
+    --accent:#B8F477; --accent2:#8FD65B; --ink:#142416;
+    --text:#E9F1F7; --muted:#8FA6BC; --red:#FF7889; --amber:#F4C66A;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--canvas);color:var(--text);
+    font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  body{min-height:100vh;background:
+    radial-gradient(900px 500px at 15% -10%, #2A4A68 0%, transparent 60%),
+    radial-gradient(700px 400px at 110% 110%, #1C3B52 0%, transparent 55%), var(--canvas)}
+  .wrap{max-width:1180px;margin:0 auto;padding:26px 18px 64px}
+  .top{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-bottom:22px}
+  .brand{display:flex;align-items:center;gap:10px}
+  .mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    color:var(--ink);display:grid;place-items:center;font-weight:800;font-size:15px}
+  .brand b{font-family:"Manrope",system-ui,sans-serif;font-size:16px;letter-spacing:.02em}
+  .brand small{display:block;color:var(--muted);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase}
+  .pill{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:650;padding:7px 12px;
+    border-radius:999px;border:1px solid var(--line);background:#0B1929}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--amber)}
+  .dot.ok{background:var(--accent)} .dot.bad{background:var(--red)}
+  .card{background:linear-gradient(160deg,var(--panel),var(--panel2));border:1px solid var(--line);
+    border-radius:16px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-family:"Manrope",system-ui,sans-serif;font-size:15px;letter-spacing:.02em}
+  .card p.hint{margin:0 0 14px;color:var(--muted);font-size:12.5px;line-height:1.55}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+  .metric{background:#0B1929;border:1px solid #1E3247;border-radius:13px;padding:13px}
+  .metric .label{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:7px}
+  .metric .value{font-family:"Manrope",system-ui,sans-serif;font-size:26px;font-weight:800;letter-spacing:-.01em}
+  .metric .value small{font-size:13px;font-weight:600;color:var(--muted);margin-left:4px}
+  .metric .foot{font-size:11.5px;color:var(--muted);margin-top:6px}
+  .tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+  .tabs button{background:#0B1929;border:1px solid #1E3247;color:var(--muted);border-radius:11px;padding:9px 14px;
+    font-size:12.5px;font-weight:650;cursor:pointer;font-family:inherit}
+  .tabs button.active{background:#B8F4770F;border-color:#B8F4773D;color:var(--accent)}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+  .field{width:100%;background:#0B1929;border:1px solid #1E3247;color:var(--text);border-radius:10px;
+    padding:11px 12px;font-size:13.5px;font-family:inherit}
+  .field:focus{outline:none;border-color:var(--accent)}
+  label.sm{display:block;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .col{flex:1 1 150px;min-width:130px}
+  .btn{border:0;border-radius:11px;padding:11px 16px;font-size:13px;font-weight:750;cursor:pointer;font-family:inherit;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--ink);letter-spacing:.01em}
+  .btn:disabled{opacity:.5;cursor:default}
+  .btn.ghost{background:#0B1929;border:1px solid #1E3247;color:var(--text)}
+  .btn.danger{background:#2A1520;border:1px solid #FF788966;color:var(--red)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+    padding:9px 10px;border-bottom:1px solid #1E3247;font-weight:650;white-space:nowrap}
+  td{padding:11px 10px;border-bottom:1px solid #17293C;vertical-align:middle}
+  tbody tr:hover{background:#0F1E2F}
+  tbody tr{cursor:pointer}
+  .empty,.loading{color:var(--muted);font-size:13px;padding:16px 4px}
+  .err{color:var(--red);font-size:13px;margin-top:10px;min-height:18px}
+  .tag{display:inline-block;font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px;border:1px solid #1E3247;background:#0B1929;white-space:nowrap}
+  .tag.pending{color:var(--amber);border-color:#F4C66A55}
+  .tag.observed_paid{color:#7FC9FF;border-color:#7FC9FF55}
+  .tag.confirmed{color:var(--accent);border-color:#B8F47755}
+  .tag.expired,.tag.cancelled,.tag.disabled,.tag.revoked{color:var(--muted)}
+  .tag.active{color:var(--accent);border-color:#B8F47755}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  .muted{color:var(--muted)}
+  .hidden{display:none!important}
+  .split{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
+  @media(max-width:860px){.split{grid-template-columns:1fr}}
+  .timeline{list-style:none;margin:12px 0 0;padding:0}
+  .timeline li{position:relative;padding:0 0 14px 20px;border-left:1px solid #1E3247;margin-left:4px}
+  .timeline li:last-child{border-left-color:transparent;padding-bottom:0}
+  .timeline li::before{content:"";position:absolute;left:-4.5px;top:3px;width:8px;height:8px;border-radius:50%;
+    background:var(--accent)}
+  .timeline .kind{font-weight:700;font-size:12.5px}
+  .timeline .when{color:var(--muted);font-size:11.5px;margin-top:2px}
+  .timeline .detail{color:var(--muted);font-size:11.5px;margin-top:4px;line-height:1.5;word-break:break-word}
+  .attest{display:flex;gap:9px;align-items:flex-start;background:#0B1929;border:1px solid #1E3247;
+    border-radius:10px;padding:11px;margin:12px 0;font-size:12.5px;line-height:1.5}
+  .attest input{margin-top:2px;accent-color:var(--accent)}
+  .warn{background:#2A1F10;border:1px solid #F4C66A55;color:#F4C66A;border-radius:11px;padding:10px 12px;
+    font-size:12.5px;line-height:1.5;margin-bottom:10px}
+  .note{color:var(--muted);font-size:11.5px;line-height:1.6;margin-top:12px}
+  .actions{display:flex;gap:8px;flex-wrap:wrap}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <div class="mark">P</div>
+      <div><b>PAYNEX</b><small>Owner console · personal collection</small></div>
+    </div>
+    <div class="actions">
+      <span class="pill" id="lanePill"><span class="dot" id="laneDot"></span><span id="laneText">Not connected</span></span>
+      <a class="btn ghost" href="./index.html">Merchant dashboard</a>
+      <a class="btn ghost" href="./admin.html">Admin</a>
+    </div>
+  </div>
+
+  <div class="card" id="keyCard">
+    <h2>Connect your merchant key</h2>
+    <p class="hint">This console reads live data from your Worker. The key stays in this tab only and is never stored or sent anywhere else.</p>
+    <div class="row">
+      <div class="col" style="flex:3 1 320px"><label class="sm" for="apiKey">Merchant API key</label>
+        <input class="field" id="apiKey" type="password" autocomplete="off" placeholder="Paste your PAYNEX API key"></div>
+      <button class="btn" id="connect" type="button">Connect</button>
+      <button class="btn ghost" id="refresh" type="button" disabled>Refresh</button>
+    </div>
+    <div class="err" id="keyError"></div>
+  </div>
+
+  <div id="console" class="hidden">
+    <div class="tabs" id="tabs">
+      <button data-tab="overview" class="active" type="button">Overview</button>
+      <button data-tab="orders" type="button">Orders</button>
+      <button data-tab="unmatched" type="button">Unmatched credits</button>
+      <button data-tab="links" type="button">Checkout links</button>
+      <button data-tab="devices" type="button">LocalProof devices</button>
+    </div>
+    <div class="err" id="appError"></div>
+
+    <!-- OVERVIEW -->
+    <section data-panel="overview">
+      <div id="warnings"></div>
+      <div class="card">
+        <h2>Live totals</h2>
+        <p class="hint">Every number below is read from your Worker. Nothing here is simulated.</p>
+        <div class="grid" id="metrics"><div class="loading">Loading…</div></div>
+      </div>
+      <div class="card">
+        <h2>Profile, caps and sweep</h2>
+        <p class="hint">Caps apply to the personal UPI lane. A reminder interval is not an automatic bank transfer.</p>
+        <div id="profileBox" class="loading">Loading…</div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn ghost" id="runReconcile" type="button">Run reconciliation</button>
+        </div>
+        <div class="note">PAYNEX never holds customer funds. A signed device observation can mark an order <b>observed_paid</b>; only your own attestation, after you see the credit in your UPI or bank app, marks it <b>confirmed</b>. <b>bank_verified</b> always stays false.</div>
+      </div>
+      <div class="card">
+        <h2>Recent orders</h2>
+        <p class="hint">Latest 8 orders on this lane.</p>
+        <div id="recentOrders" class="loading">Loading…</div>
+      </div>
+    </section>
+
+    <!-- ORDERS -->
+    <section data-panel="orders" class="hidden">
+      <div class="card">
+        <h2>Orders</h2>
+        <p class="hint">Search by reference, customer reference or id. Open a row for its event timeline.</p>
+        <div class="row" style="margin-bottom:14px">
+          <div class="col"><label class="sm" for="orderSearch">Search</label>
+            <input class="field" id="orderSearch" placeholder="reference, customer, id"></div>
+          <div class="col"><label class="sm" for="orderStatus">Status</label>
+            <select class="field" id="orderStatus">
+              <option value="">All statuses</option>
+              <option value="pending">pending</option>
+              <option value="observed_paid">observed_paid</option>
+              <option value="confirmed">confirmed</option>
+              <option value="expired">expired</option>
+              <option value="cancelled">cancelled</option>
+            </select></div>
+          <button class="btn ghost" id="reloadOrders" type="button">Reload</button>
+        </div>
+        <div id="ordersTable" class="loading">Loading…</div>
+      </div>
+      <div class="card hidden" id="orderDetailCard">
+        <h2 id="detailTitle">Order</h2>
+        <p class="hint" id="detailSub"></p>
+        <div class="split">
+          <div>
+            <div id="detailKv"></div>
+            <div class="attest" id="attestBox">
+              <input type="checkbox" id="attestCheck">
+              <label for="attestCheck">I have checked my own UPI or bank app and I can see this exact credit. I understand this is my attestation, not bank verification by PAYNEX.</label>
+            </div>
+            <div class="actions">
+              <button class="btn" id="confirmOrder" type="button" disabled>Mark owner-confirmed</button>
+              <button class="btn danger" id="cancelOrder" type="button">Cancel order</button>
+              <button class="btn ghost" id="closeDetail" type="button">Close</button>
+            </div>
+            <div class="err" id="detailError"></div>
+          </div>
+          <div>
+            <label class="sm">Event timeline</label>
+            <ul class="timeline" id="detailEvents"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- UNMATCHED -->
+    <section data-panel="unmatched" class="hidden">
+      <div class="card">
+        <h2>Unmatched credits</h2>
+        <p class="hint">Signed credit observations that no order matched. Raw notification text is never stored, so matching needs an amount, a direction and a time window.</p>
+        <div class="actions" style="margin-bottom:12px">
+          <button class="btn ghost" id="reloadUnmatched" type="button">Reload</button>
+          <button class="btn" id="reconcile2" type="button">Run reconciliation</button>
+        </div>
+        <div id="unmatchedTable" class="loading">Loading…</div>
+        <div class="note">A credit here is not proof of payment for any specific order. It is an observation that still needs an exact match or your manual bookkeeping decision.</div>
+      </div>
+    </section>
+
+    <!-- LINKS -->
+    <section data-panel="links" class="hidden">
+      <div class="card">
+        <h2>Allowlist</h2>
+        <p class="hint">A checkout link can only be created for a customer reference on this list.</p>
+        <div class="row">
+          <div class="col"><label class="sm" for="allowRef">Customer reference</label>
+            <input class="field" id="allowRef" placeholder="e.g. INV-1042"></div>
+          <div class="col"><label class="sm" for="allowLabel">Label (optional)</label>
+            <input class="field" id="allowLabel" placeholder="Friendly name"></div>
+          <button class="btn" id="addAllow" type="button">Add</button>
+        </div>
+        <div id="allowTable" class="loading" style="margin-top:14px">Loading…</div>
+      </div>
+      <div class="card">
+        <h2>Create a checkout link</h2>
+        <p class="hint">The amount and customer reference are fixed server-side, so a payer page never sees your merchant key.</p>
+        <div class="row">
+          <div class="col"><label class="sm" for="linkAmount">Amount (₹)</label>
+            <input class="field" id="linkAmount" inputmode="decimal" placeholder="101 (whole rupees)"></div>
+          <div class="col"><label class="sm" for="linkRef">Customer reference</label>
+            <input class="field" id="linkRef" placeholder="must be allowlisted"></div>
+          <div class="col"><label class="sm" for="linkLabel">Label (optional)</label>
+            <input class="field" id="linkLabel" placeholder="Invoice note"></div>
+          <div class="col"><label class="sm" for="linkUses">Max uses</label>
+            <input class="field" id="linkUses" inputmode="numeric" value="1"></div>
+          <div class="col"><label class="sm" for="linkExpiry">Expires (optional)</label>
+            <input class="field" id="linkExpiry" type="datetime-local"></div>
+          <button class="btn" id="createLink" type="button">Create link</button>
+        </div>
+        <div class="err" id="linkError"></div>
+        <div id="createdLink"></div>
+      </div>
+      <div class="card">
+        <h2>Links</h2>
+        <p class="hint">Share the payer URL. Disabling a link stops new orders immediately; existing orders keep their own state.</p>
+        <div id="linksTable" class="loading">Loading…</div>
+      </div>
+    </section>
+
+    <!-- DEVICES -->
+    <section data-panel="devices" class="hidden">
+      <div class="card">
+        <h2>LocalProof devices</h2>
+        <p class="hint">Devices that can submit signed observations. Revoking a device stops its observations from being stored.</p>
+        <div class="actions" style="margin-bottom:12px">
+          <button class="btn ghost" id="reloadDevices" type="button">Reload</button>
+        </div>
+        <div id="devicesTable" class="loading">Loading…</div>
+        <div class="note">A device observation is an observation, not bank verification. A revoked device cannot reactivate itself without re-enrolling.</div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var key = "";
+  var state = { profile:null, orders:[], links:[], devices:[], unmatched:[], allowlist:[], selected:null };
+
+  function $(id){ return document.getElementById(id); }
+  function esc(v){
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+      .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  }
+  function money(minor){
+    var n = Number(minor);
+    if (!isFinite(n)) return "—";
+    return "₹" + (n/100).toFixed(2);
+  }
+  function when(v){
+    if (!v) return "—";
+    var s = String(v).trim().replace(" ","T");
+    if (!/[zZ]|[+-]\d\d:?\d\d$/.test(s)) s = s + "Z";
+    var d = new Date(s);
+    if (isNaN(d.getTime())) return String(v);
+    return d.toLocaleString();
+  }
+  function err(id, message){ var el = $(id); if (el) el.textContent = message || ""; }
+  function clear(id){ err(id, ""); }
+
+  function api(path, options){
+    options = options || {};
+    var headers = { "x-api-key": key, "accept": "application/json" };
+    if (options.body) headers["content-type"] = "application/json";
+    return fetch(path, {
+      method: options.method || "GET",
+      headers: headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      cache: "no-store"
+    }).then(function(res){
+      return res.text().then(function(text){
+        var data = null;
+        if (text) { try { data = JSON.parse(text); } catch(e) { data = null; } }
+        if (!res.ok) {
+          var message = (data && (data.error || data.message)) || ("Request failed with status " + res.status);
+          var error = new Error(message);
+          error.status = res.status;
+          throw error;
+        }
+        return data;
+      });
+    });
+  }
+
+  function tag(status){
+    var s = String(status || "").toLowerCase();
+    return '<span class="tag ' + esc(s) + '">' + esc(s || "unknown") + "</span>";
+  }
+
+  function setLane(ok, text){
+    $("laneDot").className = "dot " + (ok ? "ok" : "bad");
+    $("laneText").textContent = text;
+  }
+
+  // ---------- loaders ----------
+  function loadProfile(){
+    return api("/api/v1/personal/profile").then(function(p){
+      state.profile = p;
+      renderProfile(p);
+    });
+  }
+  function loadOrders(){
+    var status = $("orderStatus").value;
+    var query = status ? "?status=" + encodeURIComponent(status) : "";
+    return api("/api/v1/personal/orders" + query).then(function(d){
+      state.orders = (d && d.orders) || [];
+      renderOrders();
+      renderMetrics();
+    });
+  }
+  function loadLinks(){
+    return api("/api/v1/personal/checkout-links").then(function(d){
+      state.links = (d && d.links) || [];
+      renderLinks();
+      renderMetrics();
+    });
+  }
+  function loadDevices(){
+    return api("/api/v1/localproof/devices").then(function(d){
+      state.devices = (d && d.devices) || [];
+      renderDevices();
+    });
+  }
+  function loadUnmatched(){
+    return api("/api/v1/personal/unmatched").then(function(d){
+      state.unmatched = (d && d.unmatched) || [];
+      renderUnmatched();
+      renderMetrics();
+    });
+  }
+  function loadAllowlist(){
+    return api("/api/v1/personal/allowlist").then(function(d){
+      state.allowlist = (d && d.allowlist) || [];
+      renderAllowlist();
+    });
+  }
+
+  function loadAll(){
+    clear("appError");
+    return Promise.all([
+      loadProfile().catch(function(e){ throw e; }),
+      loadOrders(), loadLinks(), loadDevices(), loadUnmatched(), loadAllowlist()
+    ]).then(function(){
+      setLane(true, "Live data");
+    }).catch(function(e){
+      setLane(false, e.status === 401 ? "Key rejected" : "Error");
+      err("appError", e.message);
+      throw e;
+    });
+  }
+
+  // ---------- render ----------
+  function renderMetrics(){
+    if (!state.profile || !state.profile.configured) return;
+    var orders = state.orders;
+    function count(status){ return orders.filter(function(o){ return o.status === status; }).length; }
+    var activeLinks = state.links.filter(function(l){ return Number(l.enabled) === 1 && Number(l.uses_remaining) > 0; }).length;
+    var usage = state.profile.usage || {};
+    var caps = state.profile.caps || {};
+    var cards = [
+      { label:"Pending orders", value: count("pending"), foot: "open: " + (usage.open_orders || 0) + " / " + (caps.max_open_orders || 0) },
+      { label:"Observed paid", value: count("observed_paid"), foot: "awaiting your attestation" },
+      { label:"Owner confirmed", value: count("confirmed"), foot: "bank_verified stays false" },
+      { label:"Active links", value: activeLinks, foot: state.links.length + " total links" },
+      { label:"Unmatched credits", value: state.unmatched.length, foot: "need an exact match" },
+      { label:"Today", value: money(usage.daily_minor || 0), foot: "cap " + money(caps.daily_cap_minor || 0) },
+      { label:"This month", value: money(usage.monthly_minor || 0), foot: "cap " + money(caps.monthly_cap_minor || 0) },
+      { label:"Sweep", value: (state.profile.sweep && state.profile.sweep.sweep_due) ? "Due" : "Not due", foot: "every " + ((state.profile.sweep && state.profile.sweep.interval_hours) || 24) + "h" }
+    ];
+    $("metrics").innerHTML = cards.map(function(c){
+      return '<div class="metric"><div class="label">' + esc(c.label) + '</div><div class="value">' + esc(c.value) +
+        '</div><div class="foot">' + esc(c.foot) + "</div></div>";
+    }).join("");
+    renderWarnings();
+  }
+
+  function renderWarnings(){
+    var p = state.profile || {};
+    var items = [];
+    if (!p.configured) items.push("The personal collection lane has no profile yet. Configure it before creating links or orders.");
+    else if (!p.enabled) items.push("The personal collection lane is disabled. Checkout links cannot be created.");
+    if (p.sweep && p.sweep.sweep_due) items.push("A sweep check is due (last: " + when(p.sweep.last_sweep_at) + "). Reminders are manual in this build; no automatic transfer exists.");
+    if (state.unmatched.length) items.push(state.unmatched.length + " unmatched credit observation(s) need a decision.");
+    var nearCap = false;
+    if (p.usage && p.caps) {
+      if (p.caps.daily_cap_minor && p.usage.daily_minor >= p.caps.daily_cap_minor * 0.8) nearCap = true;
+      if (p.caps.max_open_orders && p.usage.open_orders >= p.caps.max_open_orders) nearCap = true;
+    }
+    if (nearCap) items.push("A cap is close to its limit. New orders may be refused by the Worker.");
+    $("warnings").innerHTML = items.length
+      ? items.map(function(t){ return '<div class="warn">' + esc(t) + "</div>"; }).join("")
+      : "";
+  }
+
+  function renderProfile(p){
+    if (!p || !p.configured) {
+      $("profileBox").innerHTML = '<div class="warn">No personal collection profile is configured for this merchant. This console cannot create orders or links until it exists.</div>';
+      renderMetrics();
+      return;
+    }
+    var caps = p.caps || {}, usage = p.usage || {}, sweep = p.sweep || {};
+    var rows = [
+      ["UPI ID", p.upi_id || "—"],
+      ["Payee name", p.payee_name || "—"],
+      ["Lane enabled", p.enabled ? "yes" : "no"],
+      ["Allowlist only", p.allowlist_only ? "yes" : "no"],
+      ["Daily cap", money(caps.daily_cap_minor) + " (used " + money(usage.daily_minor) + ")"],
+      ["Monthly cap", money(caps.monthly_cap_minor) + " (used " + money(usage.monthly_minor) + ")"],
+      ["Max order", money(caps.max_order_minor)],
+      ["Open orders", (usage.open_orders || 0) + " / " + (caps.max_open_orders || 0)],
+      ["Sweep interval", (sweep.interval_hours || 24) + "h · last " + when(sweep.last_sweep_at) + (sweep.sweep_due ? " · due" : "")],
+      ["bank_verified", "false"]
+    ];
+    $("profileBox").innerHTML = rows.map(function(r){
+      return '<div class="row" style="justify-content:space-between;border-bottom:1px solid #17293C;padding:8px 0">' +
+        '<span class="muted" style="font-size:12.5px">' + esc(r[0]) + "</span>" +
+        '<b style="font-size:12.5px;text-align:right">' + esc(r[1]) + "</b></div>";
+    }).join("");
+    renderMetrics();
+  }
+
+  function orderRow(o){
+    return "<tr data-order=\"" + esc(o.id) + "\">" +
+      "<td>" + tag(o.status) + "</td>" +
+      "<td><b>" + esc(money(o.payable_amount_minor)) + "</b>" + (Number(o.offset_paise) ? '<div class="muted mono">+ ' + esc(o.offset_paise) + " paise offset</div>" : "") + "</td>" +
+      "<td>" + esc(o.customer_ref || "—") + "</td>" +
+      "<td class=\"mono\">" + esc(o.reference || o.id) + "</td>" +
+      "<td class=\"muted\">" + esc(when(o.created_at)) + "</td>" +
+      "<td class=\"muted\">" + esc(when(o.observed_at || o.confirmed_at || o.expires_at)) + "</td></tr>";
+  }
+
+  function filteredOrders(){
+    var q = $("orderSearch").value.trim().toLowerCase();
+    if (!q) return state.orders;
+    return state.orders.filter(function(o){
+      return [o.reference, o.customer_ref, o.id, o.note, o.status].some(function(v){
+        return v && String(v).toLowerCase().indexOf(q) !== -1;
+      });
+    });
+  }
+
+  function renderOrders(){
+    var rows = filteredOrders();
+    $("ordersTable").innerHTML = rows.length
+      ? '<table><thead><tr><th>Status</th><th>Amount</th><th>Customer</th><th>Reference</th><th>Created</th><th>Observed / confirmed / expiry</th></tr></thead><tbody>' +
+        rows.map(orderRow).join("") + "</tbody></table>"
+      : '<div class="empty">No orders' + (state.orders.length ? " match this filter." : " yet.") + "</div>";
+    var recent = state.orders.slice(0, 8);
+    $("recentOrders").innerHTML = recent.length
+      ? '<table><thead><tr><th>Status</th><th>Amount</th><th>Customer</th><th>Reference</th><th>Created</th><th>Observed / confirmed / expiry</th></tr></thead><tbody>' +
+        recent.map(orderRow).join("") + "</tbody></table>"
+      : '<div class="empty">No orders yet.</div>';
+    bindOrderRows();
+  }
+
+  function bindOrderRows(){
+    var nodes = document.querySelectorAll("[data-order]");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].addEventListener("click", function(){
+        openOrder(this.getAttribute("data-order"));
+      });
+    }
+  }
+
+  function openOrder(id){
+    clear("detailError");
+    $("orderDetailCard").classList.remove("hidden");
+    $("detailTitle").textContent = "Order " + id.slice(0, 8);
+    $("detailSub").textContent = "Loading timeline…";
+    $("attestCheck").checked = false;
+    $("confirmOrder").disabled = true;
+    api("/api/v1/personal/orders/" + encodeURIComponent(id)).then(function(d){
+      var o = d.order || {};
+      state.selected = o;
+      $("detailSub").textContent = "Reference " + (o.reference || o.id);
+      var kv = [
+        ["Status", o.status],
+        ["Payable amount", money(o.payable_amount_minor)],
+        ["Base amount", money(o.base_amount_minor)],
+        ["Offset", Number(o.offset_paise || 0) + " paise"],
+        ["Customer reference", o.customer_ref || "—"],
+        ["Note", o.note || "—"],
+        ["Created", when(o.created_at)],
+        ["Expires", when(o.expires_at)],
+        ["Observed", when(o.observed_at)],
+        ["Confirmed", when(o.confirmed_at)],
+        ["bank_verified", "false"]
+      ];
+      $("detailKv").innerHTML = kv.map(function(r){
+        return '<div class="row" style="justify-content:space-between;border-bottom:1px solid #17293C;padding:8px 0">' +
+          '<span class="muted" style="font-size:12.5px">' + esc(r[0]) + "</span>" +
+          '<b style="font-size:12.5px;text-align:right">' + esc(r[1]) + "</b></div>";
+      }).join("");
+      var events = d.events || [];
+      $("detailEvents").innerHTML = events.length
+        ? events.map(function(e){
+            var detail = "";
+            try { detail = JSON.stringify(e.detail || {}); } catch(err) { detail = ""; }
+            return "<li><div class=\"kind\">" + esc(e.kind) + '</div><div class="when">' + esc(when(e.created_at)) +
+              "</div>" + (detail && detail !== "{}" ? '<div class="detail mono">' + esc(detail) + "</div>" : "") + "</li>";
+          }).join("")
+        : '<li><div class="kind muted">No events recorded.</div></li>';
+      var canConfirm = o.status === "observed_paid";
+      $("attestBox").classList.toggle("hidden", !canConfirm);
+      $("confirmOrder").classList.toggle("hidden", !canConfirm);
+      $("confirmOrder").disabled = true;
+      $("cancelOrder").classList.toggle("hidden", o.status !== "pending");
+    }).catch(function(e){
+      $("detailSub").textContent = "Could not load this order.";
+      err("detailError", e.message);
+    });
+  }
+
+  function renderLinks(){
+    $("linksTable").innerHTML = state.links.length
+      ? '<table><thead><tr><th>Status</th><th>Amount</th><th>Customer</th><th>Uses</th><th>Expires</th><th>Payer URL</th><th></th></tr></thead><tbody>' +
+        state.links.map(function(l){
+          var expired = l.expires_at && new Date(String(l.expires_at).replace(" ","T") + "Z").getTime() < Date.now();
+          var status = Number(l.enabled) !== 1 ? "disabled" : (Number(l.uses_remaining) === 0 ? "disabled" : (expired ? "expired" : "active"));
+          var url = location.origin + (l.public_path || ("/pay.html?t=" + l.token));
+          return "<tr>" +
+            "<td>" + tag(status) + "</td>" +
+            "<td><b>" + esc(money(l.base_amount_minor)) + "</b></td>" +
+            "<td>" + esc(l.customer_ref) + "</td>" +
+            "<td>" + esc(l.uses) + " / " + esc(l.max_uses) + '<div class="muted" style="font-size:11px">' + esc(l.uses_remaining) + " left</div></td>" +
+            "<td class=\"muted\">" + esc(l.expires_at ? when(l.expires_at) : "—") + "</td>" +
+            '<td class="mono"><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + "</a></td>" +
+            '<td><div class="actions"><button class="btn ghost" data-copy="' + esc(url) + '" type="button">Copy</button>' +
+            (Number(l.enabled) === 1 ? '<button class="btn danger" data-disable="' + esc(l.id) + '" type="button">Disable</button>' : "") +
+            "</div></td></tr>";
+        }).join("") + "</tbody></table>"
+      : '<div class="empty">No checkout links yet.</div>';
+    var copyNodes = document.querySelectorAll("[data-copy]");
+    for (var i = 0; i < copyNodes.length; i++) {
+      copyNodes[i].addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var value = this.getAttribute("data-copy");
+        if (navigator.clipboard) navigator.clipboard.writeText(value);
+        this.textContent = "Copied";
+        var btn = this;
+        setTimeout(function(){ btn.textContent = "Copy"; }, 1200);
+      });
+    }
+    var disableNodes = document.querySelectorAll("[data-disable]");
+    for (var j = 0; j < disableNodes.length; j++) {
+      disableNodes[j].addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var id = this.getAttribute("data-disable");
+        if (!window.confirm("Disable this checkout link? Payers will no longer be able to create orders from it.")) return;
+        var btn = this;
+        btn.disabled = true;
+        api("/api/v1/personal/checkout-links/" + encodeURIComponent(id), { method: "DELETE" })
+          .then(loadLinks)
+          .catch(function(e){ err("appError", e.message); btn.disabled = false; });
+      });
+    }
+  }
+
+  function renderAllowlist(){
+    $("allowTable").innerHTML = state.allowlist.length
+      ? '<table><thead><tr><th>Customer reference</th><th>Label</th><th>Added</th><th></th></tr></thead><tbody>' +
+        state.allowlist.map(function(a){
+          return "<tr><td class=\"mono\">" + esc(a.customer_ref) + "</td><td>" + esc(a.label || "—") + "</td>" +
+            '<td class="muted">' + esc(when(a.created_at)) + "</td>" +
+            '<td><button class="btn ghost" data-allow-del="' + esc(a.customer_ref) + '" type="button">Remove</button></td></tr>';
+        }).join("") + "</tbody></table>"
+      : '<div class="empty">The allowlist is empty. A checkout link needs an allowlisted customer reference.</div>';
+    var nodes = document.querySelectorAll("[data-allow-del]");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var ref = this.getAttribute("data-allow-del");
+        if (!window.confirm("Remove " + ref + " from the allowlist?")) return;
+        api("/api/v1/personal/allowlist/" + encodeURIComponent(ref), { method: "DELETE" })
+          .then(loadAllowlist)
+          .catch(function(e){ err("appError", e.message); });
+      });
+    }
+  }
+
+  function renderDevices(){
+    $("devicesTable").innerHTML = state.devices.length
+      ? '<table><thead><tr><th>Status</th><th>Label</th><th>Enrolled</th><th>Last seen</th><th>Revoked</th><th></th></tr></thead><tbody>' +
+        state.devices.map(function(d){
+          return "<tr><td>" + tag(d.status) + "</td><td>" + esc(d.label || "—") + "</td>" +
+            '<td class="muted">' + esc(when(d.enrolled_at)) + "</td>" +
+            '<td class="muted">' + esc(when(d.last_seen_at)) + "</td>" +
+            '<td class="muted">' + esc(when(d.revoked_at)) + "</td>" +
+            '<td>' + (d.status === "active" ? '<button class="btn danger" data-revoke="' + esc(d.id) + '" type="button">Revoke</button>' : "") + "</td></tr>";
+        }).join("") + "</tbody></table>"
+      : '<div class="empty">No LocalProof device has enrolled yet.</div>';
+    var nodes = document.querySelectorAll("[data-revoke]");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].addEventListener("click", function(ev){
+        ev.stopPropagation();
+        var id = this.getAttribute("data-revoke");
+        if (!window.confirm("Revoke this device? Its signed observations will stop being accepted.")) return;
+        var btn = this;
+        btn.disabled = true;
+        api("/api/v1/localproof/devices/" + encodeURIComponent(id), { method: "DELETE" })
+          .then(loadDevices)
+          .catch(function(e){ err("appError", e.message); btn.disabled = false; });
+      });
+    }
+  }
+
+  function renderUnmatched(){
+    $("unmatchedTable").innerHTML = state.unmatched.length
+      ? '<table><thead><tr><th>Amount</th><th>Direction</th><th>Observed</th><th>Received</th><th>Reference</th><th>Match state</th></tr></thead><tbody>' +
+        state.unmatched.map(function(u){
+          return "<tr><td><b>" + esc(money(u.amount_minor)) + "</b></td><td>" + esc(u.direction) + "</td>" +
+            '<td class="muted">' + esc(when(u.observed_at)) + "</td>" +
+            '<td class="muted">' + esc(when(u.received_at)) + "</td>" +
+            "<td>" + (Number(u.reference_present) ? "present" : '<span class="muted">absent</span>') + "</td>" +
+            "<td>" + tag(u.match_state) + "</td></tr>";
+        }).join("") + "</tbody></table>"
+      : '<div class="empty">No unmatched credits. Every signed credit observation has an order.</div>';
+  }
+
+  // ---------- actions ----------
+  function connect(){
+    clear("keyError");
+    var value = $("apiKey").value.trim();
+    if (!value) { err("keyError", "Enter your merchant API key."); return; }
+    key = value;
+    $("connect").disabled = true;
+    loadAll().then(function(){
+      $("console").classList.remove("hidden");
+      $("refresh").disabled = false;
+      $("connect").disabled = false;
+    }).catch(function(e){
+      key = "";
+      $("connect").disabled = false;
+      $("console").classList.add("hidden");
+      err("keyError", e.status === 401 ? "That key was rejected by the Worker." : e.message);
+    });
+  }
+
+  function confirmOrder(){
+    var o = state.selected;
+    if (!o) return;
+    if (!$("attestCheck").checked) { err("detailError", "Tick the attestation box first."); return; }
+    clear("detailError");
+    var btn = $("confirmOrder");
+    btn.disabled = true;
+    api("/api/v1/personal/orders/" + encodeURIComponent(o.id) + "/confirm", {
+      method: "POST",
+      body: { owner_attests_credit_visible: true }
+    }).then(function(d){
+      openOrder(o.id);
+      loadOrders();
+      $("detailSub").textContent = "Owner-confirmed. " + (d.note || "");
+    }).catch(function(e){
+      err("detailError", e.message);
+      btn.disabled = false;
+    });
+  }
+
+  function cancelOrder(){
+    var o = state.selected;
+    if (!o) return;
+    if (!window.confirm("Cancel this pending order?")) return;
+    clear("detailError");
+    api("/api/v1/personal/orders/" + encodeURIComponent(o.id) + "/cancel", { method: "POST" })
+      .then(function(){ openOrder(o.id); loadOrders(); })
+      .catch(function(e){ err("detailError", e.message); });
+  }
+
+  function reconcile(){
+    clear("appError");
+    api("/api/v1/personal/reconcile", { method: "POST" }).then(function(d){
+      $("appError").style.color = "var(--accent)";
+      $("appError").textContent = "Reconciliation finished: " + JSON.stringify(d);
+      setTimeout(function(){ $("appError").style.color = ""; $("appError").textContent = ""; }, 6000);
+      return Promise.all([loadOrders(), loadUnmatched()]);
+    }).catch(function(e){ err("appError", e.message); });
+  }
+
+  function createLink(){
+    clear("linkError");
+    var amountText = $("linkAmount").value.trim();
+    var rupees = Number(amountText);
+    if (!amountText || !isFinite(rupees) || rupees <= 0) { err("linkError", "Enter a positive amount in rupees."); return; }
+    var amountMinor = Math.round(rupees * 100);
+    if (amountMinor % 100 !== 0) {
+      err("linkError", "Amount must be a whole rupee amount. The Worker adds the paise offset per order, so use a value like 101 or 250.");
+      return;
+    }
+    var customerRef = $("linkRef").value.trim();
+    if (customerRef.length < 2) { err("linkError", "A customer reference is required."); return; }
+    var maxUses = parseInt($("linkUses").value, 10);
+    if (!isFinite(maxUses) || maxUses < 1) maxUses = 1;
+    var payload = {
+      amount_minor: amountMinor,
+      customer_ref: customerRef,
+      label: $("linkLabel").value.trim() || null,
+      max_uses: maxUses
+    };
+    var expiry = $("linkExpiry").value;
+    if (expiry) payload.expires_at = new Date(expiry).toISOString();
+    var btn = $("createLink");
+    btn.disabled = true;
+    api("/api/v1/personal/checkout-links", { method: "POST", body: payload }).then(function(d){
+      var url = location.origin + (d.public_path || ("/pay.html?t=" + d.token));
+      $("createdLink").innerHTML = '<div class="warn" style="color:var(--accent);border-color:#B8F47755;background:#B8F4770F">' +
+        "Link created for " + esc(money(d.base_amount_minor)) + " · " + esc(d.customer_ref) +
+        '<div class="mono" style="margin-top:8px"><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + "</a></div>" +
+        '<div class="muted" style="margin-top:6px;font-size:11.5px">' + esc(d.note || "") + "</div></div>";
+      $("linkAmount").value = ""; $("linkLabel").value = ""; $("linkExpiry").value = "";
+      btn.disabled = false;
+      loadLinks();
+    }).catch(function(e){
+      err("linkError", e.message);
+      btn.disabled = false;
+    });
+  }
+
+  function addAllow(){
+    clear("appError");
+    var ref = $("allowRef").value.trim();
+    if (ref.length < 2) { err("appError", "A customer reference is required."); return; }
+    api("/api/v1/personal/allowlist", { method: "POST", body: { customer_ref: ref, label: $("allowLabel").value.trim() || null } })
+      .then(function(){ $("allowRef").value = ""; $("allowLabel").value = ""; return loadAllowlist(); })
+      .catch(function(e){ err("appError", e.message); });
+  }
+
+  function showTab(name){
+    var buttons = document.querySelectorAll("#tabs button");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle("active", buttons[i].getAttribute("data-tab") === name);
+    }
+    var panels = document.querySelectorAll("[data-panel]");
+    for (var j = 0; j < panels.length; j++) {
+      panels[j].classList.toggle("hidden", panels[j].getAttribute("data-panel") !== name);
+    }
+  }
+
+  // ---------- wiring ----------
+  $("connect").addEventListener("click", connect);
+  $("apiKey").addEventListener("keydown", function(e){ if (e.key === "Enter") connect(); });
+  $("refresh").addEventListener("click", function(){ loadAll().catch(function(){}); });
+  $("reloadOrders").addEventListener("click", function(){ loadOrders().catch(function(e){ err("appError", e.message); }); });
+  $("reloadUnmatched").addEventListener("click", function(){ loadUnmatched().catch(function(e){ err("appError", e.message); }); });
+  $("reloadDevices").addEventListener("click", function(){ loadDevices().catch(function(e){ err("appError", e.message); }); });
+  $("orderStatus").addEventListener("change", function(){ loadOrders().catch(function(e){ err("appError", e.message); }); });
+  $("orderSearch").addEventListener("input", renderOrders);
+  $("attestCheck").addEventListener("change", function(){ $("confirmOrder").disabled = !this.checked; });
+  $("confirmOrder").addEventListener("click", confirmOrder);
+  $("cancelOrder").addEventListener("click", cancelOrder);
+  $("closeDetail").addEventListener("click", function(){ $("orderDetailCard").classList.add("hidden"); state.selected = null; });
+  $("runReconcile").addEventListener("click", reconcile);
+  $("reconcile2").addEventListener("click", reconcile);
+  $("createLink").addEventListener("click", createLink);
+  $("addAllow").addEventListener("click", addAllow);
+  var tabButtons = document.querySelectorAll("#tabs button");
+  for (var t = 0; t < tabButtons.length; t++) {
+    tabButtons[t].addEventListener("click", function(){ showTab(this.getAttribute("data-tab")); });
+  }
+})();
+</script>
+</body>
+</html>

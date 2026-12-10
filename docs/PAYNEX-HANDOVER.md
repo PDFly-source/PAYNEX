@@ -2,7 +2,7 @@
 **Last reviewed:** 10 December 2026  
 **Repository:** [PDFly-source/PAYNEX](https://github.com/PDFly-source/PAYNEX)  
 **Default branch:** `main`  
-**Main commit reviewed:** `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`
+**Main commit reviewed:** `0746c1b910ca259e21495b940899371566d52996` (handover audit, 10 December 2026)
 
 ## 1. Product purpose and non-negotiable boundary
 
@@ -139,12 +139,20 @@ Do not interpret “Continue and complete” as blanket authorization to bypass 
 
 ### P0 — guarded production release verification for PR #36
 
-- Inspect the actual latest production workflow run and its job logs.
-- Confirm migration 0032 exists in production D1.
-- Confirm production Worker and GitHub Pages payer UI are updated.
-- Smoke-test public checkout preview, order creation, QR/UPI intent and token-scoped status.
-- Confirm public routes cannot transition an order to `confirmed`.
-- Do not manually dispatch production deployment or bypass confirmation gates without the user's required approval.
+**Status: verified, and the answer is "not deployed".** Read-only probes on 10 December 2026:
+
+| Probe | Staging | Production |
+| --- | --- | --- |
+| `GET /health` | `ok:true, mode:collection-only` | `ok:true, mode:collection-only` |
+| `GET /api/v1/personal/public/checkout/<bogus token>` | `link_not_found` | `{"error":"Unauthorised"}` |
+| `GET /pay?t=bogus` | `200` | `404` |
+
+The public checkout route and the payer page are absent from production, so production runs the pre-#36 bundle. Staging carries the PR #36 behaviour. Nothing was deployed during the audit; production still requires the explicit `DEPLOY-PRODUCTION` approval.
+
+Remaining before a production release:
+- Confirm migration 0032 in production D1 (it is applied by the guarded production workflow, which has not run for this release).
+- Confirm the production Worker bundle and the GitHub Pages payer page.
+- Smoke-test public preview, order creation, UPI intent, token-scoped status, and that no public route can reach `confirmed`.
 
 ### P1 — owner dashboard
 
@@ -157,9 +165,23 @@ Build the missing owner-facing screen for:
 
 The agent reports that these screens are not yet complete; API endpoints alone are not a finished dashboard.
 
+**Update 10 December 2026:** `dashboard/personal.html` is implemented and open for review as PR #37. It covers overview metrics, orders with search/filter/timeline, guarded owner confirmation (attestation checkbox only, `observed_paid` only), unmatched credits with reconciliation, checkout links with allowlist management and disable, and LocalProof device revocation. It was verified against a real local Worker and local D1 with headless Chrome, not only by inspection. It is not merged, not linked from `dashboard/index.html`, and not deployed.
+
 ### P1 — daily sweep reminder / automation
 
-The earlier report describes a 12-hour sweep reminder field, not a completed automated daily sweep. Build real reminders/automation with delivery visibility and owner-controlled acknowledgement. Do not claim that PAYNEX automatically transfers or sweeps money between bank accounts unless an actual authorised integration exists.
+The earlier report described a 12-hour sweep reminder field, not a completed automated daily sweep.
+
+**Update 10 December 2026:** implemented and open for review as **PR #40** (`feat(personal): scheduled sweep`), with the owner-facing tab added to the console in **PR #37**.
+
+- Migration `0033_personal_sweep.sql` adds `personal_sweep_runs` and `personal_sweep_reminders` (additive, `CREATE IF NOT EXISTS`, mirrored into `schema.sql`).
+- The every-minute cron also calls `runPersonalSweep`. One indexed query selects lanes whose `last_sweep_at + sweep_interval_hours <= now`, so an idle cron costs one read.
+- Each run expires stale pending orders, re-runs the existing observation matcher, records counts and writes an `audit_logs` entry.
+- Reminders are deduped per merchant, kind and UTC day through a `UNIQUE dedupe_key` and `INSERT OR IGNORE`.
+- A failed run is marked `failed` and deliberately leaves `last_sweep_at` untouched, so the next cron retries. Because the due check is time-based rather than window-based, a missed cron is caught up on the next tick.
+- Owner routes: `GET /api/v1/personal/sweep`, `POST /api/v1/personal/sweep/run`, `POST /api/v1/personal/sweep/reminders/{id}/acknowledge`.
+- The sweep cannot confirm a payment or set `bank_verified`; it only expires and reminds.
+
+Not included: an outbound reminder channel. Delivery is in-dashboard so nothing requires a paid provider; email or webhook delivery would be a separate decision.
 
 ### P1 — Android physical-device validation
 
@@ -217,3 +239,149 @@ The supplied report says two real ₹1.01 credits arrived before the package nam
 - [LocalProof status](LOCALPROOF-STATUS.md)
 - [LocalProof safety and limitations](PERSONAL-UPI-SAFETY-AND-LIMITATIONS.md)
 - [Latest work log](PAYNEX-LATEST-WORK.md)
+
+## 10. Follow-up implementation report — 10 December 2026
+
+This section records the follow-up agent report and a read-only GitHub review performed after the original handover audit. Keep reported local test evidence distinct from checks independently queried through GitHub.
+
+### Current review branches
+
+As checked through the GitHub API, PRs **#37, #38, #39 and #40 are all open, unmerged, based on `main`, and reported mergeable**. No merge, PR closure, migration, staging deployment or production deployment was performed during this follow-up.
+
+| PR | Scope | Current state |
+| --- | --- | --- |
+| #37 | Owner console, including the Sweep tab | Open; depends on #40 sweep API |
+| #38 | Migration 0032 in documented migration scripts and CI validation | Open |
+| #39 | Handover and latest-work documentation | Open; this follow-up documentation is being added to its branch |
+| #40 | Scheduled personal sweep backend, migration 0033, cron and owner routes | Open |
+
+Recommended dependency order remains **#38 → #40 → #37 → #39**. Recheck CI and mergeability immediately before any merge.
+
+### Daily Sweep — PR #40
+
+The submitted implementation report states:
+- Migration `0033_personal_sweep.sql` adds `personal_sweep_runs` and `personal_sweep_reminders` additively and mirrors the schema into `worker/schema.sql`.
+- `worker/src/personal-sweep.js` provides due-lane selection, manual/scheduled runs, stale pending-order expiry, observation rematching, reminder deduplication, run history and owner acknowledgement routes.
+- The every-minute Worker cron calls `runPersonalSweep`.
+- The owner console in PR #37 includes due state, interval, last run, reminders, acknowledgement, run history and a manual-run control.
+- The report states 234/234 Worker tests passed, migration 0033 applied twice locally, and local Worker checks covered expiry, observed-paid preservation, reminder dedupe and acknowledgement.
+
+GitHub independently confirms PR #40 remains open and its pull-request workflow run **48497545708** completed with conclusion **success**. This verifies the CI run status, not a production or staging deployment.
+
+### Integration review finding — must be addressed before merge
+
+A read-only review of the PR #40 diff identified a scheduler fairness risk:
+- `runPersonalSweep` selects at most 25 due merchants.
+- Failed runs deliberately leave `last_sweep_at` unchanged.
+- The due query orders by `last_sweep_at` and has no retry backoff or rotating cursor.
+
+If the same first 25 merchants repeatedly fail, they can remain at the front of the due query and delay later due merchants. Add a bounded retry/backoff or fair pagination/rotation strategy and a regression test before treating the scheduler as production-ready. The existing retry test proves that a failed lane remains due; it does not prove fairness when more than 25 lanes are due.
+
+The report's local execution evidence has not been independently reproduced in this follow-up. No production or staging claim should be inferred from CI success.
+
+### Still outstanding
+
+- Merge approval for #38, #40, #37 and #39.
+- Staging deployment and end-to-end verification after the dependency-ordered merges.
+- Android offline queue, retry, stable duplicate suppression, Android unit/instrumentation tests and battery guidance.
+- Emulator and physical Android device testing; neither is established by an APK CI artifact.
+- Merchant API key and Cloudflare token rotation through secure account controls.
+- Fresh review and explicit decision before closing old PRs.
+- Owner decision on the historical ₹2.02 bookkeeping note; no record or confirmation was created.
+- Production release remains separately guarded by the exact approval phrase `DEPLOY-PRODUCTION`.
+
+The payment trust boundary remains unchanged: LocalProof is an observation source; only owner attestation after independently checking the account can set an order to `confirmed`; `bank_verified` remains `false`.
+
+
+### Scheduler fairness follow-up — PR #41 (10 December 2026)
+
+A focused fix was opened as **PR #41**, targeting the PR #40 feature branch so the scheduler fix can be reviewed as a dependency of the sweep implementation. It adds a 15-minute exclusion window for merchants with a recent failed sweep and deterministic ordering by last successful sweep timestamp and merchant ID. Failed lanes remain due and eligible for retry after the backoff; this does not mark them complete or alter payment states.
+
+A regression test asserts that the scheduled query includes the failed-run exclusion window and stable ordering. GitHub Actions run **48502850728** was observed in progress at the time this note was written; do not treat the fix as validated until the run completes successfully and the integrated sweep PR is rechecked.
+
+PR #41: https://github.com/PDFly-source/PAYNEX/pull/41
+
+
+### CI correction note — PR #41
+
+The first PR #41 workflow run **48502850728** failed at 233/234 tests. The regression test mock captured a later profile UPDATE instead of only the scheduler SELECT. The mock was corrected in commit `a900253b92f16f730ea2dd8b5dda2463cc6511b5`. A fresh workflow run for that corrective commit was not returned by the GitHub workflow lookup during this session; the fix is therefore not CI-verified. Keep PR #41 and the dependent PR #40 unmerged until fresh CI passes.
+
+
+### Android LocalProof durable queue — PR #42 (10 December 2026)
+
+A reviewable Android feature branch and **PR #42** were created: https://github.com/PDFly-source/PAYNEX/pull/42
+
+Implementation on `feat/localproof-durable-observation-queue`:
+- A bounded (100 item) device-local FIFO stores minimized observation payloads and device IDs. The queue is encrypted at rest with the existing Android Keystore AES-GCM SecretStore.
+- Stable event UUIDs are derived from the source package, notification key and post time; raw notification keys are not uploaded.
+- WorkManager schedules network-constrained oldest-first delivery with exponential retry and append semantics for work arriving during an active drain.
+- The server's explicit duplicate-event response is treated as an idempotent acknowledgement; nonce/replay conflicts are not treated as success.
+- Withdrawing consent cancels pending drain work and clears the queue; device revocation also clears the local queue. An already in-flight HTTP request may still complete.
+- JUnit coverage was added for stable notification identity; CI was changed to run Android unit tests and assemble the debug APK on this branch.
+
+**Verification status:** the first PR workflow run **48527760306** passed the Worker test job (including existing migration checks and Worker tests) but the Android build job failed. The failure detail is being investigated. A later workflow run was triggered after further fixes; do not claim Android CI is green until that run completes successfully. No emulator or physical-device test has been run. The implementation is therefore reviewable but not yet verified complete.
+
+LocalProof remains observation-only. It cannot confirm a payment or set `bank_verified=true`.
+
+
+### Follow-up status — 10 December 2026 (latest GitHub check)
+
+- PR #42 is open against `main` for Android LocalProof durable observations. The branch uses a bounded encrypted FIFO, stable notification event IDs, WorkManager network-constrained retry with exponential backoff, duplicate-event acknowledgement, and consent/revocation queue clearing. Unit tests for stable event identity were added and the workflow invokes `testDebugUnitTest` before assembling the debug APK.
+- Workflow run **48527760306** and rerun **48532775640** both passed the Worker job (syntax, D1 migrations already covered by that workflow, and Worker tests) but the Android job failed while resolving Gradle dependencies: Maven Central returned HTTP **429 Too Many Requests**. This is a dependency repository rate limit, not evidence of a Kotlin compiler failure. A new run **48542510907** on commit `9bb421847f1ad72af249e023dbac1906371d65ce` was observed in progress; final result is pending. Do not describe PR #42 as CI-green until both jobs pass on the current head.
+- PR #41 targets PR #40's feature branch (it is a dependent change, not an independent `main` PR). Keep its dependency relationship intact when integrating the sweep.
+- PRs #37, #38, #39, #40 and #41 remain open and unmerged at this check. No staging or production deployment was performed by this follow-up.
+- No emulator or physical-device test is evidenced. Android CI/build evidence must not be described as device verification.
+- Security credential rotation remains blocked on owner-controlled Cloudflare/dashboard access. The historical ₹2.02 bookkeeping item remains untouched pending owner decision.
+- Production remains explicitly out of scope; do not deploy production.
+
+
+### Android CI follow-up — compile defect fixed and latest run pending
+
+The Android job in workflow run **48542510907** exposed a real Kotlin compile error in `ObservationQueue.kt`: `JSONArray` does not provide the Kotlin `any` extension. The queue duplicate scan was changed to explicit indexed `JSONArray` iteration in commit `86ed033f9e64eefeb99f1033d2ce54e00e8efb17`.
+
+A fresh workflow run **48543979413** is now running on that exact commit. The Worker job has completed successfully, including the Worker test suite and local migration validation. The Android debug build is still running; no APK artifact or Android PASS is claimed until that job completes. PR #42 remains open and unmerged.
+
+
+### Final Android CI result — PR #42 (10 December 2026)
+
+GitHub Actions run **48543979413** completed successfully on Android PR #42 head commit `86ed033f9e64eefeb99f1033d2ce54e00e8efb17`.
+
+- `worker-tests`: **PASS** — 219 tests, 219 passed, 0 failed; Worker syntax checks and the LocalProof/personal-lane D1 migration validation steps also passed.
+- `android-debug-apk`: **PASS** — `:app:testDebugUnitTest` and `:app:assembleDebug` completed successfully; APK upload succeeded.
+- Artifact: `paynex-localproof-debug-apk`, 2,591,609 bytes, SHA-256 `2236962a9a15a711a562741b1e50215237253f7ecb8306c4774f4a3560e2cef9`, expires 24 December 2026. Run: https://github.com/PDFly-source/PAYNEX/actions/runs/48543979413
+
+This is CI/build verification only. Emulator and physical Android device testing remain outstanding. PR #42 is open and unmerged. No staging or production deployment was performed.
+
+
+### Integration update — approved review stack merged (10 December 2026)
+
+Following review and successful CI checks, the following PRs were merged into `main`:
+
+- PR #41 scheduler fairness/backoff fix — merge commit `c1b329a190779abdb82558a43ccd6b1deb0d52d5` (squash).
+- PR #38 migration 0032 script/CI validation — merge commit `9f8bde21482c076bb043c6382017968f581aa047` (squash).
+- PR #42 Android LocalProof durable queue/retry — merge commit `5c853faeceedf126b2fbac9ecdb592c30675d0aa` (squash); CI run `48543979413` passed both jobs, 219/219 Worker tests and Android unit/debug APK build.
+- PR #40 daily sweep automation — merge commit `f1208950f8efac99afe39d3d973828f101e97aab` (squash), after the #41 fairness fix was integrated into its branch and CI rechecked.
+- PR #37 owner personal collection console — merge commit `94533f7a378b2081e872dedfa1dd8da949c02d16` (squash), after the sweep backend was merged.
+
+PR #39 is the remaining documentation PR and is being refreshed to record these merge SHAs. The earlier chronological notes saying #41/#42 were still open are historical snapshots; this section supersedes them.
+
+No production deployment was performed or authorized. Staging integration/deployment and end-to-end verification remain required after the merged stack. Android emulator and physical-device testing remain outstanding. Credential rotation still needs owner-controlled account access. The historical ₹2.02 bookkeeping remains untouched pending explicit owner decision.
+
+
+
+### Current merged state — 10 December 2026
+
+Verified GitHub main commit at the time of this update: `94533f7a378b2081e872dedfa1dd8da949c02d16`.
+
+Merged review stack:
+- PR #38 migration 0032 scripts/CI: `9f8bde21482c076bb043c6382017968f581aa047`.
+- PR #41 sweep scheduler fairness/backoff: `c1b329a190779abdb82558a43ccd6b1deb0d52d5` (merged as dependency into PR #40 branch).
+- PR #42 Android LocalProof encrypted durable queue, stable IDs, WorkManager retry and unit test: `5c853faeceedf126b2fbac9ecdb592c30675d0aa`.
+- PR #40 Daily Sweep backend, D1 migration 0033, cron, reminders and owner acknowledgement: `f1208950f8efac99afe39d3d973828f101e97aab`.
+- PR #37 Owner Personal Collection console and Sweep tab: `94533f7a378b2081e872dedfa1dd8da949c02d16`.
+
+Android CI verification on PR #42: run `48543979413` passed both jobs; Worker tests 219/219, Android unit tests and debug APK build/upload passed. Artifact was `paynex-localproof-debug-apk` (2,591,609 bytes; SHA-256 `2236962a9a15a711a562741b1e50215237253f7ecb8306c4774f4a3560e2cef9`). This proves CI/build only; emulator and physical-device testing remain outstanding.
+
+Still pending: staging migration/deployment and integrated end-to-end smoke tests; credential rotation using owner-controlled account access; physical Android testing; historical ₹2.02 bookkeeping decision. No payment record was fabricated. Customer funds are never held by PAYNEX; LocalProof remains observation-only and `bank_verified` remains false unless the platform's separately verified semantics change (no such change in this stack).
+
+Production deployment was not performed. It remains separately guarded by the exact owner approval `DEPLOY-PRODUCTION`.

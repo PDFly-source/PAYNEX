@@ -278,3 +278,20 @@ Do not merge the sweep stack until PR #41 CI passes and the combined PR #40/#41 
 The first PR #41 workflow run **48502850728** completed with failure: 233/234 tests passed. The failing assertion was in the new regression test's mock capture: a later profile UPDATE statement overwrote the captured scheduler SELECT. The test mock was corrected to capture only the exact scheduler SELECT statement in commit `a900253b92f16f730ea2dd8b5dda2463cc6511b5`.
 
 At the time of this documentation update, GitHub's commit-workflow lookup had not returned a workflow run for that corrective commit. Therefore the correction is **not yet CI-verified**. Do not merge PR #41 or its parent sweep PR #40 until a fresh run completes successfully and the full suite is green.
+
+
+### Android LocalProof durable queue — PR #42 (10 December 2026)
+
+A reviewable Android feature branch and **PR #42** were created: https://github.com/PDFly-source/PAYNEX/pull/42
+
+Implementation on `feat/localproof-durable-observation-queue`:
+- A bounded (100 item) device-local FIFO stores minimized observation payloads and device IDs. The queue is encrypted at rest with the existing Android Keystore AES-GCM SecretStore.
+- Stable event UUIDs are derived from the source package, notification key and post time; raw notification keys are not uploaded.
+- WorkManager schedules network-constrained oldest-first delivery with exponential retry and append semantics for work arriving during an active drain.
+- The server's explicit duplicate-event response is treated as an idempotent acknowledgement; nonce/replay conflicts are not treated as success.
+- Withdrawing consent cancels pending drain work and clears the queue; device revocation also clears the local queue. An already in-flight HTTP request may still complete.
+- JUnit coverage was added for stable notification identity; CI was changed to run Android unit tests and assemble the debug APK on this branch.
+
+**Verification status:** the first PR workflow run **48527760306** passed the Worker test job (including existing migration checks and Worker tests) but the Android build job failed. The failure detail is being investigated. A later workflow run was triggered after further fixes; do not claim Android CI is green until that run completes successfully. No emulator or physical-device test has been run. The implementation is therefore reviewable but not yet verified complete.
+
+LocalProof remains observation-only. It cannot confirm a payment or set `bank_verified=true`.

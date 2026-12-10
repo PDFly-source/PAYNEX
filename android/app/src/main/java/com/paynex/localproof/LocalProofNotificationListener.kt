@@ -66,7 +66,7 @@ class LocalProofNotificationListener : NotificationListenerService() {
             Diag.note(this, "last_reason", "observation queue full")
             return
         }
-        drainPendingObservations()
+        ObservationDrainWorker.enqueue(this)
     }
 
 }

@@ -239,3 +239,55 @@ The supplied report says two real ₹1.01 credits arrived before the package nam
 - [LocalProof status](LOCALPROOF-STATUS.md)
 - [LocalProof safety and limitations](PERSONAL-UPI-SAFETY-AND-LIMITATIONS.md)
 - [Latest work log](PAYNEX-LATEST-WORK.md)
+
+## 10. Follow-up implementation report — 10 December 2026
+
+This section records the follow-up agent report and a read-only GitHub review performed after the original handover audit. Keep reported local test evidence distinct from checks independently queried through GitHub.
+
+### Current review branches
+
+As checked through the GitHub API, PRs **#37, #38, #39 and #40 are all open, unmerged, based on `main`, and reported mergeable**. No merge, PR closure, migration, staging deployment or production deployment was performed during this follow-up.
+
+| PR | Scope | Current state |
+| --- | --- | --- |
+| #37 | Owner console, including the Sweep tab | Open; depends on #40 sweep API |
+| #38 | Migration 0032 in documented migration scripts and CI validation | Open |
+| #39 | Handover and latest-work documentation | Open; this follow-up documentation is being added to its branch |
+| #40 | Scheduled personal sweep backend, migration 0033, cron and owner routes | Open |
+
+Recommended dependency order remains **#38 → #40 → #37 → #39**. Recheck CI and mergeability immediately before any merge.
+
+### Daily Sweep — PR #40
+
+The submitted implementation report states:
+- Migration `0033_personal_sweep.sql` adds `personal_sweep_runs` and `personal_sweep_reminders` additively and mirrors the schema into `worker/schema.sql`.
+- `worker/src/personal-sweep.js` provides due-lane selection, manual/scheduled runs, stale pending-order expiry, observation rematching, reminder deduplication, run history and owner acknowledgement routes.
+- The every-minute Worker cron calls `runPersonalSweep`.
+- The owner console in PR #37 includes due state, interval, last run, reminders, acknowledgement, run history and a manual-run control.
+- The report states 234/234 Worker tests passed, migration 0033 applied twice locally, and local Worker checks covered expiry, observed-paid preservation, reminder dedupe and acknowledgement.
+
+GitHub independently confirms PR #40 remains open and its pull-request workflow run **48497545708** completed with conclusion **success**. This verifies the CI run status, not a production or staging deployment.
+
+### Integration review finding — must be addressed before merge
+
+A read-only review of the PR #40 diff identified a scheduler fairness risk:
+- `runPersonalSweep` selects at most 25 due merchants.
+- Failed runs deliberately leave `last_sweep_at` unchanged.
+- The due query orders by `last_sweep_at` and has no retry backoff or rotating cursor.
+
+If the same first 25 merchants repeatedly fail, they can remain at the front of the due query and delay later due merchants. Add a bounded retry/backoff or fair pagination/rotation strategy and a regression test before treating the scheduler as production-ready. The existing retry test proves that a failed lane remains due; it does not prove fairness when more than 25 lanes are due.
+
+The report's local execution evidence has not been independently reproduced in this follow-up. No production or staging claim should be inferred from CI success.
+
+### Still outstanding
+
+- Merge approval for #38, #40, #37 and #39.
+- Staging deployment and end-to-end verification after the dependency-ordered merges.
+- Android offline queue, retry, stable duplicate suppression, Android unit/instrumentation tests and battery guidance.
+- Emulator and physical Android device testing; neither is established by an APK CI artifact.
+- Merchant API key and Cloudflare token rotation through secure account controls.
+- Fresh review and explicit decision before closing old PRs.
+- Owner decision on the historical ₹2.02 bookkeeping note; no record or confirmation was created.
+- Production release remains separately guarded by the exact approval phrase `DEPLOY-PRODUCTION`.
+
+The payment trust boundary remains unchanged: LocalProof is an observation source; only owner attestation after independently checking the account can set an order to `confirmed`; `bank_verified` remains `false`.

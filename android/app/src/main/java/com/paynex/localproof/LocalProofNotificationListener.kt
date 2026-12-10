@@ -6,8 +6,6 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.security.MessageDigest
-import java.util.UUID
 
 class LocalProofNotificationListener : NotificationListenerService() {
 
@@ -57,10 +55,7 @@ class LocalProofNotificationListener : NotificationListenerService() {
         val minor = amount?.multiply(java.math.BigDecimal(100))?.toLong()
         val observed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date(sbn.postTime))
         // Keep the raw notification key on-device; only the stable UUID is sent.
-        val identity = "${sbn.packageName}|${sbn.key}|${sbn.postTime}"
-        val stableId = UUID.nameUUIDFromBytes(
-            MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-        ).toString()
+        val stableId = ObservationIdentity.stableId(sbn.packageName, sbn.key, sbn.postTime)
         val event = JSONObject().put("event_uuid", stableId)
             .put("source_package", sbn.packageName).put("parser_version", "android-0.3.0")
             .put("currency", "INR").put("direction", direction).put("observed_at", observed)

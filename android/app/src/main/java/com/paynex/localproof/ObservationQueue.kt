@@ -53,6 +53,11 @@ object ObservationQueue {
         read(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]")).length()
     }
 
+    /** Explicit consent withdrawal/revocation discards locally queued observations. */
+    fun clear(context: Context) = synchronized(lock) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).commit()
+    }
+
     private fun withoutFirst(source: JSONArray): JSONArray {
         val result = JSONArray()
         for (index in 1 until source.length()) result.put(source.get(index))

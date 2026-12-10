@@ -24,10 +24,10 @@ Notification text is processed locally only. The app uploads the source package,
 - Notification formats vary by UPI app, bank and language; parsing is best-effort and requires real-device testing.
 - Notifications may be delayed, absent, duplicated or spoofed.
 - A LocalProof observation never marks an order/payment paid, posts a verified ledger journal, activates a subscription, or triggers fulfilment.
-- A bounded, device-local FIFO (maximum 100 items) persists minimized observations when sending fails. It retries oldest-first when the listener reconnects or another allowed notification arrives; it does not yet run periodic background retries when no further notification arrives.
+- A bounded, device-local FIFO (maximum 100 items) persists minimized observations before network delivery. Android WorkManager drains it oldest-first when connectivity is available, retries transient failures with exponential backoff, and survives process restarts/reboots. A network-constrained retry does not guarantee immediate delivery; Android battery and background restrictions still apply.
 - Stable event IDs suppress repeated callbacks for the same notification identity. Server-side idempotency remains required.
 - Battery optimisation can delay notification callbacks or network delivery. Exempt PAYNEX LocalProof from battery optimisation only if you want more reliable background delivery; device vendors may still restrict background work.
-- Queue storage contains only event payloads and device IDs, never API keys. Revoke the device before uninstalling where possible.
+- Queue storage contains only event payloads and device IDs, never API keys. Withdrawing consent cancels pending drain work and clears the local queue; revoking the device also clears queued events. An upload already in flight at the instant consent is withdrawn may complete.
 - Do not use this as a substitute for checking the receiving bank/UPI app.
 
 ## Privacy and control

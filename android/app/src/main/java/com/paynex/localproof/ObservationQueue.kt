@@ -71,7 +71,7 @@ object ObservationQueue {
     }
 
     fun pendingCount(context: Context): Int = synchronized(lock) {
-        read(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]")).length()
+        read(SecretStore.decrypt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, ""))).length()
     }
 
     /** Explicit consent withdrawal/revocation discards locally queued observations. */

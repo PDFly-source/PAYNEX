@@ -351,3 +351,18 @@ GitHub Actions run **48543979413** completed successfully on Android PR #42 head
 - Artifact: `paynex-localproof-debug-apk`, 2,591,609 bytes, SHA-256 `2236962a9a15a711a562741b1e50215237253f7ecb8306c4774f4a3560e2cef9`, expires 24 December 2026. Run: https://github.com/PDFly-source/PAYNEX/actions/runs/48543979413
 
 This is CI/build verification only. Emulator and physical Android device testing remain outstanding. PR #42 is open and unmerged. No staging or production deployment was performed.
+
+
+### Integration update — approved review stack merged (10 December 2026)
+
+Following review and successful CI checks, the following PRs were merged into `main`:
+
+- PR #41 scheduler fairness/backoff fix — merge commit `c1b329a190779abdb82558a43ccd6b1deb0d52d5` (squash).
+- PR #38 migration 0032 script/CI validation — merge commit `9f8bde21482c076bb043c6382017968f581aa047` (squash).
+- PR #42 Android LocalProof durable queue/retry — merge commit `5c853faeceedf126b2fbac9ecdb592c30675d0aa` (squash); CI run `48543979413` passed both jobs, 219/219 Worker tests and Android unit/debug APK build.
+- PR #40 daily sweep automation — merge commit `f1208950f8efac99afe39d3d973828f101e97aab` (squash), after the #41 fairness fix was integrated into its branch and CI rechecked.
+- PR #37 owner personal collection console — merge commit `94533f7a378b2081e872dedfa1dd8da949c02d16` (squash), after the sweep backend was merged.
+
+PR #39 is the remaining documentation PR and is being refreshed to record these merge SHAs. The earlier chronological notes saying #41/#42 were still open are historical snapshots; this section supersedes them.
+
+No production deployment was performed or authorized. Staging integration/deployment and end-to-end verification remain required after the merged stack. Android emulator and physical-device testing remain outstanding. Credential rotation still needs owner-controlled account access. The historical ₹2.02 bookkeeping remains untouched pending explicit owner decision.

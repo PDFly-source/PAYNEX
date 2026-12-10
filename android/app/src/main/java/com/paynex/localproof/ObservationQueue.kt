@@ -14,12 +14,12 @@ object ObservationQueue {
     fun enqueue(context: Context, deviceId: String, event: JSONObject): Boolean {
         val persisted = synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val queue = read(prefs.getString(KEY, "[]"))
+            val queue = read(SecretStore.decrypt(prefs.getString(KEY, "")))
             val id = event.optString("event_uuid")
             if (queue.any { it.optJSONObject("event")?.optString("event_uuid") == id }) return@synchronized true
             if (queue.length() >= MAX_ITEMS) return@synchronized false
             queue.put(JSONObject().put("device_id", deviceId).put("event", JSONObject(event.toString())))
-            prefs.edit().putString(KEY, queue.toString()).commit()
+            prefs.edit().putString(KEY, SecretStore.encrypt(queue.toString())).commit()
         }
         if (persisted) ObservationDrainWorker.enqueue(context)
         return persisted
@@ -38,7 +38,7 @@ object ObservationQueue {
         while (canSend()) {
             val item = synchronized(lock) {
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                val queue = read(prefs.getString(KEY, "[]"))
+                val queue = read(SecretStore.decrypt(prefs.getString(KEY, "")))
                 queue.optJSONObject(0)?.let {
                     JSONObject().put("device_id", it.optString("device_id"))
                         .put("event", JSONObject(it.optJSONObject("event")?.toString() ?: "{}"))
@@ -56,14 +56,14 @@ object ObservationQueue {
 
             val saved = synchronized(lock) {
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                val queue = read(prefs.getString(KEY, "[]"))
+                val queue = read(SecretStore.decrypt(prefs.getString(KEY, "")))
                 val head = queue.optJSONObject(0)
                 val sameHead = head != null &&
                     head.optString("device_id") == deviceId &&
                     head.optJSONObject("event")?.optString("event_uuid") == event.optString("event_uuid")
                 if (!sameHead) return@synchronized true // queue was cleared or changed while sending
                 val next = withoutFirst(queue)
-                prefs.edit().putString(KEY, next.toString()).commit()
+                prefs.edit().putString(KEY, SecretStore.encrypt(next.toString())).commit()
             }
             if (!saved) return IllegalStateException("Could not persist observation queue")
         }
@@ -86,7 +86,7 @@ object ObservationQueue {
     }
 
     private fun read(raw: String?): JSONArray = try {
-        JSONArray(raw ?: "[]")
+        JSONArray(raw?.takeIf { it.isNotBlank() } ?: "[]")
     } catch (_: Exception) {
         JSONArray()
     }

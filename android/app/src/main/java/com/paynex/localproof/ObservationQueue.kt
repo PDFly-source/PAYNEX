@@ -58,7 +58,8 @@ object ObservationQueue {
                 val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 val queue = read(prefs.getString(KEY, "[]"))
                 val head = queue.optJSONObject(0)
-                val sameHead = head?.optString("device_id") == deviceId &&
+                val sameHead = head != null &&
+                    head.optString("device_id") == deviceId &&
                     head.optJSONObject("event")?.optString("event_uuid") == event.optString("event_uuid")
                 if (!sameHead) return@synchronized true // queue was cleared or changed while sending
                 val next = withoutFirst(queue)

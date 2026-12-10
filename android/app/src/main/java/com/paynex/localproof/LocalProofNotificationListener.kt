@@ -67,17 +67,31 @@ class LocalProofNotificationListener : NotificationListenerService() {
         if (minor != null && minor > 0) event.put("amount_minor", minor)
         if (!utr.isNullOrBlank()) event.put("utr", utr)
 
+        if (!ObservationQueue.enqueue(this, deviceId, event)) {
+            Diag.note(this, "last_reason", "observation queue full")
+            return
+        }
+        drainPendingObservations()
+    }
+
+    private fun drainPendingObservations() {
+        val prefs = getSharedPreferences("localproof", MODE_PRIVATE)
+        if (!prefs.getBoolean("consent", false)) return
+        val base = prefs.getString("base", "").orEmpty()
+        if (base.isBlank()) return
         Thread {
-            try {
-                Api.send(base, deviceId, event)
+            val failure = ObservationQueue.drain(this) { queuedDeviceId, queuedEvent ->
+                Api.send(base, queuedDeviceId, queuedEvent)
                 Diag.bump(this, "count_sent")
                 Diag.note(this, "last_result", "sent ok")
                 Diag.note(this, "last_error", "")
-            } catch (e: Exception) {
+            }
+            if (failure != null) {
                 Diag.bump(this, "count_failed")
-                Diag.note(this, "last_result", "send failed")
-                Diag.note(this, "last_error", e.message ?: e.javaClass.simpleName)
+                Diag.note(this, "last_result", "queued for retry")
+                Diag.note(this, "last_error", failure.message ?: failure.javaClass.simpleName)
             }
         }.start()
+
     }
 }

@@ -7,7 +7,7 @@
         <item name="android:windowBackground">@color/paynex_bg</item>
         <item name="android:statusBarColor">@color/paynex_bg</item>
         <item name="android:navigationBarColor">@color/paynex_bg</item>
-        <item name="android:colorAccent">@color/paynex_lime</item>
+        <item name="android:colorAccent">@color/paynex_accent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

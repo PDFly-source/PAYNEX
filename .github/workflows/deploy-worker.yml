@@ -1,5 +1,8 @@
 name: Deploy PAYNEX Staging API
 
+permissions:
+  contents: read
+
 concurrency:
   group: paynex-worker-staging-deploy
   cancel-in-progress: true

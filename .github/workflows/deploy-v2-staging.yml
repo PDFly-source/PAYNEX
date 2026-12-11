@@ -9,6 +9,9 @@ on:
       - ".github/workflows/deploy-v2-staging.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: paynex-v2-staging-deploy
   cancel-in-progress: false

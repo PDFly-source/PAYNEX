@@ -39,6 +39,38 @@ object OwnerCore {
 
     fun isValidUpiId(value: String): Boolean = UPI_ID.matches(value.trim())
 
+    /**
+     * Hosted payment links are validated server-side at 100..100000000 minor units
+     * (worker/src/index.js `/api/v1/payment-links`). Checking here turns a raw HTTP 400
+     * into a sentence the owner can act on, and keeps the app from promising an amount
+     * the backend will reject.
+     */
+    const val MIN_LINK_MINOR = 100L
+    const val MAX_LINK_MINOR = 100_000_000L
+
+    fun linkAmountError(minor: Long?): String? = when {
+        minor == null -> "Enter a valid amount, up to two decimals"
+        minor < MIN_LINK_MINOR -> "Payment links start at ₹1.00"
+        minor > MAX_LINK_MINOR -> "Payment links are capped at ₹10,00,000.00"
+        else -> null
+    }
+
+    /**
+     * Mirrors `GET /api/v1/merchant/upi`. A personal UPI profile is private testing only:
+     * public Direct UPI checkout needs an administrator-approved business UPI whose
+     * ownership is verified. This text must never suggest otherwise.
+     */
+    fun collectionEligibilityLine(
+        accountType: String,
+        ownershipVerified: Boolean,
+        publicEligible: Boolean,
+    ): String = when {
+        publicEligible -> "Public collection eligible: business UPI with verified ownership."
+        accountType.equals("business", ignoreCase = true) && !ownershipVerified ->
+            "Not eligible for public collection: business UPI ownership is not verified."
+        else -> "Not eligible for public collection: personal UPI is private testing only."
+    }
+
     /** Returns null when the Worker URL is acceptable, otherwise the reason to show. */
     fun validateHttpsBase(value: String): String? {
         val trimmed = value.trim()

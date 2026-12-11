@@ -77,6 +77,8 @@ class MainActivity : Activity() {
  }
  private fun collect(){
   content.addView(txt("Direct UPI collection",15f,fg,true));content.addView(txt("Funds go directly to the configured UPI account. UPI app launch is not payment verification.",12f,muted))
+  content.addView(txt(OwnerCore.collectionEligibilityLine(upiProfile.optString("account_type","personal"),upiProfile.optBoolean("ownership_verified",false),upiProfile.optBoolean("public_collection_eligible",false)),12f,lime))
+  upiProfile.optString("note","").takeIf{it.isNotBlank()}?.let{content.addView(txt(it,11f,muted))}
   val upi=input("Receiving UPI ID",upiProfile.optString("upi_id",""));val amount=input("Amount in INR");val note=input("Payment description");content.addView(upi);content.addView(btn("Save receiving UPI profile"){val v=upi.text.toString().trim();if(!v.contains("@")){toast("Enter valid UPI ID");return@btn};thread{try{val p=PaynexApi.request(baseUrl(),"/api/v1/merchant/upi","POST",apiKey(),JSONObject().put("upi_id",v).put("account_type","personal"));val u=PaynexApi.request(baseUrl(),"/api/v1/merchant/upi",key=apiKey());runOnUiThread{upiProfile=u;toast(p.optString("message","UPI profile saved. Ownership approval reset."));}}catch(e:Exception){runOnUiThread{toast(e.message?:"UPI profile save failed")}}}});content.addView(amount);content.addView(note)
   content.addView(btn("Generate UPI QR + open UPI app"){
    val minor=OwnerCore.parseAmountToMinor(amount.text.toString());if(minor==null){toast("Enter a valid amount, up to two decimals");return@btn}
@@ -87,7 +89,8 @@ class MainActivity : Activity() {
   val title=input("Payment link title");val price=input("Payment link amount INR");content.addView(txt("Hosted payment link",15f,fg,true));content.addView(title);content.addView(price)
   content.addView(btn("Create payment link"){
    val minor=OwnerCore.parseAmountToMinor(price.text.toString());if(title.text.isBlank()||minor==null){toast("Enter a title and a valid amount");return@btn}
-   thread{try{val out=PaynexApi.request(baseUrl(),"/api/v1/payment-links","POST",apiKey(),JSONObject().put("title",title.text.toString()).put("amount_minor",minor).put("currency","INR"));runOnUiThread{card("LINK CREATED",out.toString())}}catch(e:Exception){runOnUiThread{toast(e.message?:"Create failed")}}}
+   OwnerCore.linkAmountError(minor)?.let{toast(it);return@btn}
+   thread{try{val out=PaynexApi.request(baseUrl(),"/api/v1/payment-links","POST",apiKey(),JSONObject().put("title",title.text.toString()).put("amount_minor",minor).put("currency","INR"));runOnUiThread{val link=out.optString("url",out.optString("checkout_url",""));val id=out.optString("id","");card("LINK CREATED",if(link.isNotBlank())link else if(id.isNotBlank())id else out.toString())}}catch(e:Exception){runOnUiThread{toast(e.message?:"Create failed")}}}
   })
  }
  private fun qr(value:String){try{val m=MultiFormatWriter().encode(value,BarcodeFormat.QR_CODE,d(240),d(240));val bmp=Bitmap.createBitmap(m.width,m.height,Bitmap.Config.ARGB_8888);for(x in 0 until m.width)for(y in 0 until m.height)bmp.setPixel(x,y,if(m[x,y])Color.BLACK else Color.WHITE);content.addView(ImageView(this).apply{setImageBitmap(bmp);setPadding(d(10),d(10),d(10),d(10));setBackgroundColor(Color.WHITE)},LinearLayout.LayoutParams(d(260),d(260)));content.addView(txt("UPI ID: "+upiProfile.optString("upi_id","Not configured")+" • "+upiProfile.optString("account_type","personal")+" • "+(if(upiProfile.optBoolean("public_collection_eligible"))"ownership approved" else "private testing only")+" • Pending until independently verified",12f,muted))}catch(e:Exception){toast("QR error: "+e.message)}}

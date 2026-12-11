@@ -39,6 +39,32 @@ class OwnerCoreTest {
     }
 
     @Test
+    fun `payment link amounts honour the backend bounds`() {
+        assertNull(OwnerCore.linkAmountError(100L))
+        assertNull(OwnerCore.linkAmountError(OwnerCore.MAX_LINK_MINOR))
+        assertEquals("Payment links start at ₹1.00", OwnerCore.linkAmountError(99L))
+        assertEquals("Payment links start at ₹1.00", OwnerCore.linkAmountError(0L))
+        assertEquals("Payment links are capped at ₹10,00,000.00", OwnerCore.linkAmountError(OwnerCore.MAX_LINK_MINOR + 1L))
+        assertEquals("Enter a valid amount, up to two decimals", OwnerCore.linkAmountError(null))
+    }
+
+    @Test
+    fun `collection eligibility text never implies public eligibility`() {
+        assertEquals(
+            "Not eligible for public collection: personal UPI is private testing only.",
+            OwnerCore.collectionEligibilityLine("personal", false, false),
+        )
+        assertEquals(
+            "Not eligible for public collection: business UPI ownership is not verified.",
+            OwnerCore.collectionEligibilityLine("business", false, false),
+        )
+        assertEquals(
+            "Public collection eligible: business UPI with verified ownership.",
+            OwnerCore.collectionEligibilityLine("business", true, true),
+        )
+    }
+
+    @Test
     fun `worker url must be https`() {
         assertNull(OwnerCore.validateHttpsBase("https://paynex-api.sbn50088.workers.dev"))
         assertEquals("HTTPS Worker URL required", OwnerCore.validateHttpsBase("http://paynex-api.sbn50088.workers.dev"))

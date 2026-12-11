@@ -433,3 +433,32 @@ Worker suite 361 passing. New negative cases include: a migration filename only 
 comment, only in a step name, only in an `echo`; a schema object only in a comment and
 only in a step name; a new migration mentioned only in a comment; and every rejected OAuth
 input configuration.
+
+## Master completion and production safety pass - 11 December 2026
+
+Branch `fix/production-gate-dispatch-only`, PR #65 open and unmerged. No deployment,
+dispatch, rollback, remote D1 access, migration, secret operation, environment change,
+payment, key change, merge or PR closure. Full current-state summary:
+`docs/LATEST-WORK-REPORT.md`.
+
+- Baseline: PR #65 head `726864a`, 3 commits, 12 files, `mergeable_state: clean`; `main`
+  at `b32ab2ab69`.
+- Gate, credential and migration-checker properties re-verified file by file; no defect
+  found in the eight reviewed files.
+- New checker rule: unguarded `ALTER TABLE ... ADD COLUMN` migrations that production
+  applies must be guarded by a probe naming the table and column. 8 statements detected,
+  5 in the release path, all guarded. 2 regression tests added.
+- Migration idempotency audit 0009-0036 completed on local D1 only:
+  `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`. 24 self-idempotent, 4 repeat-safe behind guards,
+  1 backfill verified with data; schema hash and row counts identical after a guarded
+  re-run.
+- Incident: a second unauthorized production run (`48759959419`, `fba46469cc`) confirmed;
+  deployed Worker version `f20ebc20-834b-4230-8b1d-c1501e1815ec`; migrations 0009-0033
+  applied, 0034-0036 not.
+- `production` environment verified unprotected: no protection rules, admin bypass on, no
+  branch policy. Owner action required; not attempted.
+- Production probed read-only: health 200 `ok:true, mode:collection-only`, dashboard 200,
+  public site 200, production 3 commits behind `main`.
+- Documents added: `docs/LATEST-WORK-REPORT.md`,
+  `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`, `docs/OWNER-ACCEPTANCE-CHECKLIST.md`,
+  `docs/PRODUCTION-READINESS-REPORT.md`.

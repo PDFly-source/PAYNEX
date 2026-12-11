@@ -381,3 +381,27 @@ report-only.
 and adds `scripts/check-migrations.mjs`, which fails when a migration is untracked, when the staging deployer
 skips or reorders one, when a staging workflow points at production, or when the production workflow loses its
 `DEPLOY-PRODUCTION` gate or gains a staging reference.
+
+## Handover state, 11 December 2026
+
+**Last verified commit:** `726864a2a5fa040f51f535069f67ade4e2a15a3f` on
+`fix/production-gate-dispatch-only` (PR #65, open, unmerged). `main` is `b32ab2ab69`.
+
+**Where to read first:** `docs/LATEST-WORK-REPORT.md` (current state),
+`docs/PRODUCTION-READINESS-REPORT.md` (verified, blocked, owner actions),
+`docs/PRODUCTION-RELEASE-SAFETY.md` (release contract),
+`docs/INCIDENT-2026-12-11-PRODUCTION-GATE.md` (why the gate exists),
+`docs/MIGRATION-IDEMPOTENCY-AUDIT.md` (migration repeat-safety),
+`docs/OWNER-ACCEPTANCE-CHECKLIST.md` (what only the owner can do).
+
+**State in one paragraph.** The production release gate is now dispatch-only and
+structurally checked: no push or pull-request trigger, exact `DEPLOY-PRODUCTION`
+confirmation, explicit `google_oauth_redirect_ready == true` on a required boolean input,
+`refs/heads/main`, `environment: production`, every remote Cloudflare command carrying its
+own secret reference, and migration coverage derived only from executable `d1 execute
+--file` commands. 363 worker tests pass. The gap that remains is human: the `production`
+environment still has no required reviewers and no branch policy, so the workflow gate is
+the only barrier. Production itself runs `7f24c814af` (Worker version
+`f20ebc20-834b-4230-8b1d-c1501e1815ec`) after the unauthorized 11 December release, is
+three commits behind `main`, has migrations 0034-0036 unapplied, and its database has not
+been inspected by any agent.

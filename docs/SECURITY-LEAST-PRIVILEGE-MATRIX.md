@@ -71,3 +71,24 @@ and sandbox hashes not being accepted through the live key table.
 
 Fixtures use obviously fake values (`pn_live_fixture_...`, `pn_test_fixture_...`) and a fake
 merchant id. No real key, merchant or customer record appears in the tests.
+
+## Verification status, 11 December 2026
+
+Verified against the current tree at `726864a2a5fa040f51f535069f67ade4e2a15a3f` by
+inspection and by the test suite only. No key was created, revoked or rotated, no
+permission or ownership was changed, and no live merchant session was used.
+
+- `worker/test/merchant-authz.test.js` (10 cases) and
+  `worker/test/merchant-limited-access.integration.test.js` exercise cross-merchant
+  isolation, the rejection of merchant-supplied IDs that fall outside the authenticated
+  merchant, admin endpoints refusing merchant credentials, and limited grants not
+  escalating to full merchant scope.
+- `worker/test/direct-upi-ownership.test.js` and
+  `worker/test/merchant-mode-onboarding.integration.test.js` cover the ownership gate;
+  `worker/test/merchant-onboarding-backfill.integration.test.js` covers the 0027 backfill,
+  which never sets `upi_ownership_verified`.
+- `worker/test/localproof.test.js` confirms observation-only behaviour: no payment is
+  created or confirmed from a device observation.
+- OxigenDev's permission state is unchanged; nothing in this pass touched it.
+- Suite total: 363 tests passing. This is evidence about the code, not about live
+  credentials.

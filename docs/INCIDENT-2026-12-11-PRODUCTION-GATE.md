@@ -107,3 +107,43 @@ access. The conclusion above is from workflow coverage, not a schema query.
 - Deciding the production remediation: a fresh approved release from current `main`,
   or a Worker rollback to `3bdec21`.
 - Any future release, with a fresh explicit confirmation.
+
+## Verification pass, 11 December 2026 (read-only)
+
+Added from GitHub Actions data and live read-only probes. No rollback, no production D1
+access, no secret access.
+
+**Two unauthorized releases, not one.** Run `48759959419` (push, `fba46469cc`,
+10:03:23) also completed **success**, 17 seconds before run `48760007539`
+(`7f24c814af`, 10:03:40). Production was therefore deployed twice from two consecutive
+pushes to `main`. The earlier run is recorded here because the first summary named only
+the second.
+
+**Exact artifact deployed.** Run `48760007539` uploaded Worker `paynex-api` and reported
+`Current Version ID: f20ebc20-834b-4230-8b1d-c1501e1815ec`, deploying triggers to
+`https://paynex-api.sbn50088.workers.dev`. Its post-deploy health check passed.
+
+**Migrations actually executed in that run.** Steps 10 to 29 applied, in order,
+`0009` through `0033` (gateway, Better Auth, legacy import, UPI account type, hybrid
+settlement, billing, unified checkout, V2 foundation, Direct UPI gate, ledger,
+reconciliation replay, attestation, limited dashboard, limited workspace, mode onboarding,
+KYC, the `0027` backfill, LocalProof observation, observation direction, sandbox keys,
+personal lane, public checkout links and personal sweep). Step 30 verified
+`gateway_applications`, the ledger and LocalProof tables plus `personal_sweep_runs` and
+`personal_sweep_reminders`, and passed. `0034_rate_limit_prune`, `0035_admin_sessions` and
+`0036_csp_reports` were **not** applied: the workflow of the time did not reference them.
+
+**Environment protection, confirmed absent.** The GitHub API reports the `production`
+environment with `protection_rules: []`, `can_admins_bypass: true` and
+`deployment_branch_policy: null`. The gate's only human layer was therefore the
+confirmation phrase, which the commit body had already supplied.
+
+**Live state after the incident (read-only probes).** `GET /health` returns 200
+`{"ok":true,"service":"PAYNEX API","mode":"collection-only","payment_status_policy":"pending_until_authorised_verification"}`.
+`GET /` returns the dashboard HTML. `https://pdfly-source.github.io/PAYNEX/` and
+`/PAYNEX/dashboard/` both return 200. Production runs `7f24c814af`; `main` is three
+commits ahead at `b32ab2ab69`.
+
+**Still unverified.** The production D1 schema and `d1_migrations` history were not read,
+so the claim that 0009-0033 applied rests on the workflow log, not on the database. The
+incident report does not assert anything about production table state.

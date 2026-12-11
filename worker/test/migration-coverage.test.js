@@ -336,3 +336,32 @@ test("a new migration mentioned only in a comment is not tracked at all", () => 
   assert.equal(status, 1, output);
   assert.match(output, /0037_future\.sql is not applied by any executable/);
 });
+
+// ---------------------------------------------------------------------------
+// Unguarded column additions need an executable existence guard.
+// ---------------------------------------------------------------------------
+
+test("a bare ALTER TABLE step without a column probe fails", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace(
+        '        run: |\n          set -euo pipefail\n          schema="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info(\'merchants\') WHERE name = \'upi_account_type\'" --json)"\n          if printf \'%s\' "$schema" | grep -Eq \'"present"[[:space:]]*:[[:space:]]*1\'; then\n            echo "upi_account_type already exists; skipping."\n          else\n            npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0012_merchant_upi_account_type.sql\n          fi\n',
+        "        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0012_merchant_upi_account_type.sql\n"
+      )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /adds merchants\.upi_account_type without IF NOT EXISTS/);
+});
+
+test("a bare ALTER TABLE step whose probe names the wrong column fails", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace("WHERE name = 'upi_account_type'", "WHERE name = 'upi_account_kind'")
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /adds merchants\.upi_account_type without IF NOT EXISTS/);
+});

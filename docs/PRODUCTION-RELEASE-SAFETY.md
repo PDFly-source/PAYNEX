@@ -119,3 +119,26 @@ bash -c 'npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0
 - No production release from a commit message, PR title or PR body.
 - No CSP enforcement without a separate decision.
 - No payment confirmation, ledger write or refund from any deployment path.
+
+## Unguarded column additions (added 11 December 2026)
+
+SQLite has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so a bare column addition fails
+on the second run with `duplicate column name`. Eight such statements exist in
+`worker/migrations`; five of them (0012, 0017, 0019, 0029) are applied by the release
+path. `scripts/check-migrations.mjs` now requires every unguarded column addition that
+production applies to be guarded by a probe in the same step: the probe line must name
+both the table and the column, and the step must branch on the result. A missing guard, or
+a probe naming the wrong column, fails CI. The 0002 and 0008 additions are applied by no
+workflow and are recorded in `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`.
+
+## Environment protection status (verified 11 December 2026)
+
+The GitHub API reports the `production` environment with `protection_rules: []`,
+`can_admins_bypass: true` and `deployment_branch_policy: null`. **Required reviewers are
+not configured.** Until the owner adds them, the workflow gate is the only barrier, and
+rule 5 of the contract above is unmet.
+
+## Release readiness
+
+See `docs/PRODUCTION-READINESS-REPORT.md` for the verified state, the blocked items and
+the exact owner actions. Nothing in this document constitutes release approval.

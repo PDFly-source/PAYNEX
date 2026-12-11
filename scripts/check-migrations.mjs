@@ -304,6 +304,45 @@ for (let index = 1; index < productionReferences.length; index += 1) {
   }
 }
 
+// Unguarded column additions must be wrapped in an executable existence guard.
+// SQLite has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so 0012, 0017, 0019 and 0029
+// fail on a second run with "duplicate column name". Production re-runs every step on
+// each release, so the release workflow has to probe the column first. That guard is the
+// only thing standing between a re-release and a red, half-applied run, so it is checked
+// here rather than trusted to review.
+const unguardedColumnAdds = [];
+for (const migration of migrations) {
+  const sql = readFileSync(join(MIGRATION_DIR, migration.file), "utf8").replace(/--[^\n]*/g, "");
+  const pattern = /ALTER\s+TABLE\s+([A-Za-z0-9_]+)\s+ADD\s+COLUMN\s+([A-Za-z0-9_]+)/gi;
+  for (const match of sql.matchAll(pattern)) {
+    unguardedColumnAdds.push({ file: migration.file, table: match[1], column: match[2] });
+  }
+}
+const productionSteps = productionSource ? productionSource.runs : [];
+for (const add of unguardedColumnAdds) {
+  const applying = productionSteps.filter((step) => step.command.includes(add.file));
+  if (applying.length === 0) continue; // not applied by production; nothing to guard
+  const guarded = applying.some((step) => {
+    // The probe itself must name the table and the column. Matching anywhere in the step
+    // would be satisfied by an echo or by the migration file name, which proves nothing.
+    const probeLines = step.command
+      .split("\n")
+      .filter((line) => !line.includes(add.file))
+      .filter((line) => /pragma_table_info|sqlite_master|\bselect\b/i.test(line));
+    return (
+      /\bif\b/.test(step.command) &&
+      probeLines.some((line) => line.includes(add.table) && line.includes(add.column))
+    );
+  });
+  if (!guarded) {
+    fail(
+      `${PRODUCTION_WORKFLOW} applies ${add.file}, which adds ${add.table}.${add.column} without ` +
+        `IF NOT EXISTS, but no applying step probes that column first: a second release would fail ` +
+        `with "duplicate column name"`
+    );
+  }
+}
+
 // Schema verification must be an executable read-only query, not a step title or a
 // comment. A name that only appears in a label would let a migration that never ran pass
 // as applied.
@@ -401,6 +440,7 @@ console.log(
     `${PRODUCTION_WORKFLOW} applies all ${productionRequired} migrations from ` +
     `${String(PRODUCTION_REQUIRED_FROM).padStart(4, "0")} upwards once, in order, plus ` +
     `${productionReferences.length - productionRequired} earlier ones, verifies ` +
-    `${REQUIRED_PRODUCTION_SCHEMA_OBJECTS.length} schema objects with executable read-only queries and keeps its gate; ` +
+    `${REQUIRED_PRODUCTION_SCHEMA_OBJECTS.length} schema objects with executable read-only queries, ` +
+    `guards all ${unguardedColumnAdds.length} unguarded column additions and keeps its gate; ` +
     `staging workflows target ${STAGING_DB}; production targets ${PRODUCTION_DB} only.`
 );

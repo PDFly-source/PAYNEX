@@ -93,7 +93,7 @@ function decodeBase64Url(value) {
   return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
 }
 
-async function verifyGoogleIdToken(token, env) {
+async function verifyGoogleIdToken(token, env, expectedNonce) {
   const parts = String(token || "").split(".");
   if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
   try {
@@ -110,6 +110,7 @@ async function verifyGoogleIdToken(token, env) {
     if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3600) return null;
     if (!Number.isSafeInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) return null;
     if (typeof claims.sub !== "string" || claims.sub.length < 5 || claims.email_verified !== true) return null;
+    if (!expectedNonce || claims.nonce !== expectedNonce) return null;
     const email = String(claims.email || "").trim().toLowerCase();
     if (!email || email !== allowedEmail) return null;
     const keyResponse = await fetch("https://www.googleapis.com/oauth2/v3/certs", { cf: { cacheTtl: 300, cacheEverything: true } });
@@ -153,14 +154,32 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
     return response({ error: "Method not allowed" }, 405, origin);
   }
 
+  if (request.method === "POST" && url.pathname === "/api/native/owner/google-nonce") {
+    try {
+      const nonce = randomToken();
+      const now = Math.floor(Date.now() / 1000);
+      await env.DB.prepare("INSERT INTO native_owner_google_nonces (nonce_hash,expires_at,created_at,consumed_at) VALUES (?,?,?,NULL)")
+        .bind(await sha256Hex(nonce), now + 300, now).run();
+      return response({ nonce, expires_in: 300 }, 200, origin);
+    } catch {
+      return response({ error: "Google sign-in challenge service is unavailable" }, 503, origin);
+    }
+  }
+
   if (request.method === "POST" && url.pathname === "/api/native/owner/google-login") {
     const raw = await request.text();
     if (raw.length > 16384) return response({ error: "Invalid request" }, 413, origin);
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
-    const identity = await verifyGoogleIdToken(body?.id_token, env);
+    const identity = await verifyGoogleIdToken(body?.id_token, env, body?.nonce);
     if (!identity) return response({ error: "Google identity could not be verified or is not authorised" }, 401, origin);
     try {
+      const nonceHash = await sha256Hex(String(body?.nonce || ""));
+      const now = Math.floor(Date.now() / 1000);
+      const consumed = await env.DB.prepare(
+        "UPDATE native_owner_google_nonces SET consumed_at=? WHERE nonce_hash=? AND expires_at>? AND consumed_at IS NULL RETURNING nonce_hash"
+      ).bind(now, nonceHash, now).first();
+      if (!consumed) return response({ error: "Google sign-in challenge expired or already used" }, 401, origin);
       return response(await issueSession(env, request, identity.email, "google"), 200, origin);
     } catch {
       return response({ error: "Native Owner session storage is unavailable" }, 503, origin);

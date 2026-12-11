@@ -31,6 +31,8 @@ jobs:
         run: node scripts/check-migrations.mjs
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Check the production release gate
+        run: node ../scripts/check-production-gate.mjs ../.github/workflows/deploy-production.yml
       - name: Check Worker and auth syntax
         run: |
           node --check src/index.js

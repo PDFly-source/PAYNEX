@@ -4,6 +4,19 @@
 **Default branch:** `main`  
 **Main commit reviewed:** `35c70837c5c2bb41b51cad20b02e7f6bfa9a0bbc`
 
+## Production release incident - 11 December 2026
+
+Merging PR #60 released production without approval at 10:03:40Z from `7f24c814af`.
+The release gate matched the approval phrase inside a 64-line squash commit body that
+quoted the gate's own documentation, and the `production` environment has no required
+reviewers. Full record: `docs/INCIDENT-2026-12-11-PRODUCTION-GATE.md`.
+
+Current state: production runs `7f24c814af` (behind `main`), public checkout and the CSP
+collector route are live, migrations `0034`-`0036` were not applied because the
+production workflow did not reference them. Corrective change: dispatch-only gate, CI
+guard script with nine regression tests, and production migration coverage extended to
+`0036`. Release rules: `docs/PRODUCTION-RELEASE-SAFETY.md`.
+
 ## 1. Product purpose and non-negotiable boundary
 
 PAYNEX is a self-hosted payment collection platform built around Cloudflare Workers and D1. The current Route B / Personal Collection Mode is an owner-operated, tightly capped UPI collection lane. It is not a PSP, payment aggregator, bank feed, or custodian of customer funds.

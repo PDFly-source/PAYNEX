@@ -5,6 +5,19 @@
 
 This log consolidates the supplied agent reports and the user's explicit decisions. It separates completed work, reported deployment evidence, outstanding tasks and decisions still needed.
 
+## Production release incident - 11 December 2026
+
+Merging PR #60 released production without approval at 10:03:40Z from `7f24c814af`.
+The release gate matched the approval phrase inside a 64-line squash commit body that
+quoted the gate's own documentation, and the `production` environment has no required
+reviewers. Full record: `docs/INCIDENT-2026-12-11-PRODUCTION-GATE.md`.
+
+Current state: production runs `7f24c814af` (behind `main`), public checkout and the CSP
+collector route are live, migrations `0034`-`0036` were not applied because the
+production workflow did not reference them. Corrective change: dispatch-only gate, CI
+guard script with nine regression tests, and production migration coverage extended to
+`0036`. Release rules: `docs/PRODUCTION-RELEASE-SAFETY.md`.
+
 ## Executive status
 
 | Area | Status | Evidence / limitation |

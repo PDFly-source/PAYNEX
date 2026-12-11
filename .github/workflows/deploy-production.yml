@@ -1,10 +1,10 @@
 name: Deploy PAYNEX production (guarded)
 
 on:
-  # A main-branch merge commit explicitly titled with DEPLOY-PRODUCTION
-  # is the one-shot release approval path when the dispatch API is unavailable.
-  push:
-    branches: [main]
+  # Manual dispatch is the ONLY way to release production. Push events are
+  # deliberately absent: a merge commit, its subject, its body or a PR description
+  # must never be able to authorize a release. See
+  # docs/PRODUCTION-RELEASE-SAFETY.md and the 11 Dec 2026 incident record.
   workflow_dispatch:
     inputs:
       release_confirmation:
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   production-release:
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'DEPLOY-PRODUCTION')))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready == true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment:
@@ -214,6 +214,18 @@ jobs:
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0033_personal_sweep.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply rate limit pruning migration (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0034_rate_limit_prune.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply admin session migration (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0035_admin_sessions.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply CSP report schema (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0036_csp_reports.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
@@ -229,6 +241,9 @@ jobs:
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_personal_orders_amount_active'" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_collection_checkout_links','personal_collection_public_orders') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='csp_reports'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='admin_sessions'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_rate_limits_window_started_at'" --json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy production Worker and dashboard assets

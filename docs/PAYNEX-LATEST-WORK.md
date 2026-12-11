@@ -5,6 +5,19 @@
 
 This log consolidates the supplied agent reports and the user's explicit decisions. It separates completed work, reported deployment evidence, outstanding tasks and decisions still needed.
 
+## Production release incident - 11 December 2026
+
+Merging PR #60 released production without approval at 10:03:40Z from `7f24c814af`.
+The release gate matched the approval phrase inside a 64-line squash commit body that
+quoted the gate's own documentation, and the `production` environment has no required
+reviewers. Full record: `docs/INCIDENT-2026-12-11-PRODUCTION-GATE.md`.
+
+Current state: production runs `7f24c814af` (behind `main`), public checkout and the CSP
+collector route are live, migrations `0034`-`0036` were not applied because the
+production workflow did not reference them. Corrective change: dispatch-only gate, CI
+guard script with nine regression tests, and production migration coverage extended to
+`0036`. Release rules: `docs/PRODUCTION-RELEASE-SAFETY.md`.
+
 ## Executive status
 
 | Area | Status | Evidence / limitation |
@@ -342,3 +355,175 @@ report-only.
 and adds `scripts/check-migrations.mjs`, which fails when a migration is untracked, when the staging deployer
 skips or reorders one, when a staging workflow points at production, or when the production workflow loses its
 `DEPLOY-PRODUCTION` gate or gains a staging reference.
+
+## PR #65 final security hardening - 11 December 2026
+
+Branch `fix/production-gate-dispatch-only`, PR #65 (open, not merged). This pass closes
+the remaining review findings. Nothing was deployed, dispatched, migrated, rolled back or
+merged, and no secret was read, printed or changed.
+
+**Credentials on every migration step.** The `0033`, `0034` and `0035` steps in
+`deploy-production.yml` ran remote `wrangler d1 execute` commands with no step-level
+`CLOUDFLARE_API_TOKEN`, so the release would have failed authentication *after* the D1
+backup and the earlier migrations had already touched production. All three now carry the
+same step-level mapping as every other remote step. `scripts/check-production-gate.mjs`
+now audits the whole workflow: every remote `d1 execute`, `d1 export` or `deploy` step
+must map `CLOUDFLARE_API_TOKEN` to a `secrets.*` reference, must not echo it, and must not
+enable shell xtrace around it.
+
+**The gate is structural, not textual.** The previous checker searched the workflow text,
+so a comment mentioning `contains()` could trip it and a `run:` script echoing the
+confirmation phrase could satisfy it. `scripts/lib/workflow-yaml.mjs` is a small strict
+YAML subset parser (block maps, block sequences, block scalars, flow collections, quoted
+scalars) that refuses anchors, tags, tab indentation, duplicate keys and multiple
+documents. `scripts/check-production-gate.mjs` now reads the parsed trigger map, the
+`workflow_dispatch` inputs, the one job that actually runs `wrangler deploy`, that job's
+`if:` conjunction and its `environment`. An unreadable workflow is reported unsafe rather
+than assumed safe.
+
+**The synthetic fixture false positive is fixed.** The old `SAFE` fixture passed while
+enforcing neither `github.event_name == 'workflow_dispatch'` nor
+`github.ref == 'refs/heads/main'`. The gate now requires both as top-level conjuncts of
+the release job's condition, rejects any `||`, and rejects a comparison against a
+different event or branch.
+
+**Production migration coverage is enforced.** `scripts/check-migrations.mjs` now requires
+every migration from `0033` upwards in `deploy-production.yml` exactly once and in
+ascending order, requires any skipped older migration to be a documented entry in
+`PRODUCTION_LEGACY_EXCEPTIONS`, requires the production workflow to verify
+`personal_sweep_runs`, `personal_sweep_reminders`,
+`idx_rate_limits_window_started_at`, `admin_sessions` and `csp_reports` with read-only
+schema queries, and rejects `--local` or any staging target inside the production path.
+
+**Local-only migration validation.** A new CI step applies `0033`-`0036` twice against
+local D1 and asserts the resulting tables, indexes and columns. All four migrations are
+additive (`CREATE ... IF NOT EXISTS`), `0034` depends on the `rate_limits` table from
+`0004`, and `0033` references `merchants(id)` without needing rows to exist. No remote D1
+connection was made at any point.
+
+**Test counts.** Worker suite 343/343 passing (292 before this pass). Gate regression
+tests 36, migration-coverage tests 14, parser tests 10.
+
+## PR #65 final two regression fixes - 11 December 2026
+
+Follow-up commit on `fix/production-gate-dispatch-only`, PR #65 still open and unmerged.
+No deployment, dispatch, remote D1 access, migration, rollback, secret operation,
+environment change, payment, key change, merge or PR closure.
+
+**OAuth input type enforcement.** `scripts/check-production-gate.mjs` now requires
+`google_oauth_redirect_ready` to be a required `type: boolean` input whose default is
+`false` or absent. `type: string`, a missing `type`, `default: true`, `default: 'true'`
+and `required: false` are each rejected with their own message. The release job's
+condition must compare explicitly (`inputs.google_oauth_redirect_ready == true`); a bare
+truthy reference is rejected, because a string-typed input makes any non-empty value
+(including `"false"`) truthy. The production workflow's condition was made explicit.
+
+**Executable-only migration evidence.** `scripts/check-migrations.mjs` now parses every
+workflow and reads only the `run:` scripts its runner would execute, with shell comments
+stripped. A migration counts as applied only when a `d1 execute ... --file=migrations/…`
+command names it, and a schema object counts as verified only by an executable read-only
+`SELECT` against `sqlite_master` or `pragma_table_info` that names it. A filename or
+object appearing only in a YAML comment, a step name, a job name, an `env:` value, an
+`echo` or documentation no longer satisfies any rule. The production and staging
+separation, ascending-order, exactly-once, legacy-exception and schema-object rules are
+unchanged. `worker/package.json` is read as JSON and only its `scripts` values count.
+
+**Tests.** Gate tests 48 (was 36), migration-coverage tests 20 (was 14), parser tests 10.
+Worker suite 361 passing. New negative cases include: a migration filename only in a
+comment, only in a step name, only in an `echo`; a schema object only in a comment and
+only in a step name; a new migration mentioned only in a comment; and every rejected OAuth
+input configuration.
+
+## Master completion and production safety pass - 11 December 2026
+
+Branch `fix/production-gate-dispatch-only`, PR #65 open and unmerged. No deployment,
+dispatch, rollback, remote D1 access, migration, secret operation, environment change,
+payment, key change, merge or PR closure. Full current-state summary:
+`docs/LATEST-WORK-REPORT.md`.
+
+- Baseline: PR #65 head `726864a`, 3 commits, 12 files, `mergeable_state: clean`; `main`
+  at `b32ab2ab69`.
+- Gate, credential and migration-checker properties re-verified file by file; no defect
+  found in the eight reviewed files.
+- New checker rule: unguarded `ALTER TABLE ... ADD COLUMN` migrations that production
+  applies must be guarded by a probe naming the table and column. 8 statements detected,
+  5 in the release path, all guarded. 2 regression tests added.
+- Migration idempotency audit 0009-0036 completed on local D1 only:
+  `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`. 24 self-idempotent, 4 repeat-safe behind guards,
+  1 backfill verified with data; schema hash and row counts identical after a guarded
+  re-run.
+- Incident: a second unauthorized production run (`48759959419`, `fba46469cc`) confirmed;
+  deployed Worker version `f20ebc20-834b-4230-8b1d-c1501e1815ec`; migrations 0009-0033
+  applied, 0034-0036 not.
+- `production` environment verified unprotected: no protection rules, admin bypass on, no
+  branch policy. Owner action required; not attempted.
+- Production probed read-only: health 200 `ok:true, mode:collection-only`, dashboard 200,
+  public site 200, production 3 commits behind `main`.
+- Documents added: `docs/LATEST-WORK-REPORT.md`,
+  `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`, `docs/OWNER-ACCEPTANCE-CHECKLIST.md`,
+  `docs/PRODUCTION-READINESS-REPORT.md`.
+
+## 11 December 2026 - final owner-blocker completion pass
+
+Commit `d627c8167` (PR #65 head) was re-audited read-only. Nothing was deployed,
+dispatched, merged, closed, rolled back, migrated, keyed, permitted or paid.
+
+1. **PR #65 recheck.** 4 commits, 17 files, +2761/-67, `mergeable: true`,
+   `mergeable_state: clean`, base `b32ab2ab69` identical to `main`. CI at `d627c816`:
+   `build`, `worker-tests`, `android-debug-apk` success, `deploy` skipped. 0 reviews.
+2. **Independent re-verification.** Gate checker PASS, migration checker PASS (36 files,
+   highest `0036`, 5 verified objects, 8 column guards), wrangler pin PASS (136 at
+   `4.173.0`), worker suite **363/363** on Node 20.20.2 after `npm install`. The earlier
+   claim is now reproduced rather than repeated.
+3. **Environment protection.** `production`: `protection_rules: []`,
+   `can_admins_bypass: true`, `deployment_branch_policy: null`. `main`: not protected, zero
+   rulesets. Collaborators: one. Consequence: required reviewers cannot be satisfied
+   without a second GitHub account, and with one account plus prevent-self-review the
+   release becomes unapprovable. Documented as a decision with two honest options.
+4. **Read-only production D1 access - solved without secrets.** The release workflow
+   already uploads a pre-change D1 export. Artifact `16509586420` from run `48760007539`
+   (exported `10:05:33Z`) was downloaded through the GitHub API and analysed. Production:
+   71 tables, 70 indexes, 9 triggers, 114 rows; `0034`-`0036` objects absent; all four
+   guarded columns present; `provider_events` missing; no `d1_migrations` ledger exists.
+   Report: `docs/PROD-REPO-MIGRATION-RECONCILIATION.md`.
+5. **Preflight checklist.** `docs/RELEASE-PREFLIGHT-CHECKLIST.md` covers commit and PR
+   state, Worker version `f20ebc20-834b-4230-8b1d-c1501e1815ec`, Pages `b32ab2ab6`
+   (deployment `8468179042`), migrations, checkout, authentication, CSP, rollback and
+   post-release probes, with each line marked verified or not executed.
+6. **PR reconciliation.** 15 open PRs inventoried with divergence and dependencies:
+   #65 active and blocking; #64 superseded; #12 -> #13 -> #16 a stacked chain; #15 and #16
+   duplicates of one branch; #10/#11/#12 overlapping auth work; #6/#9/#31 LocalProof;
+   #39/#43/#53 superseded documentation. No state was changed.
+7. **Acceptance checklist completed.** Every merchant and LocalProof item now cites the
+   test or source that supports it and stays unticked, because no live merchant session,
+   key creation or payment is permitted. `docs/OWNER-ACCEPTANCE-CHECKLIST.md`.
+8. **Verdict.** READY FOR OWNER REVIEW, not READY FOR PRODUCTION.
+
+## 11 December 2026 - owner scope correction (current product only)
+
+The owner excluded future provider features from the release. Read-only inspection only;
+no code, migration, provider, secret, permission or production change.
+
+1. **Provider code audit.** Six `provider_events` references in `worker/src/index.js`
+   (500, 517 in `applyPaytmStatus()`; 1386, 1405, 1421, 1431 in the signed `upi-partner`
+   webhook). Each is behind disabled configuration: `PAYTM_ENABLED = "false"` in
+   `worker/wrangler.toml`, absent `PAYTM_MID`/`PAYTM_MERCHANT_KEY` (poll returns
+   `{checked: 0}` before querying), and `503`/`401` before the `provider_events` read on the
+   partner webhook. Current checkout never creates a `paytm` transaction. Conclusion: no
+   current journey can reach them.
+2. **Decision.** `provider_events` is DEFERRED future scope. The earlier recommendation to
+   add `0002_provider_events.sql` to the production path is withdrawn. No `0037` migration.
+   No provider table, index, adapter, webhook or test is added.
+3. **Migration inspection.** `0034` = index for the live rate-limit retention sweep;
+   `0035` = admin session revocation (today admin auth falls back to stateless, so
+   revocation is inert); `0036` = CSP report storage (today reports are dropped). All three
+   are current-scope and classified REQUIRED NOW.
+4. **Classification of all 36 migration files** and a coverage table for the 15 current
+   priorities: `docs/CURRENT-SCOPE.md`.
+5. **Documentation** updated so deferred functionality is never described as completed:
+   handover, readiness report, preflight checklist, reconciliation, owner blocker, acceptance
+   checklist and this log.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

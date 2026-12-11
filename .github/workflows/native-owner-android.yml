@@ -15,36 +15,36 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Install Android SDK
+      - name: Install Android 16 SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
       - name: Run PAYNEX Owner unit tests
         uses: gradle/gradle-build-action@v3
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.11.1"
           build-root-directory: android
           arguments: --no-daemon :ownerApp:testDebugUnitTest
-      - name: Build LocalProof and PAYNEX Owner debug APKs
+      - name: Build both apps and run Android lint
         uses: gradle/gradle-build-action@v3
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.11.1"
           build-root-directory: android
-          arguments: --no-daemon :app:assembleDebug :ownerApp:assembleDebug
+          arguments: --no-daemon :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug
       - name: Upload PAYNEX Owner APK
         uses: actions/upload-artifact@v4
         with:
-          name: paynex-native-owner-debug-apk
+          name: paynex-native-owner-debug-apk-api36
           path: android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk
           if-no-files-found: error
           retention-days: 14
       - name: Upload LocalProof APK
         uses: actions/upload-artifact@v4
         with:
-          name: paynex-localproof-debug-apk
+          name: paynex-localproof-debug-apk-api36
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

@@ -55,8 +55,13 @@ merchant API key is a secret it must not receive in chat.
 - Payment link create / list / disable from the merchant UI.
 - Orders, payment attempts, reconciliation, ledger view, webhooks and billing pages.
 
-The OxigenDev merchant currently has an active record (1 active API key, limited access granted, no UPI id)
-and a second `pending` record; decide which one is the production merchant before these tests.
+The OxigenDev merchant currently has two records. The canonical active record `2f7f7a91-c597-4bae-8956-f5c089a35cb4`
+holds 1 active API key, limited access, a UPI id, 2 transactions, 2 payment links, 3 LocalProof devices,
+10 observations and 2 open reconciliation cases. The duplicate `pending` record
+`84589f1c-ffc1-4a3a-8fab-10ba2c158e65` holds no API key, no transactions, no orders, no payment links and no
+devices: it has exactly three referencing rows. Merchant-session tests should be run against the canonical
+record only. The hard-delete impact assessment for the duplicate is in
+`OXIGENDEV-HARD-DELETE-IMPACT-REPORT.md`; **no deletion has been authorized or executed.**
 
 ## 4. Credential rotation approval
 
@@ -68,12 +73,13 @@ and a second `pending` record; decide which one is the production merchant befor
 
 | Item | Recommendation |
 | --- | --- |
+| PR #53 | **Open and unmerged.** It is the only place holding `docs/OWNER-ACTION-CHECKLIST.md`, `docs/SECURITY-REMEDIATION-PROPOSAL.md`, `docs/PROD-STAGING-DIFFERENCE-AND-RELEASE-PLAN.md` and `docs/PR-REVIEW-20261211.md`. Its base is `f34ce91c15`, two merges behind `main`, so it needs a rebase before any merge decision. Merging it is not authorized. |
 | PR #43, #39 | Close. Both conflict with `main` and are superseded by `docs/POST-RELEASE-VERIFICATION-20261210.md` and this report. |
 | PR #31 (draft) | Retain as draft until you decide whether a separate native owner Android app is in scope; it conflicts and adds a second app plus workflow. |
 | PR #16, #15 (draft) | Close. Their foundation is already on `main` via migrations `0018`–`0021`; they are 140 commits stale. |
 | PR #13, #12, #11, #10, #9, #7, #6 (drafts) | Review and close unless one is still wanted; all predate the current architecture. |
 | ₹2.02 bookkeeping | Two real ₹1.01 credits were never recorded. The production ledger currently has **zero** journals and **zero** entries, so nothing is inconsistent; decide whether to record them as an opening balance note or leave them as a historical exception. No financial record will be altered without your instruction. |
-| PR for this report | Open for your review; not merged. |
+| PR for this report | Merged as PR #50 (`2b0fe9e384`); PR #54 later refreshed the SHAs to `63e2cf6cee`. |
 
 ## 6. After the next authorized production release
 

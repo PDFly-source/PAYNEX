@@ -52,6 +52,47 @@ Both audit workflows call `npx wrangler@4.173.0`. The dependency is otherwise `w
 major or minor release cannot silently change `d1 execute` behaviour under a production-facing workflow. Bump
 the pin deliberately, with a staging run first.
 
+## Status after merge (11 December 2026)
+
+The guard described above is on `main`. PR #54 was squashed into `main` at
+`63e2cf6cee347548c37e1d8f556d94e285e65cb8`; before that, `main` was `2b0fe9e384` (PR #50).
+
+Verification was executed, not just read: both `q()` functions were extracted from the workflow files at the
+PR head and run against 15 statements each with `npx` stubbed.
+
+| Statement | Expected | Both workflows |
+| --- | --- | --- |
+| `SELECT 1` | allowed | allowed |
+| leading-whitespace lowercase `select …` | allowed | allowed |
+| `SELECT … WHERE id IN (SELECT …)` | allowed | allowed |
+| `SELECT 1;` | refused | refused |
+| `SELECT 1; DROP TABLE merchants` | refused | refused |
+| `WITH x AS (SELECT 1) DELETE FROM merchants` | refused | refused |
+| `WITH x AS (SELECT 1) SELECT * FROM x` | refused | refused |
+| `UPDATE merchants SET status='active'` | refused | refused |
+| `DELETE FROM merchants` | refused | refused |
+| `INSERT INTO audit_logs VALUES(1)` | refused | refused |
+| `PRAGMA table_info(merchants)` | refused | refused |
+| `DROP TABLE merchants` | refused | refused |
+| `ATTACH DATABASE 'x' AS y` | refused | refused |
+| `/*x*/ SELECT 1` | refused | refused |
+| `SELECT … WHERE action='delete'` (keyword in a literal) | refused | refused |
+
+`wrangler@4.173.0` resolves on the npm registry, so the pin is installable.
+
+**Deployment state is unaffected by this document's subject.** Production serves release commit `3ac39fe5`
+(run 48608712190), Cloudflare deployment `b00bbdef-ffd8-4601-895b-64cd5d187165`, created
+`2026-12-10T17:51:14Z`. Staging serves deployment `df0e0e0b-977d-488b-b9a8-369c733462bc`, created
+`2026-12-11T04:24:54Z`. PR #54 touched no deployable path, so neither environment changed.
+
+## Residual risk that PR #54 did not close
+
+The pin and the guard cover the two audit workflows only. `deploy-production.yml`, `deploy-staging.yml`,
+`deploy-v2-staging.yml` and `deploy-worker.yml` still call `npx wrangler d1 execute` with no version pin
+(43, 9, 14 and 21 call sites respectively). That is by design in PR #54's scope, but it means a wrangler
+minor release can still change `d1 execute` behaviour underneath a production-facing release workflow.
+Pinning those four files is a separate approved change, and it should be exercised on staging first.
+
 ## Follow-ups, in priority order
 
 1. Give the audit workflows their own Cloudflare credential limited to D1 read on `paynex-db`, instead of the

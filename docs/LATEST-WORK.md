@@ -2,6 +2,30 @@
 
 Canonical long-form log: `docs/PAYNEX-LATEST-WORK.md`. This file records the newest pass.
 
+## 11 December 2026 — PR #54 merged (read-only audit guard)
+
+`main` moved from `2b0fe9e384` to **`63e2cf6cee`** by squashing PR #54 (head `0e3879d80f`) on 11 December
+2026. The PR changed five files: the two operational audit workflows, `docs/OPS-READONLY-AUDIT.md` (new) and
+SHA corrections in `docs/HANDOVER.md` and this file. No product code, migration or dashboard asset changed.
+
+Verified before merge: mergeable clean; both audit workflows carry the identical `q()` guard (SELECT-only,
+no `;`, no mutation keyword) and `npx wrangler@4.173.0`; the guard was executed against 15 statements per
+workflow (SELECT and nested SELECT allowed; `;`, `SELECT 1; DROP`, `WITH … DELETE`, `WITH … SELECT`,
+`UPDATE`, `DELETE`, `INSERT`, `PRAGMA`, `DROP`, `ATTACH`, comment-prefixed and mutation-word cases refused);
+`wrangler@4.173.0` resolves on npm; CI green on the PR head.
+
+Verified after merge: `main` = `63e2cf6cee`; run 48723822157 Worker tests PASS and Android PASS (attempt 2,
+after a Maven 429 on attempt 1); run 48723822112 Pages PASS; run 48723822158 guarded production deploy
+SKIPPED. Production is still deployment `b00bbdef` (created `2026-12-10T17:51:14Z`, release commit
+`3ac39fe5`). Staging is still deployment `df0e0e0b` (created `2026-12-11T04:24:54Z`): the merge triggered no
+staging deploy because it touched no `worker/**` or `dashboard/**` path.
+
+PR #53 remains open and unmerged. Three documents requested for reconciliation
+(`OWNER-ACTION-CHECKLIST.md`, `SECURITY-REMEDIATION-PROPOSAL.md`, `PROD-STAGING-DIFFERENCE-AND-RELEASE-PLAN.md`)
+exist only inside that PR, so they are BLOCKED until it is merged or their content is re-authored.
+
+Canonical record: `docs/PAYNEX-LATEST-WORK.md`.
+
 ## 11 December 2026 — owner acceptance execution
 
 Baseline `main` `2b0fe9e384` after the approved merge of PRs #51, #52 and #50; production release `3ac39fe5` (run 48608712190) untouched and still serving traffic.

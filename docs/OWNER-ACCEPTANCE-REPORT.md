@@ -10,15 +10,30 @@ document or in any file in this repository.
 | Item | Value |
 | --- | --- |
 | Repository | https://github.com/PDFly-source/PAYNEX |
-| `main` at audit start | `f34ce91c15` (PR #49) |
-| Production release | `3ac39fe5`, run [48608712190](https://github.com/PDFly-source/PAYNEX/actions/runs/48608712190), SUCCESS |
+| `main` at audit start (historical baseline) | `f34ce91c15` (PR #49) |
+| `main` after PR #50–#52 | `2b0fe9e384` (PR #50 carrying #51 and #52) |
+| `main` after PR #54 (current) | `63e2cf6cee347548c37e1d8f556d94e285e65cb8` |
+| Production release commit | `3ac39fe5`, run [48608712190](https://github.com/PDFly-source/PAYNEX/actions/runs/48608712190), SUCCESS |
+| Production Cloudflare deployment | `b00bbdef-ffd8-4601-895b-64cd5d187165`, created `2026-12-10T17:51:14Z` |
+| Staging Cloudflare deployment | `df0e0e0b-977d-488b-b9a8-369c733462bc`, created `2026-12-11T04:24:54Z` |
 | Production Worker | `https://paynex-api.sbn50088.workers.dev` |
 | Staging Worker | `https://paynex-api-v2-staging.sbn50088.workers.dev` |
 | Audit date | 2026-12-11 |
 
-Production was **not** redeployed or migrated in this pass. The production Worker still serves `3ac39fe5`
-code, so repository-only changes that landed after that commit (for example PR #22) are on staging but not
-yet in production.
+Production was **not** redeployed or migrated in this pass, and PR #54 did not change it either: the
+guarded production workflow was skipped and the Cloudflare deployment is still `b00bbdef` from
+`2026-12-10T17:51:14Z`. The production Worker still serves `3ac39fe5` code, so repository-only changes that
+landed after that commit (for example PR #22) are on staging but not yet in production. PR #54 touched only
+workflow and documentation files, so it triggered no staging deploy either; staging is still `df0e0e0b`.
+
+### Status legend used in this report
+
+| Status | Meaning |
+| --- | --- |
+| **PASS** | Executed in this pass and the observed result matched the expectation. |
+| **FAIL** | Executed and the result did not match. No product-code FAIL was found; the only FAIL was the first post-merge Android CI attempt, which failed on an upstream registry rate limit and passed on rerun. |
+| **BLOCKED** | Cannot be executed by the agent at all: needs the owner's device, the owner's merchant session, a real payment, an explicit authorization, or a merge decision. |
+| **NOT TESTED** | In scope, not attempted in this pass, and not blocked by the owner. Treat as unknown, never as passing. |
 
 ## 1. Admin secret and authentication
 
@@ -181,7 +196,11 @@ return 0 violations now, and the immutability triggers exist (`worker/migrations
 | Worker syntax checks | PASS | `node --check` on index/auth/localproof/personal-sweep/personal-checkout |
 | Dashboard page validation | PASS | `node scripts/validate-pages.mjs`, 5 pages |
 | Migration idempotency | PASS | local D1: `0031`, `0033`, `0033` re-applied, exit 0 each |
-| Main CI after last merge | PASS | run 48615588342: worker-tests and android-debug-apk success |
+| Main CI after PR #54 merge | PASS (after rerun) | run 48723822157 on `63e2cf6cee`: Worker test job PASS; Android job FAILED on attempt 1 with Maven Central HTTP 429 and PASSED on attempt 2. Upstream registry rate limit, not a code failure. |
+| Pages build after PR #54 merge | PASS | run 48723822112 |
+| Guarded production deploy after PR #54 merge | SKIPPED (expected) | run 48723822158: no `DEPLOY-PRODUCTION` authorization present |
+| Audit-workflow SQL guard | PASS | both `q()` guards extracted from the PR head and executed against 15 statements each; 15/15 expected outcomes, identical in both workflows |
+| Main CI after last merge (pre-#54) | PASS | run 48615588342: worker-tests and android-debug-apk success |
 | Defects found in product code | none | The only failure in this pass was a bad column name in the agent's own audit query, fixed in the ops workflow |
 
 ## 10. Production vs staging distinction
@@ -194,7 +213,13 @@ return 0 violations now, and the immutability triggers exist (`worker/migrations
 ## 11. Verdict
 
 Automated and safely delegable owner acceptance work is **complete**. Overall owner acceptance is
-**INCOMPLETE**, not PASS, because these mandatory owner-only tests remain: a real low-value payment with
-independent receipt verification, the physical-device LocalProof run, any interactive merchant-session
-journey, credential rotation approval, and the open-PR / ₹2.02 decisions. See
-`docs/OWNER-ACCEPTANCE-REMAINING.md`.
+**INCOMPLETE**, not PASS, and this report does not claim otherwise.
+
+| Bucket | Count | Items |
+| --- | --- | --- |
+| PASS | all automated sections | Admin auth, read-only admin views, staging checkout behaviour, production ledger/reconciliation reads, sweep/cron, LocalProof worker boundary, secret hygiene, CORS, regression suites, PR #54 guard |
+| FAIL | 0 product-code failures | One transient CI failure (Android, Maven 429) that passed on rerun |
+| BLOCKED (owner) | 5 | Real low-value payment with independent receipt verification; physical-device LocalProof run on the current APK; interactive merchant-session journeys; credential rotation approval; open-PR and ₹2.02 bookkeeping decisions |
+| NOT TESTED | see remaining list | Any journey that requires a live merchant session, and the post-release production dashboard checks that only apply after the next authorized release |
+
+Owner-only detail and the exact checklists live in `docs/OWNER-ACCEPTANCE-REMAINING.md`.

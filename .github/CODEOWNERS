@@ -1,0 +1,6 @@
+# PAYNEX ownership.
+#
+# This file documents who owns every path. With required approving reviews set to 0 it
+# does not block a merge; it takes effect the moment a review count above 0 is configured
+# on the main branch protection rule.
+* @PDFly-source

@@ -67,23 +67,23 @@ jobs:
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0036_csp_reports.sql
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0036_csp_reports.sql
           npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT id,effective_directive,document_path FROM csp_reports LIMIT 0"
-      - name: Validate production migrations 0033-0036 locally (idempotent)
+      - name: Validate production migrations 0033-0037 locally (idempotent)
         run: |
           set -euo pipefail
           # Local D1 only: no remote flag appears in this step, so no environment is touched.
           # 0004 creates the rate_limits table that 0034 indexes.
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0004_api_rate_limits.sql
-          for migration in 0033_personal_sweep 0034_rate_limit_prune 0035_admin_sessions 0036_csp_reports; do
+          for migration in 0033_personal_sweep 0034_rate_limit_prune 0035_admin_sessions 0036_csp_reports 0037_native_owner_sessions; do
             npx wrangler@4.173.0 d1 execute paynex-db --local --file="./migrations/${migration}.sql"
             # Every production migration must be additive: a second application is a no-op.
             npx wrangler@4.173.0 d1 execute paynex-db --local --file="./migrations/${migration}.sql"
           done
-          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders','admin_sessions','csp_reports') ORDER BY name" --json | tee /tmp/paynex-migration-tables.json
-          for table in personal_sweep_runs personal_sweep_reminders admin_sessions csp_reports; do
+          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders','admin_sessions','csp_reports','native_owner_sessions','native_owner_google_nonces') ORDER BY name" --json | tee /tmp/paynex-migration-tables.json
+          for table in personal_sweep_runs personal_sweep_reminders admin_sessions csp_reports native_owner_sessions native_owner_google_nonces; do
             grep -q "\"${table}\"" /tmp/paynex-migration-tables.json || { echo "::error::missing table ${table}"; exit 1; }
           done
-          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_rate_limits_window_started_at','idx_admin_sessions_nonce','idx_admin_sessions_active','idx_personal_sweep_runs_merchant','idx_personal_sweep_reminders_open','idx_csp_reports_received_at','idx_csp_reports_directive') ORDER BY name" --json | tee /tmp/paynex-migration-indexes.json
-          for index in idx_rate_limits_window_started_at idx_admin_sessions_nonce idx_admin_sessions_active idx_personal_sweep_runs_merchant idx_personal_sweep_reminders_open idx_csp_reports_received_at idx_csp_reports_directive; do
+          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_rate_limits_window_started_at','idx_admin_sessions_nonce','idx_admin_sessions_active','idx_personal_sweep_runs_merchant','idx_personal_sweep_reminders_open','idx_csp_reports_received_at','idx_csp_reports_directive','idx_native_owner_sessions_active','idx_native_owner_sessions_owner','idx_native_owner_google_nonces_expiry') ORDER BY name" --json | tee /tmp/paynex-migration-indexes.json
+          for index in idx_rate_limits_window_started_at idx_admin_sessions_nonce idx_admin_sessions_active idx_personal_sweep_runs_merchant idx_personal_sweep_reminders_open idx_csp_reports_received_at idx_csp_reports_directive idx_native_owner_sessions_active idx_native_owner_sessions_owner idx_native_owner_google_nonces_expiry; do
             grep -q "\"${index}\"" /tmp/paynex-migration-indexes.json || { echo "::error::missing index ${index}"; exit 1; }
           done
           npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM pragma_table_info('admin_sessions')" --json | tee /tmp/paynex-admin-sessions-columns.json

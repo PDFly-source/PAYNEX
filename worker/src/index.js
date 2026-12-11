@@ -16,6 +16,7 @@ import { handlePublicCheckoutRequest } from "./personal-checkout.js";
 import { handlePersonalSweepRequest, runPersonalSweep } from "./personal-sweep.js";
 import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
 import { applySecurityHeaders } from "./security-headers.js";
+import { handleCspReportRequest, pruneCspReports } from "./csp-reports.js";
 import { pruneRateLimits } from "./rate-limits.js";
 import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
@@ -620,6 +621,8 @@ export default {
         });
       }
     }
+    const cspReportResponse = await handleCspReportRequest(request, env);
+    if (cspReportResponse) return cspReportResponse;
     if (url.pathname.startsWith("/api/v1/personal/public/")) {
       const publicCheckoutResponse = await handlePublicCheckoutRequest(request, env, origin, json);
       if (publicCheckoutResponse) return publicCheckoutResponse;
@@ -2388,7 +2391,7 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env),runLedgerRepair(env),runPersonalSweep(env),pruneRateLimits(env)];
+    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env),runLedgerRepair(env),runPersonalSweep(env),pruneRateLimits(env),pruneCspReports(env)];
     if(controller.cron==="0 2 1 * *"){
       const now=new Date();
       const firstThisMonth=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));

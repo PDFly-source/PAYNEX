@@ -8,6 +8,14 @@ import android.os.Bundle
 import android.view.Gravity
 import android.widget.*
 import org.json.JSONObject
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.CustomCredential
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import kotlin.concurrent.thread
@@ -18,24 +26,127 @@ class MainActivity : Activity() {
  private lateinit var root:LinearLayout; private lateinit var content:LinearLayout
  private lateinit var base:EditText; private lateinit var key:EditText; private lateinit var upi:EditText
  private var current="Overview"; private var summary=JSONObject(); private var upiProfile=JSONObject()
+ private val ownerSessionStore by lazy { NativeOwnerSessionStore(this) }
+ @Volatile private var ownerAccessToken = ""
+ @Volatile private var ownerEmail = ""
+ @Volatile private var ownerAuthMethod = ""
+ private var googleClientId = ""
  private val bg=Color.rgb(7,15,30); private val panel=Color.rgb(17,31,53); private val fg=Color.rgb(238,245,255); private val muted=Color.rgb(151,170,194); private val lime=Color.rgb(184,244,119)
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);login()}
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);if(ownerSessionStore.refreshToken().isNotBlank())restoreOwnerSession()else login()}
  private fun d(v:Int)=(v*resources.displayMetrics.density).toInt()
  private fun txt(s:String,size:Float=14f,color:Int=fg,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);if(bold)setTypeface(null,android.graphics.Typeface.BOLD)}
  private fun btn(s:String,run:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setTextColor(bg);backgroundTintList=android.content.res.ColorStateList.valueOf(lime);setOnClickListener{run()}}
  private fun input(h:String,v:String="",secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);setSingleLine(true);setTextColor(fg);setHintTextColor(muted);setPadding(d(13),d(12),d(13),d(12));if(secret)inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
  private fun login(){
-  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(24),d(36),d(24),d(24));setBackgroundColor(bg)}
-  root.addView(txt("PAYNEX",32f,lime,true));root.addView(txt("ALL-IN-ONE • OWNER WORKSPACE",11f,muted,true))
-  root.addView(Space(this).apply{minimumHeight=d(45)})
-  root.addView(txt("Connect your PAYNEX workspace",23f,fg,true))
-  root.addView(txt("Merchant API keys provide merchant-scoped tools. Admin and cross-merchant actions require the secure PAYNEX owner/admin session.",13f,muted))
+  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(24),d(30),d(24),d(24));setBackgroundColor(bg)}
+  root.addView(txt("PAYNEX",32f,lime,true))
+  root.addView(txt("ALL-IN-ONE • OWNER CONTROL CENTER",11f,muted,true))
+  root.addView(Space(this).apply{minimumHeight=d(24)})
+  root.addView(txt("Secure Owner sign-in",24f,fg,true))
+  root.addView(txt("Choose native Google Auth or Admin Key Auth. Merchant API keys are separate and cannot unlock Owner or Admin controls.",13f,muted))
   base=input("PAYNEX Worker HTTPS URL",prefs.getString("base",defaultBase)!!)
-  key=input("Active API key",SecureStore.decrypt(prefs.getString("key_enc","")),true)
-  upi=input("Receiving UPI ID",prefs.getString("upi_id","kr69@ptyes")!!)
-  root.addView(base);root.addView(key);root.addView(upi);root.addView(btn("Connect securely"){connect()})
-  root.addView(txt("API keys are encrypted locally with Android Keystore. Never share a live key.",11f,muted))
+  val adminKey=input("PAYNEX Admin Key (64 hexadecimal characters)",secret=true)
+  root.addView(base)
+  root.addView(adminKey)
+  root.addView(btn("Sign in with Admin Key"){
+   val candidate=adminKey.text.toString().trim()
+   if(!candidate.matches(Regex("^[0-9a-fA-F]{64}$"))){toast("Enter the provisioned 64-character Admin Key");return@btn}
+   val worker=base.text.toString().trim()
+   OwnerCore.validateHttpsBase(worker)?.let{toast(it);return@btn}
+   thread{
+    try{
+     val result=PaynexApi.publicRequest(worker,"/api/native/owner/admin-key-login","POST",JSONObject().put("key",candidate))
+     runOnUiThread{adminKey.text.clear();prefs.edit().putString("base",worker).apply();acceptOwnerSession(result)}
+    }catch(e:Exception){runOnUiThread{adminKey.text.clear();toast(e.message?:"Admin Key sign-in failed")}}
+   }
+  })
+  val google=btn("Continue with Google"){nativeGoogleSignIn()}
+  google.isEnabled=false
+  root.addView(google)
+  thread{
+   try{
+    val config=PaynexApi.publicRequest(base.text.toString().trim().ifBlank{defaultBase},"/api/config")
+    googleClientId=config.optString("native_google_client_id","")
+    runOnUiThread{
+     google.isEnabled=googleClientId.isNotBlank()
+     if(!google.isEnabled)google.text="Google Auth not configured on Worker"
+    }
+   }catch(_:Exception){runOnUiThread{google.text="Google Auth configuration unavailable"}}
+  }
+  root.addView(Space(this).apply{minimumHeight=d(18)})
+  root.addView(txt("MERCHANT WORKSPACE",12f,lime,true))
+  root.addView(txt("Connect a merchant-scoped API key only for your merchant tools and LocalProof. It never grants global Owner access.",12f,muted))
+  key=input("Merchant API key",SecureStore.decrypt(prefs.getString("key_enc","")),true)
+  upi=input("Receiving UPI ID",prefs.getString("upi_id","")!!)
+  root.addView(key);root.addView(upi)
+  root.addView(btn("Connect Merchant Workspace"){connect()})
+  root.addView(txt("Admin keys are never saved in the APK or local preferences. Session refresh credentials are encrypted using Android Keystore.",11f,muted))
   setContentView(root)
+ }
+ private fun nativeGoogleSignIn(){
+  if(googleClientId.isBlank()){toast("Native Google Auth is not configured");return}
+  lifecycleScope.launch{
+   try{
+    val option=GetGoogleIdOption.Builder()
+     .setServerClientId(googleClientId)
+     .setFilterByAuthorizedAccounts(false)
+     .setAutoSelectEnabled(false)
+     .build()
+    val request=GetCredentialRequest.Builder().addCredentialOption(option).build()
+    val result=CredentialManager.create(this@MainActivity).getCredential(this@MainActivity,request)
+    val credential=result.credential
+    if(credential is CustomCredential && credential.type==GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL){
+     val token=GoogleIdTokenCredential.createFrom(credential.data).idToken
+     thread{
+      try{
+       val session=PaynexApi.publicRequest(base.text.toString().trim().ifBlank{defaultBase},"/api/native/owner/google-login","POST",JSONObject().put("id_token",token))
+       runOnUiThread{acceptOwnerSession(session)}
+      }catch(e:Exception){runOnUiThread{toast(e.message?:"Google sign-in exchange failed")}}
+     }
+    }else toast("Unsupported Google credential")
+   }catch(e:GetCredentialException){toast("Google sign-in cancelled or unavailable: "+(e.message?:"credential error"))}
+   catch(e:Exception){toast(e.message?:"Google sign-in failed")}
+  }
+ }
+ private fun acceptOwnerSession(session:JSONObject){
+  val access=session.optString("access_token","")
+  val refresh=session.optString("refresh_token","")
+  if(access.isBlank()||refresh.isBlank()){toast("PAYNEX did not issue a valid Owner session");return}
+  ownerAccessToken=access
+  ownerEmail=session.optString("owner_email","")
+  ownerAuthMethod=session.optString("auth_method","")
+  ownerSessionStore.saveRefreshToken(refresh)
+  prefs.edit().putString("base",base.text.toString().trim().ifBlank{defaultBase}).apply()
+  current="Overview"
+  toast("Secure PAYNEX Owner session established")
+  loadOwnerSummary()
+ }
+ private fun restoreOwnerSession(){
+  val refresh=ownerSessionStore.refreshToken()
+  if(refresh.isBlank()){login();return}
+  val worker=prefs.getString("base",defaultBase)!!
+  thread{
+   try{
+    val session=PaynexApi.publicRequest(worker,"/api/native/owner/refresh","POST",JSONObject().put("refresh_token",refresh))
+    runOnUiThread{
+     ownerAccessToken=session.optString("access_token","")
+     ownerEmail=session.optString("owner_email","")
+     ownerAuthMethod=session.optString("auth_method","")
+     val next=session.optString("refresh_token","")
+     if(next.isBlank()){ownerSessionStore.clear();login()}else{ownerSessionStore.saveRefreshToken(next);loadOwnerSummary()}
+    }
+   }catch(e:Exception){runOnUiThread{ownerSessionStore.clear();ownerAccessToken="";toast("Owner session expired. Sign in again.");login()}}
+  }
+ }
+ private fun loadOwnerSummary(){
+  workspace()
+  content.removeAllViews()
+  content.addView(txt("OWNER SESSION ACTIVE",12f,lime,true))
+  content.addView(txt(ownerEmail.ifBlank{"PAYNEX Owner"}+" • "+ownerAuthMethod,13f,muted))
+  card("SECURE SESSION","PAYNEX native session • short-lived access token • rotating refresh token")
+  action("Open Admin Control Center","Global merchant, security and audit operations"){current="Admin";render()}
+  action("Open Merchant Workspace","Connect your merchant API key separately"){current="Merchant";render()}
+  action("Open LocalProof","Requires a merchant workspace connection"){current="LocalProof";render()}
  }
  private fun connect(){
   val b=base.text.toString().trim();val k=key.text.toString().trim()
@@ -45,7 +156,7 @@ class MainActivity : Activity() {
   thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
  }
  private fun workspace(){
-  if(OwnerCore.sessionState(prefs.getLong("auth_at",0L),System.currentTimeMillis())!=SessionState.ACTIVE){
+  if(ownerAccessToken.isBlank() && OwnerCore.sessionState(prefs.getLong("auth_at",0L),System.currentTimeMillis())!=SessionState.ACTIVE){
    prefs.edit().remove("key_enc").remove("auth_at").apply()
    toast("Local merchant session expired. Reconnect to continue.")
    login();return
@@ -70,9 +181,10 @@ class MainActivity : Activity() {
    "API Keys"->keys()
    "LocalProof"->{card("LOCALPROOF","Consent-based device observation, encrypted queue and diagnostics.");action("Open LocalProof console","Runs inside this PAYNEX app. No companion APK required."){openLocalProof()}}
    "Refunds"->{card("REFUND CONTROL","Submit refund requests for verified transactions. Approval is not a money movement; settlement requires an authorised provider result.");load("/api/v1/refunds")}
-   "Reconcile"->{card("RECONCILIATION","Global reconciliation cases require the secure owner/admin session. UTR or screenshot alone is not bank confirmation.");action("Owner session required","Merchant API key cannot access global reconciliation"){login()}}
-   "Sign out"->{card("SIGN OUT","Clears the locally encrypted API key and returns to secure sign-in.");action("Sign out of this device","Clear the local session now"){prefs.edit().remove("key_enc").remove("auth_at").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()}}
-   "Merchants","Admin"->{card("OWNER SESSION REQUIRED","A merchant API key cannot access admin or cross-merchant records. Use PAYNEX secure owner/admin authentication.");action("Reconnect","Return to secure sign-in"){login()}}
+   "Reconcile"->{if(ownerAccessToken.isBlank()){card("OWNER SESSION REQUIRED","Sign in with native Google Auth or Admin Key Auth.");action("Sign in",""){login()}}else{card("RECONCILIATION","Global reconciliation requires server-authorized Owner scope. UTR or screenshot alone is not bank confirmation.");action("Verify Owner session","Check current native session"){loadOwner("/api/admin/session")}}}
+   "Sign out"->{card("SIGN OUT","Revokes the PAYNEX Owner session and clears this device's encrypted refresh token.");action("Sign out of this device","Revoke session and clear local credentials"){signOut()}}
+   "Merchants","Admin"->{if(ownerAccessToken.isBlank()){card("OWNER SESSION REQUIRED","Merchant API keys cannot access global administration.");action("Sign in",""){login()}}else{card("OWNER CONTROL CENTER",ownerEmail+" • "+ownerAuthMethod);action("Verify server session","Bearer session check"){loadOwner("/api/admin/session")};action("Open active admin sessions","Review and revoke sessions"){loadOwner("/api/admin/sessions")};action("Merchant administration","Global access is server-scoped"){loadOwner("/api/admin/merchants")}}}
+   "Merchant"->{card("MERCHANT WORKSPACE","Merchant API key is isolated from Owner/Admin access.");action("Connect merchant tools","Use the merchant connection form"){login()}}
   }
  }
  private fun openLocalProof(){
@@ -108,6 +220,16 @@ class MainActivity : Activity() {
  private fun qr(value:String,displayUpi:String){try{val m=MultiFormatWriter().encode(value,BarcodeFormat.QR_CODE,d(240),d(240));val bmp=Bitmap.createBitmap(m.width,m.height,Bitmap.Config.ARGB_8888);for(x in 0 until m.width)for(y in 0 until m.height)bmp.setPixel(x,y,if(m[x,y])Color.BLACK else Color.WHITE);content.addView(ImageView(this).apply{setImageBitmap(bmp);setPadding(d(10),d(10),d(10),d(10));setBackgroundColor(Color.WHITE)},LinearLayout.LayoutParams(d(260),d(260)));content.addView(txt("UPI ID: "+displayUpi+" • "+upiProfile.optString("account_type","personal")+" • "+(if(upiProfile.optBoolean("public_collection_eligible"))"ownership approved" else "private testing only")+" • Pending until independently verified",12f,muted))}catch(e:Exception){toast("QR error: "+e.message)}}
  private fun load(path:String){val wait=txt("Loading…",12f,muted);content.addView(wait);thread{try{val out=PaynexApi.request(baseUrl(),path,key=apiKey());runOnUiThread{content.removeView(wait);content.addView(txt(out.toString(2),12f,fg))}}catch(e:Exception){runOnUiThread{content.removeView(wait);card("UNAVAILABLE",e.message?:"Endpoint not available")}}}}
  private fun keys(){card("API KEY SECURITY","New keys are shown once. Existing plaintext keys cannot be recovered.");val l=input("Key label");content.addView(l);content.addView(btn("Create API key"){thread{try{val o=PaynexApi.request(baseUrl(),"/api/v1/api-keys","POST",apiKey(),JSONObject().put("label",l.text.toString().ifBlank{"Native Owner App"}));runOnUiThread{card("COPY AND STORE THIS KEY NOW",o.toString(2))}}catch(e:Exception){runOnUiThread{toast(e.message?:"Key creation failed")}}}});action("List and revoke keys","Key metadata and revocation"){load("/api/v1/api-keys")};action("Sandbox keys","Limited-access pn_test_ keys"){load("/api/v1/limited/api-keys")}}
+ private fun loadOwner(path:String){
+  val wait=txt("Loading secure Owner data…",12f,muted);content.addView(wait)
+  thread{try{val out=PaynexApi.ownerRequest(baseUrl(),path,token=ownerAccessToken);runOnUiThread{content.removeView(wait);content.addView(txt(out.toString(2),12f,fg))}}catch(e:Exception){runOnUiThread{content.removeView(wait);card("OWNER REQUEST FAILED",e.message?:"Not authorised")}}}
+ }
+ private fun signOut(){
+  val refresh=ownerSessionStore.refreshToken()
+  if(refresh.isNotBlank())thread{try{PaynexApi.publicRequest(baseUrl(),"/api/native/owner/logout","POST",JSONObject().put("refresh_token",refresh))}catch(_:Exception){}}
+  ownerSessionStore.clear();ownerAccessToken="";ownerEmail="";ownerAuthMethod=""
+  prefs.edit().remove("auth_at").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()
+ }
  private fun baseUrl()=prefs.getString("base",defaultBase)!!
  private fun apiKey()=SecureStore.decrypt(prefs.getString("key_enc",""))
  private fun money(v:Long)=OwnerCore.formatMinor(v)

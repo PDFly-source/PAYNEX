@@ -13,6 +13,7 @@ export const BASE_HEADERS = {
   "referrer-policy": "strict-origin-when-cross-origin",
   "x-frame-options": "DENY",
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "reporting-endpoints": 'csp="/api/csp-report"',
 };
 
 export const CSP_ENFORCE = "frame-ancestors 'none'";
@@ -28,6 +29,8 @@ export const CSP_REPORT_ONLY = [
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
+  "report-uri /api/csp-report",
+  "report-to csp",
 ].join("; ");
 
 const isHtml = (contentType) => String(contentType || "").toLowerCase().includes("text/html");

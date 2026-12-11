@@ -2,7 +2,9 @@ name: PAYNEX worker tests
 
 on:
   pull_request:
-    branches: [main, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
+    # chore/staging-migration-tracking-20261211 is here so a PR stacked on that branch
+    # still gets CI; remove it once PR #59 is merged.
+    branches: [main, chore/staging-migration-tracking-20261211, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
   push:
     branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
 
@@ -47,6 +49,14 @@ jobs:
           npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT token, max_uses, uses FROM personal_collection_checkout_links LIMIT 0"
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0032_public_checkout_links.sql
           npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT token FROM personal_collection_checkout_links LIMIT 0"
+      - name: Validate CSP report migration locally
+        run: |
+          npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0004_api_rate_limits.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0034_rate_limit_prune.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0035_admin_sessions.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0036_csp_reports.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0036_csp_reports.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT id,effective_directive,document_path FROM csp_reports LIMIT 0"
       - name: Run worker tests
         run: npm test
 

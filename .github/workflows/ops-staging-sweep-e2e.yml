@@ -54,12 +54,12 @@ jobs:
           INSERT OR REPLACE INTO personal_collection_checkout_links (id,merchant_id,token,label,base_amount_minor,customer_ref,note,enabled,max_uses,uses,expires_at)
           VALUES ('fixture-link-expired','fixture-sweep-merchant','fixture-checkout-token-expired',  'Fixture expired',12000,'FIXTURE-CUST','fixture note',1,3,0,datetime('now','-1 hour'));
           SQL
-          npx wrangler d1 execute paynex-v2-staging --remote --env staging --file=/tmp/seed.sql --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=/tmp/seed.sql --json
 
       - name: Pre-sweep read-only state
         run: |
           set -euo pipefail
-          q() { echo "### $2"; npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q() { echo "### $2"; npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
           q "SELECT COUNT(*) AS runs FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant'" "runs before sweep"
           q "SELECT status, COUNT(*) AS n FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant' GROUP BY status" "order states before sweep"
 
@@ -69,7 +69,7 @@ jobs:
       - name: Post-sweep read-only state
         run: |
           set -euo pipefail
-          q() { echo "### $2"; npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q() { echo "### $2"; npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
           q "SELECT trigger,status,expired_orders,pending_orders,unmatched_credits,reminders_created,started_at,finished_at,error FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant' ORDER BY started_at ASC" "fixture sweep runs"
           q "SELECT status, COUNT(*) AS n FROM personal_collection_orders WHERE merchant_id='fixture-sweep-merchant' GROUP BY status" "order states after sweep"
           q "SELECT kind, dedupe_key FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant'" "reminders after sweep"
@@ -79,10 +79,10 @@ jobs:
       - name: Reminder dedupe proof (second sweep, same UTC day)
         run: |
           set -euo pipefail
-          npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "UPDATE personal_collection_profiles SET last_sweep_at=datetime('now','-2 hours') WHERE merchant_id='fixture-sweep-merchant'" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "UPDATE personal_collection_profiles SET last_sweep_at=datetime('now','-2 hours') WHERE merchant_id='fixture-sweep-merchant'" --json
           echo "lane backdated to force a second sweep; waiting for cron"
           sleep 120
-          q() { echo "### $2"; npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q() { echo "### $2"; npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
           q "SELECT COUNT(*) AS runs, SUM(reminders_created) AS reminders_created FROM personal_sweep_runs WHERE merchant_id='fixture-sweep-merchant'" "runs and reminders created across sweeps"
           q "SELECT COUNT(*) AS reminders FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant'" "reminder rows after second sweep"
           q "SELECT COUNT(*) AS duplicate_keys FROM (SELECT dedupe_key FROM personal_sweep_reminders WHERE merchant_id='fixture-sweep-merchant' GROUP BY dedupe_key HAVING COUNT(*)>1)" "duplicate dedupe keys (must be 0)"
@@ -136,5 +136,5 @@ jobs:
           DELETE FROM audit_logs WHERE merchant_id='fixture-sweep-merchant';
           DELETE FROM merchants WHERE id='fixture-sweep-merchant';
           SQL
-          npx wrangler d1 execute paynex-v2-staging --remote --env staging --file=/tmp/cleanup.sql --json
-          npx wrangler d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS fixture_rows FROM merchants WHERE id='fixture-sweep-merchant'" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=/tmp/cleanup.sql --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS fixture_rows FROM merchants WHERE id='fixture-sweep-merchant'" --json

@@ -41,72 +41,72 @@ jobs:
           echo "Database: paynex-v2-staging"
           echo "Production Worker and production D1 are not targeted."
       - name: Apply additive V2 foundation migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0018_pay-nex-10-system-foundation.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0018_pay-nex-10-system-foundation.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply Direct UPI ownership gate only if missing
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_ownership_verified'" --json --env staging)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_ownership_verified'" --json --env staging)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
             echo "upi_ownership_verified already exists; skipping."
           else
-            npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0019_direct_upi_ownership_gate.sql --env staging
+            npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0019_direct_upi_ownership_gate.sql --env staging
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply immutable double-entry ledger migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0020_v2_double_entry_ledger.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0020_v2_double_entry_ledger.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply reconciliation replay protection migration
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='index' AND name IN ('idx_reconciliation_matched_ref_once','idx_reconciliation_matched_transaction_once')" --json --env staging)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='index' AND name IN ('idx_reconciliation_matched_ref_once','idx_reconciliation_matched_transaction_once')" --json --env staging)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2'; then
             echo "Reconciliation replay-protection indexes already exist; skipping."
           else
-            duplicates="$(npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS duplicate_groups FROM (SELECT merchant_id, external_reference FROM reconciliation_items WHERE item_status='matched' AND external_reference IS NOT NULL AND external_reference<>'' GROUP BY merchant_id, external_reference HAVING COUNT(*)>1 UNION ALL SELECT merchant_id, transaction_id FROM reconciliation_items WHERE item_status='matched' AND transaction_id IS NOT NULL GROUP BY merchant_id, transaction_id HAVING COUNT(*)>1)" --json --env staging)"
+            duplicates="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS duplicate_groups FROM (SELECT merchant_id, external_reference FROM reconciliation_items WHERE item_status='matched' AND external_reference IS NOT NULL AND external_reference<>'' GROUP BY merchant_id, external_reference HAVING COUNT(*)>1 UNION ALL SELECT merchant_id, transaction_id FROM reconciliation_items WHERE item_status='matched' AND transaction_id IS NOT NULL GROUP BY merchant_id, transaction_id HAVING COUNT(*)>1)" --json --env staging)"
             if ! printf '%s' "$duplicates" | grep -Eq '"duplicate_groups"[[:space:]]*:[[:space:]]*0'; then
               echo "::error::Existing matched reconciliation duplicates need manual review; refusing to create uniqueness constraints."
               exit 1
             fi
-            npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0021_reconciliation_replay_protection.sql --env staging
+            npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0021_reconciliation_replay_protection.sql --env staging
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply merchant attestation separation migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0022_merchant_attestation_separation.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0022_merchant_attestation_separation.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply limited merchant dashboard access migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0023_merchant_limited_dashboard_access.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0023_merchant_limited_dashboard_access.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply limited merchant workspace and sandbox migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0024_merchant_limited_workspace_sandbox.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0024_merchant_limited_workspace_sandbox.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply mode-aware merchant onboarding migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0025_merchant_mode_aware_onboarding.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0025_merchant_mode_aware_onboarding.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply encrypted private KYC document migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0026_private_kyc_documents.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0026_private_kyc_documents.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Backfill legacy merchant Mode A/B/C onboarding profiles
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0027_backfill_merchant_mode_onboarding.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0027_backfill_merchant_mode_onboarding.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply isolated sandbox API key migration
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0030_limited_sandbox_api_keys.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0030_limited_sandbox_api_keys.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy staging Worker only
-        run: npx wrangler deploy --env staging
+        run: npx wrangler@4.173.0 deploy --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Smoke-test deployed staging Worker

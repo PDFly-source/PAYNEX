@@ -32,8 +32,10 @@ The current Native Owner module is a merchant-scoped operations client, not yet 
 ## Native Owner validation status
 
 - Both Android modules declare compileSdk 36 and targetSdk 36; CI now installs Android 16 platform/build-tools.
-- API 36 CI run: https://github.com/PDFly-source/PAYNEX/actions/runs/48841008562. An in-progress run is not a pass.
-- Earlier validated run 48828808698 covered Owner unit tests and both debug APK builds on the prior toolchain; it did not establish API 36 compatibility.
+- Latest API 36 CI run 48843573186 on commit `e513ef2`: PASS. Owner and LocalProof debug APK artifacts were uploaded successfully.
+- Latest Worker tests run 48843573071: PASS (Worker test job and shared LocalProof debug APK job).
+- Latest GitHub Pages workflow run 48843573213: PASS.
+- CI evidence proves API 36 compilation, configured unit tests, lint and debug artifacts; it does not prove signed-release readiness, physical-device QA, privileged native authentication, accessibility or owner acceptance.
 - TalkBack/accessibility, owner acceptance, signed release and complete web-portal parity are not yet verified.
 - See docs/NATIVE-OWNER-ANDROID-STATUS.md, docs/DEVICE-QA-CHECKLIST.md and docs/PR31-REVIEW-REPORT.md for evidence and remaining acceptance gates.
 

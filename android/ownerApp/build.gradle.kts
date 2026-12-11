@@ -9,17 +9,30 @@ android {
         applicationId = "com.paynex.owner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+
+    // Compile LocalProof into the Owner application. This produces one APK and one
+    // applicationId while preserving the LocalProof package namespace and resources.
+    sourceSets {
+        getByName("main") {
+            java.srcDir("../app/src/main/java")
+            res.srcDir("../app/src/main/res")
+        }
+        getByName("test") {
+            java.srcDir("../app/src/test/java")
+        }
+    }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
 }

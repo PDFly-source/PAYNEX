@@ -22,18 +22,28 @@ jobs:
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-      - name: Run PAYNEX Owner unit tests
-        uses: gradle/gradle-build-action@v3
+      - name: Set up Gradle with dependency cache
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-          build-root-directory: android
-          arguments: --no-daemon :ownerApp:testDebugUnitTest
-      - name: Build both apps and run Android lint
-        uses: gradle/gradle-build-action@v3
-        with:
-          gradle-version: "8.11.1"
-          build-root-directory: android
-          arguments: --no-daemon --continue :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug
+      - name: Run PAYNEX Owner unit tests (retry transient repository throttling)
+        working-directory: android
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon :ownerApp:testDebugUnitTest; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then echo "Gradle test attempt $attempt failed; waiting before retry (Maven Central may be throttling requests)."; sleep $((attempt * 30)); fi
+          done
+          exit 1
+      - name: Build both apps and run Android lint (retry transient repository throttling)
+        working-directory: android
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon --continue :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then echo "Gradle build/lint attempt $attempt failed; waiting before retry."; sleep $((attempt * 30)); fi
+          done
+          exit 1
       - name: Upload PAYNEX Owner APK
         uses: actions/upload-artifact@v4
         with:
@@ -48,7 +58,6 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-
       - name: Print Android lint reports for diagnostics
         if: always()
         run: |

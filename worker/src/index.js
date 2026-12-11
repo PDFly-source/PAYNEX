@@ -19,13 +19,14 @@ import { applySecurityHeaders } from "./security-headers.js";
 import { handleCspReportRequest, pruneCspReports } from "./csp-reports.js";
 import { pruneRateLimits } from "./rate-limits.js";
 import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
+import { handleNativeOwnerAuthRequest } from "./native-owner-auth.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature,x-paynex-device",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -38,7 +39,7 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = url.pathname === "/api/admin/key-login" ? "admin-key-login" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const routeClass = (url.pathname === "/api/admin/key-login" || url.pathname === "/api/native/owner/admin-key-login") ? "admin-key-login" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
   const limit = routeClass === "admin-key-login" ? 5 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
@@ -605,7 +606,7 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) {
       const rate = await enforceRateLimit(env, request, url);
-      if (rate.unavailable && url.pathname === "/api/admin/key-login") {
+      if (rate.unavailable && (url.pathname === "/api/admin/key-login" || url.pathname === "/api/native/owner/admin-key-login")) {
         return json({ error: "Admin login rate limiter is temporarily unavailable. Try again shortly." }, 503, origin);
       }
       if (rate.limited) {
@@ -620,6 +621,10 @@ export default {
           }
         });
       }
+    }
+    if (url.pathname.startsWith("/api/native/owner/")) {
+      const nativeAuthResponse = await handleNativeOwnerAuthRequest(request, env, origin);
+      if (nativeAuthResponse) return nativeAuthResponse;
     }
     const cspReportResponse = await handleCspReportRequest(request, env);
     if (cspReportResponse) return cspReportResponse;

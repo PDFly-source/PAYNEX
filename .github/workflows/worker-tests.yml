@@ -29,6 +29,9 @@ jobs:
       - name: Verify migration tracking matches the staging deployer
         working-directory: .
         run: node scripts/check-migrations.mjs
+      - name: Check documentation consistency
+        working-directory: .
+        run: node scripts/check-docs.mjs
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Check the production release gate

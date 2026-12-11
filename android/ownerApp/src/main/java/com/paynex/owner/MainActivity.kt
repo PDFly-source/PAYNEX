@@ -65,9 +65,10 @@ class MainActivity : androidx.activity.ComponentActivity() {
   val google=btn("Continue with Google"){nativeGoogleSignIn()}
   google.isEnabled=false
   root.addView(google)
+  val configBase=base.text.toString().trim().ifBlank{defaultBase}
   thread{
    try{
-    val config=PaynexApi.publicRequest(base.text.toString().trim().ifBlank{defaultBase},"/api/config")
+    val config=PaynexApi.publicRequest(configBase,"/api/config")
     googleClientId=config.optString("native_google_client_id","")
     runOnUiThread{
      google.isEnabled=googleClientId.isNotBlank()
@@ -183,7 +184,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
  private fun render(){
   content.removeAllViews();content.addView(txt(current,25f,fg,true));content.addView(txt("Connected workspace • live Worker data",11f,muted))
   when(current){
-   "Overview"->{val tx=summary.optJSONObject("transactions")?:JSONObject();val links=summary.optJSONObject("payment_links")?:JSONObject();card("VERIFIED COLLECTION",money(tx.optLong("verified_volume_minor")));card("TRANSACTIONS",tx.optInt("total").toString()+" total • "+tx.optInt("verified")+" verified • "+tx.optInt("pending")+" pending");card("PAYMENT LINKS",links.optInt("total").toString()+" total • "+links.optInt("active")+" active");action("Payment collection","UPI QR, intent and hosted links"){current="Collect";render()};action("Transactions","Payment state monitoring"){current="Transactions";render()};action("LocalProof","Notification observation and device diagnostics"){openLocalProof()};action("Integrations","API keys and sandbox tools"){current="API Keys";render()}}
+   "Overview"->{if(ownerAccessToken.isNotBlank()){card("OWNER SESSION","Authenticated as "+ownerEmail);card("AUTHENTICATION",ownerAuthMethod+" • short-lived access • rotating refresh");action("Admin Control Center","Merchant, audit and security operations"){current="Admin";render()};action("Merchant Workspace","Separate merchant-scoped API key connection"){current="Merchant";render()};action("LocalProof","Consent-based notification observation"){current="LocalProof";render()}}else{val tx=summary.optJSONObject("transactions")?:JSONObject();val links=summary.optJSONObject("payment_links")?:JSONObject();card("VERIFIED COLLECTION",money(tx.optLong("verified_volume_minor")));card("TRANSACTIONS",tx.optInt("total").toString()+" total • "+tx.optInt("verified")+" verified • "+tx.optInt("pending")+" pending");card("PAYMENT LINKS",links.optInt("total").toString()+" total • "+links.optInt("active")+" active");action("Payment collection","UPI QR, intent and hosted links"){current="Collect";render()};action("Transactions","Payment state monitoring"){current="Transactions";render()};action("LocalProof","Notification observation and device diagnostics"){openLocalProof()};action("Integrations","API keys and sandbox tools"){current="API Keys";render()}}}
    "Collect"->collect()
    "Transactions"->load("/api/v1/transactions?limit=50&offset=0")
    "Links"->load("/api/v1/payment-links")
@@ -252,6 +253,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
   val refresh=ownerSessionStore.refreshToken()
   if(refresh.isNotBlank())thread{try{PaynexApi.publicRequest(baseUrl(),"/api/native/owner/logout","POST",JSONObject().put("refresh_token",refresh))}catch(_:Exception){}}
   ownerSessionStore.clear();ownerAccessToken="";ownerEmail="";ownerAuthMethod="";ownerAccessExpiresAt=0L
+  getSharedPreferences("localproof",MODE_PRIVATE).edit().remove("api_key_enc").apply()
   prefs.edit().remove("auth_at").remove("key_enc").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()
  }
  private fun baseUrl()=prefs.getString("base",defaultBase)!!

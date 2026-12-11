@@ -48,15 +48,22 @@ function createDb() {
           if (sql.includes("INSERT INTO audit_logs")) return { meta: { changes: 1 } };
           return { meta: { changes: 1 } };
         },
-        async all() { return { results: [] }; }
+        async all() {
+          if (sql.includes("UPDATE native_owner_sessions SET revoked_at")) {
+            const [revokedAt, refreshHash] = values;
+            const row = [...sessions.values()].find((s) => s.refreshHash === refreshHash && !s.revokedAt);
+            if (row) { row.revokedAt = revokedAt; return { results: [{ id: row.id, owner_email: row.email }] }; }
+          }
+          return { results: [] };
+        }
       };
       return statement;
     }
   };
 }
 
-function makeEnv(DB) {
-  return { DB, CORS_ORIGIN: origin, ADMIN_EMAIL: "owner@example.com", ADMIN_ACCESS_KEY: adminKey };
+function makeEnv(DB, overrides = {}) {
+  return { DB, CORS_ORIGIN: origin, ADMIN_EMAIL: "owner@example.com", ADMIN_ACCESS_KEY: adminKey, ...overrides };
 }
 
 function request(path, body, headers = {}) {

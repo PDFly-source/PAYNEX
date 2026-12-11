@@ -1,5 +1,7 @@
 package com.paynex.localproof
 
+import com.paynex.owner.R
+
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle

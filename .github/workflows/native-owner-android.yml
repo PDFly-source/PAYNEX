@@ -33,7 +33,7 @@ jobs:
         with:
           gradle-version: "8.11.1"
           build-root-directory: android
-          arguments: --no-daemon :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug
+          arguments: --no-daemon --continue :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug
       - name: Upload PAYNEX Owner APK
         uses: actions/upload-artifact@v4
         with:
@@ -48,3 +48,10 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Print Android lint reports for diagnostics
+        if: always()
+        run: |
+          for report in android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt android/ownerApp/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; do
+            if [ -f "$report" ]; then echo "===== $report ====="; cat "$report"; fi
+          done

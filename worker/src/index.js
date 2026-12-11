@@ -39,8 +39,8 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = (url.pathname === "/api/admin/key-login" || url.pathname.startsWith("/api/native/owner/")) ? "admin-key-login" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
+  const routeClass = (url.pathname === "/api/admin/key-login" || ["/api/native/owner/admin-key-login", "/api/native/owner/google-login", "/api/native/owner/google-nonce"].includes(url.pathname)) ? "admin-key-login" : url.pathname === "/api/native/owner/refresh" ? "native-owner-refresh" : url.pathname.startsWith("/api/native/owner/") ? "native-owner-session" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "native-owner-refresh" ? 30 : routeClass === "native-owner-session" ? 60 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
@@ -608,7 +608,7 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) {
       const rate = await enforceRateLimit(env, request, url);
-      if (rate.unavailable && (url.pathname === "/api/admin/key-login" || url.pathname === "/api/native/owner/admin-key-login")) {
+      if (rate.unavailable && (url.pathname === "/api/admin/key-login" || url.pathname.startsWith("/api/native/owner/"))) {
         return json({ error: "Admin login rate limiter is temporarily unavailable. Try again shortly." }, 503, origin);
       }
       if (rate.limited) {

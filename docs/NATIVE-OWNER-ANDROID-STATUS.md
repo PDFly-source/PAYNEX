@@ -1,9 +1,9 @@
 # PAYNEX Native Owner Android — implementation status
 
-Updated: 11 December 2026, 17:53 UTC
-Branch: feat/native-owner-android-app (latest documented commit before this update: 5456b188e407edd35935cad57299be7e9a9f86a0; android/README.md update: 5b8418af5b143d2bb9947967d7d3ab642340cc3a)
-PR: #31 — open, unmerged. Current PR head observed: 5456b188e407edd35935cad57299be7e9a9f86a0.
-Current main observed: 63fb5c7f214d1ad5983e7d27762ea3c97be91a99. PR branch is 28 commits ahead and 3 commits behind main. The three main-only commits touch CODEOWNERS, Worker-test workflow, migration-history reconciliation and QA/security documentation; no Android paths overlap in that comparison. Recheck ancestry before merge.
+Updated: 11 December 2026, 18:09 UTC
+Branch: feat/native-owner-android-app
+Latest verified branch head: e513ef221835bd43250befdedaa7e4c0073083c3.
+PR: #31 — open, unmerged. Current main observed: 63fb5c7f214d1ad5983e7d27762ea3c97be91a99. PR branch is 36 commits ahead and 0 behind main at this check.
 Owner direction: continue the separate Native Owner app. This does not waive security, physical-device QA, owner acceptance, or production release gates.
 
 ## Product boundary
@@ -22,12 +22,29 @@ The present implementation is a merchant-scoped operations client, not yet a com
 - 12 OwnerCore JVM unit tests recorded by prior CI evidence, including paise parsing, UPI validation, HTTPS validation, session TTL, amount bounds, eligibility wording and current-entered-UPI regression.
 - Both Android modules already declare compileSdk 36 and targetSdk 36. Root Android Gradle Plugin was updated to 8.10.1. CI was updated to install Android 16 platform/build-tools 36.0.0 and use Gradle 8.11.1, build both APKs and run both lint tasks.
 
-## Latest CI evidence
+## Latest CI evidence — verified 11 Dec 2026, 18:08 UTC
 
-- Prior toolchain run 48828808698: Owner unit tests and both debug APK builds passed. This is not API 36 evidence.
-- API 36 run 48840949628 (commit fbe849c89504ff71ad4b11a99edd2675bb63dfd8): FAILED at the Owner unit-test step; build/APK/lint steps were skipped. The exact test failure detail was not exposed by the available job summary, so the cause is not guessed.
-- API 36 run 48841008562 (commit 5456b188e407edd35935cad57299be7e9a9f86a0): latest observed state IN_PROGRESS. SDK install succeeded; Owner unit tests were still running; APK/lint/artifact steps had not yet run. Do not report PASS until completed.
-- Worker tests run 48828808789 previously passed. Rerun on the latest integrated head before merge.
+All three required workflow runs on the same latest PR head `e513ef221835bd43250befdedaa7e4c0073083c3` completed successfully:
+
+| Workflow | Run | Conclusion |
+| --- | ---: | --- |
+| PAYNEX Native Owner Android (API 36) | 48843573186 | SUCCESS |
+| PAYNEX Worker tests | 48843573071 | SUCCESS |
+| Deploy PAYNEX GitHub Pages | 48843573213 | SUCCESS |
+
+Android run 48843573186 uploaded two unexpired debug artifacts:
+- `paynex-native-owner-debug-apk-api36` (2,581,930 bytes)
+- `paynex-localproof-debug-apk-api36` (2,951,229 bytes)
+
+Worker run 48843573071 also completed its `worker-tests` and `android-debug-apk` jobs successfully and uploaded `paynex-localproof-debug-apk`.
+
+Failure history and fixes:
+- Run 48841008562 exposed Android lint WrongConstant issues; Owner orientation now uses typed `LinearLayout.VERTICAL/HORIZONTAL` constants.
+- Run 48842471438 exposed shared LocalProof Gradle/toolchain mismatch; worker workflow Android job now uses API 36 and Gradle 8.11.1.
+- Maven Central transient 429 responses led to dependency caching and bounded retry loops in Android build/test jobs.
+- Run 48843573071 and 48843573186 are the successful reruns after these fixes.
+
+The CI proves compilation, configured unit tests, lint and debug artifact production. It does not prove signed-release readiness, real-device behavior, privileged native authentication, accessibility or owner acceptance.
 
 ## Remaining gates — not complete
 

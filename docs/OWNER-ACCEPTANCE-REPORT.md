@@ -1,3 +1,7 @@
+> **Historical record.** This document preserves the state as it was written at the time.
+> It is not current status. For current verified status see
+> `docs/POST-MERGE-STATUS-2026-12-11.md`.
+
 # PAYNEX owner acceptance report — 11 December 2026
 
 Executed by the agent as QA / security / release auditor. Every check below is either a live HTTP request,

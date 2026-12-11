@@ -1,3 +1,7 @@
+> **Historical record.** This document preserves the state as it was written at the time.
+> It is not current status. For current verified status see
+> `docs/POST-MERGE-STATUS-2026-12-11.md`.
+
 # PAYNEX post-production release verification — 10 December 2026
 
 Scope: operational verification after the guarded production release of commit

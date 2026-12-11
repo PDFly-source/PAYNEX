@@ -280,6 +280,8 @@ Run 48616811876 (`Ops - staging personal lane sweep and public checkout e2e`) co
 
 ### PR #54 merge, read-only audit guard, and post-merge state — 11 December 2026
 
+**SHA convention.** `63e2cf6cee` is the last code-affecting commit. The documentation reconciliation carrying this section is docs-only commit `64b9c93`; later `docs:` commits move the branch SHA without changing code or deployment state.
+
 **Merged.** PR #54 (`ops+docs: read-only audit SQL guard, pinned wrangler, convention-risk note, post-merge SHA refresh`) was reviewed and squashed into `main` at **`63e2cf6cee347548c37e1d8f556d94e285e65cb8`** on 11 December 2026, from PR head `0e3879d80fce6daf17b20f1b0fd3cba1791a65cc` (2 commits, 5 files, +106/−6). Previous main: `2b0fe9e384df15cec79465a4a4b8046914732410` (PR #50, carrying #51 and #52). PR #53 was left open and unmerged, and no other PR was touched.
 
 **What changed.** `.github/workflows/ops-d1-readonly-verification.yml` and `.github/workflows/ops-ledger-readonly-audit.yml` gained an identical `q()` guard and now call `npx wrangler@4.173.0` instead of an unpinned `npx wrangler`; `docs/OPS-READONLY-AUDIT.md` is new; `docs/HANDOVER.md` and `docs/LATEST-WORK.md` received SHA corrections. No Worker source, migration, dashboard asset or dependency file changed.

@@ -3,6 +3,11 @@
 This file is the short entry point. The full history lives in `docs/PAYNEX-HANDOVER.md`, and the latest
 verified state lives in `docs/PAYNEX-LATEST-WORK.md`.
 
+> **SHA convention.** `63e2cf6cee` is the last commit that changed code, workflows or dependencies (PR #54).
+> The documentation reconciliation that carries this file is docs-only commit `64b9c93`; further docs-only
+> commits change the branch SHA but not the deployed or code state. Quote `63e2cf6cee` for code state and the
+> newest `docs:` commit for documentation state.
+
 ## Current state (11 December 2026)
 
 - `main`: `63e2cf6cee` — PR #54 squashed on 11 December 2026. The previous main was `2b0fe9e384`, which

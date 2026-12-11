@@ -2,6 +2,11 @@
 
 Canonical long-form log: `docs/PAYNEX-LATEST-WORK.md`. This file records the newest pass.
 
+> **SHA convention.** `63e2cf6cee` is the last commit that changed code, workflows or dependencies (PR #54).
+> The documentation reconciliation that carries this file is docs-only commit `64b9c93`; further docs-only
+> commits change the branch SHA but not the deployed or code state. Quote `63e2cf6cee` for code state and the
+> newest `docs:` commit for documentation state.
+
 ## 11 December 2026 — PR #54 merged (read-only audit guard)
 
 `main` moved from `2b0fe9e384` to **`63e2cf6cee`** by squashing PR #54 (head `0e3879d80f`) on 11 December

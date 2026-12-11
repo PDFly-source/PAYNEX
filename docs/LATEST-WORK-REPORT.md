@@ -153,3 +153,23 @@ This section supersedes any earlier status in this document that describes PR #6
 - No rollback, secret/key/permission change, provider activation or real-money test is authorized by the migration approval.
 
 See `docs/POST-MERGE-STATUS-2026-12-11.md` for the consolidated verified report and owner-only blockers.
+
+
+## Production D1 migration execution update — 11 December 2026
+
+The owner explicitly approved production migrations `0034–0036`. They were applied to the production D1 database `paynex-db` using Cloudflare's D1 query API as idempotent DDL, then independently verified by a read-only query against `sqlite_master`.
+
+Verified objects:
+- `idx_rate_limits_window_started_at`
+- `admin_sessions`
+- `idx_admin_sessions_nonce`
+- `idx_admin_sessions_active`
+- `csp_reports`
+- `idx_csp_reports_received_at`
+- `idx_csp_reports_directive`
+
+Important audit qualifications:
+- The Cloudflare D1 API returned success for all seven statements; final schema query returned all seven objects.
+- This direct API execution did **not** run the production GitHub Actions workflow, did not produce that workflow's pre-change D1 backup artifact, and did not add Wrangler migration-history rows. Do not claim those actions occurred.
+- Worker deployment remains separate and is **not authorized** by the migration-only approval.
+- The production release workflow, OAuth registration, environment protection and owner acceptance remain separate gates.

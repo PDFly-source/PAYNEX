@@ -1,83 +1,96 @@
-# PAYNEX Native Owner authentication — security design
+# PAYNEX Native Owner authentication — revised product requirement
 
-**Status:** DESIGN ONLY — not implemented, not deployed, not approved for privileged production use.  
-**Date:** 11 December 2026  
-**Related:** PR #31, `docs/NATIVE-OWNER-ANDROID-STATUS.md`
+**Status:** DESIGN ONLY — implementation and security review are still pending.  
+**Updated:** 12 December 2026  
+**Related:** PR #31 and Figma design: https://www.figma.com/design/xT4fFifJV67L3gDCGSi0Ot
 
-## 1. Goal and threat boundary
+## 1. Owner's explicit authentication requirement
 
-Enable the native PAYNEX Owner Android app to use the existing verified PAYNEX identity and owner allowlist without embedding a Google OAuth client secret, a Worker admin secret, or a long-lived browser cookie in the APK.
+The all-in-one PAYNEX Android app must provide two separate Owner/Admin sign-in methods:
 
-A merchant API key remains merchant-scoped. It must never be upgraded to Owner/Admin authority. A successful Google login alone is not sufficient: the Worker must verify the email, check the configured owner allowlist, and confirm the account is linked to the Google provider.
+1. **Google Auth** — native Google account sign-in. Do not implement a browser-based Google OAuth redirect / authorization-code / PKCE flow as the product sign-in UX.
+2. **Admin Key Auth** — Owner enters the provisioned PAYNEX admin key and authenticates against a dedicated server endpoint.
 
-## 2. Existing server capabilities
+These are distinct authentication methods. Do not relabel the requested Google Auth as Google OAuth. If the selected Google native sign-in SDK returns an ID token, the Worker must validate that token as a signed identity assertion (issuer, audience, expiry, signature, subject and verified email) and then apply the PAYNEX Owner allowlist. Do not treat the token itself as a PAYNEX admin session.
 
-The Worker already:
-- Routes Better Auth requests under `/api/auth/*`.
-- Creates a Better Auth session and exposes `auth.api.getSession({headers})`.
-- Checks `emailVerified === true` and exact `ADMIN_EMAIL` equality for Google-admin access.
-- Requires a linked Google account for the Google-admin path.
-- Has a separate secret-key admin cookie path with `HttpOnly; Secure; SameSite=Strict`, same-origin checks and revocation tracking.
+The user-facing native design contains both options. No Google OAuth browser redirect flow is part of the requested design.
 
-These are browser-oriented capabilities. The native app must not copy browser cookies out of Chrome Custom Tabs or embed the admin secret.
+## 2. Shared authorization model
 
-## 3. Proposed native authorization-code flow
+- A merchant API key is strictly merchant-scoped. It cannot access global Admin or other merchants.
+- Google Auth is accepted only for the configured Owner identity / allowlist and only after the server verifies the identity assertion.
+- Admin Key Auth is accepted only by a dedicated Worker endpoint with constant-time secret comparison, rate limiting, lockout/backoff, audit logging and revocation/session expiry.
+- Neither method may put a raw admin key or Google credential in app resources, source code, logs, analytics or crash reports.
+- Successful Google authentication or admin-key validation must be exchanged for a PAYNEX-owned, short-lived, revocable Owner session with narrow scopes.
+- Privileged mutations require server-side authorization on every request and immutable audit records.
 
-1. Android creates a cryptographically random `state` and PKCE verifier (43–128 URL-safe characters), derives `S256` challenge and opens the system browser / Custom Tab.
-2. The app opens a Worker authorization-start endpoint with the challenge, state, fixed native client identifier and exact registered redirect URI. The Worker stores a short-lived authorization transaction bound to the challenge, state and redirect.
-3. Better Auth performs Google sign-in in the system browser. Google redirects only to the registered Worker callback, never directly to a custom app scheme.
-4. After callback, the Worker verifies the Better Auth session, verified email, exact owner allowlist and linked Google account. It then issues a cryptographically random, one-time authorization code bound to the original PKCE challenge, client and redirect. Store only the code hash; expire in at most 2 minutes.
-5. The Worker redirects to the fixed app link with code and state. Prefer verified Android App Links (HTTPS + assetlinks.json); if a custom scheme is unavoidable, use a unique reverse-domain scheme and strict exact matching. The app compares state before continuing.
-6. Android posts the code and verifier to the token endpoint. The Worker atomically consumes the code, verifies PKCE and returns a short-lived access token plus a rotating refresh token. Never accept a code twice.
-7. Android stores refresh material using Android Keystore-backed encryption. Access tokens stay in memory where practical. Requests use a dedicated owner bearer token, never a merchant API key.
-8. The Worker validates token hash, expiry, revocation, audience, owner identity and required scope on every privileged request. Audit each privileged mutation.
-9. Refresh rotates the refresh token atomically and invalidates the previous token. Logout/revoke invalidates the refresh family and active access token(s). Revoke-all is available from the web admin portal.
-10. If the device is lost, revoke its session from the portal; do not rely on local sign-out alone.
+## 3. Native Google Auth flow (not browser OAuth redirect)
 
-## 4. Required backend controls
+1. Use Android Credential Manager with the supported Google sign-in credential option. Keep any client identifier public; never embed a client secret.
+2. Request the identity token for the exact configured PAYNEX Android audience/client configuration.
+3. Send the token over HTTPS to a dedicated Worker Google-auth exchange endpoint. Do not put the token in a URL or log it.
+4. Worker verifies the JWT signature using Google's published signing keys and checks exact issuer, audience, expiry, issued-at, subject, and `email_verified=true`.
+5. Worker checks the exact normalized email against the configured Owner allowlist. The app cannot self-assert Owner status.
+6. Worker issues a PAYNEX Owner session only after all checks pass. Store a hash of refresh material server-side; return only short-lived access and rotating refresh credentials.
+7. Android stores refresh material using Android Keystore-backed encryption; access token remains in memory where practical.
+8. Refresh rotates tokens atomically and rejects replay. Logout/device revoke invalidates the session family.
 
-- New D1 tables for authorization transactions and native session/token families. Store hashes, never raw codes or refresh tokens.
-- One-time code redemption using a conditional update/transaction to prevent replay.
-- PKCE S256 mandatory; no plain verifier mode.
-- Exact redirect allowlist; reject caller-supplied arbitrary redirect URLs.
-- State and nonce validation; short transaction expiry; replay protection.
-- Strict owner email allowlist and verified Google identity check at issuance and refresh.
-- Token audience `paynex-native-owner`; narrow scopes (read-only by default; mutation scopes granted only as required).
-- Rate limits on authorize, token, refresh and revoke endpoints.
-- No wildcard CORS for native token endpoints; native app uses HTTPS and bearer headers.
-- Do not log codes, tokens, authorization headers, PKCE verifiers, or sensitive query values.
-- Audit log for issuance, refresh, revocation and privileged operations.
-- Fail closed if required schema, secret, identity or session checks are unavailable.
+## 4. Admin Key Auth flow
 
-## 5. Android controls
+1. Owner enters the admin key into a password-masked field. Never prefill or persist the raw key.
+2. Android sends it over HTTPS to the dedicated Admin Key Auth endpoint. No query-string transport.
+3. Worker applies rate limiting and constant-time comparison against the provisioned server-side secret. Reject malformed, revoked or rotated keys and fail closed.
+4. On success, issue the same class of short-lived PAYNEX Owner session with narrow scopes, server-side revocation and audit metadata. Do not return or echo the raw key.
+5. Android clears the input field after exchange and stores only the session refresh material encrypted with Android Keystore.
+6. Logout, session expiry, key rotation and device revocation must invalidate access.
 
-- Use system browser / Custom Tabs; do not use an embedded WebView for Google OAuth.
-- Verify App Links with a Digital Asset Links file and exact package/signing certificate fingerprint.
-- Keep client identifier public; no client secret in APK.
-- Validate state and redirect host/path before accepting a callback.
-- Store refresh token only in Keystore-backed encrypted storage; clear on logout and auth failure.
-- No raw admin secret, Google client secret, browser cookie or merchant API key may be reused as an Owner token.
-- Handle cancellation, app-not-installed callback, expired code, duplicate callback, clock skew and network loss.
+## 5. Server-side controls
 
-## 6. Tests required before implementation is accepted
+- Separate endpoints and explicit auth method identifiers for Google Auth and Admin Key Auth.
+- Exact Google audience allowlist; validate JWT signature, issuer, audience, expiry, subject and verified email.
+- Exact Owner email allowlist; never trust a client-supplied role or email alone.
+- Constant-time Admin Key comparison, rate limits, progressive delay / lockout, key rotation and revocation.
+- PAYNEX-owned session audience `paynex-native-owner`; short access expiry; rotating refresh token family; hashed server-side storage.
+- Strict scopes: read-only default; separate mutation scopes for merchant administration, refunds, reconciliation and system settings.
+- Every privileged action re-authorized server-side and audited with actor, auth method, scope, action, target and timestamp.
+- No wildcard CORS requirement; Android communicates over HTTPS bearer headers.
+- Redact identity tokens, admin keys, access/refresh tokens and authorization headers from logs.
+- Fail closed if secrets, D1 tables, identity verification or revocation checks are unavailable.
 
-- Verified and unverified email; allowlisted and non-allowlisted identity; missing Google link.
-- Wrong state, wrong verifier, wrong redirect, wrong audience, expired/replayed code.
-- Concurrent redemption race (exactly one succeeds).
-- Refresh rotation and old-token replay rejection.
-- Logout, device revocation, revoke-all and expired sessions.
-- Rate limiting, missing D1 tables/secrets, malformed payloads and error redaction.
-- Android callback spoofing, app-link verification, process death, secure storage and sign-out.
-- Worker integration tests plus Android unit/instrumentation tests.
+## 6. Android requirements
 
-## 7. Explicit non-goals
+- Single all-in-one PAYNEX app shell; Owner, Admin, Merchant operations and LocalProof are feature areas inside one installed app.
+- Native Google Auth via Credential Manager; no browser OAuth redirect flow.
+- Separate Admin Key Auth form with password masking and clear-on-submit.
+- Merchant workspace connection remains separately scoped; a merchant API key must not unlock privileged routes.
+- Encrypted session storage using Android Keystore; clear session on sign-out or failed refresh.
+- Handle cancellation, expired identity token, network loss, process death, key rotation and device revoke.
+- No WebView wrapper for the native Owner experience.
 
-- Never place Google OAuth client secret or `ADMIN_ACCESS_KEY` in Android resources, BuildConfig, GitHub source, or APK.
-- Do not transfer the browser's HttpOnly admin cookie to Android.
-- Do not give a merchant API key global privileges.
-- Do not enable payment confirmation, settlement, provider adapters or real-money actions through native login.
-- Do not deploy D1 migrations, Worker code, or production app signing as part of this design-only document.
+## 7. Security tests required
 
-## 8. Acceptance sequence
+### Google Auth
+- Valid token for the exact audience and allowlisted verified Owner.
+- Invalid signature, issuer, audience, expiry, subject, unverified email and non-allowlisted account.
+- Token replay, network failure and identity-provider key rotation.
 
-Backend schema and endpoints -> security review -> Worker integration tests -> Android PKCE/App Link implementation -> API 36 and accessibility tests -> physical-device QA -> owner acceptance -> separate signed-release approval. Until all stages pass, the Native Owner app remains merchant-scoped and privileged screens stay gated.
+### Admin Key Auth
+- Correct, incorrect, revoked and rotated key.
+- Rate-limit / lockout behavior and constant-time comparison review.
+- Key never appears in logs, analytics, local preferences or crash output.
+
+### PAYNEX Owner session
+- Expiry, refresh rotation, old-token replay rejection, logout and device revocation.
+- Merchant key cannot call Owner/Admin routes.
+- Scope escalation, cross-merchant access and unauthorized mutation all rejected.
+- Audit records for all privileged actions.
+- Android process death, secure storage and sign-out.
+
+## 8. Non-goals and release gates
+
+- No browser-based Google OAuth redirect/authorization-code/PKCE flow in the requested sign-in UX.
+- No Google client secret, raw Admin key or merchant API key in APK resources or source.
+- No browser cookie sharing between web and native apps.
+- No merchant-key elevation to Owner/Admin.
+- No payment is marked bank-verified from UPI Intent, QR, notification, LocalProof or UTR alone.
+- This document is a design only. Backend endpoints, D1/session implementation, security review, Worker tests, Android integration tests, physical-device QA and owner acceptance must pass before signed release.

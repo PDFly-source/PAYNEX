@@ -19,7 +19,7 @@ import { applySecurityHeaders } from "./security-headers.js";
 import { handleCspReportRequest, pruneCspReports } from "./csp-reports.js";
 import { pruneRateLimits } from "./rate-limits.js";
 import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
-import { handleNativeOwnerAuthRequest } from "./native-owner-auth.js";
+import { handleNativeOwnerAuthRequest, verifyNativeOwnerAccess } from "./native-owner-auth.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -114,6 +114,8 @@ function sameOriginAdminRequest(request, url) {
   try { return new URL(origin).origin === url.origin; } catch { return false; }
 }
 async function authenticateAdmin(request, env) {
+  const nativeOwner = await verifyNativeOwnerAccess(request, env);
+  if (nativeOwner) return { ok: true, email: nativeOwner.email, authMethod: nativeOwner.authMethod, sessionId: nativeOwner.sessionId };
   if (await verifyAdminKeySession(request, env)) return { ok: true, email: "admin-secret-key", authMethod: "secret_key" };
   const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
   if (!allowedEmail) return { ok: false, status: 503, error: "Admin email allowlist is not configured" };

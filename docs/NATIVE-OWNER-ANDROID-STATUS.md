@@ -4,8 +4,9 @@
 **Branch:** `feat/native-owner-android-app`, rebased onto `main` (`4a2c6d7`)
 **PR:** #31 (ready for review, not merged)
 **CI:** run `48828808698` on `bd439ee` — **success** (unit tests, both debug APKs)
-**Verdict:** builds, tested at the unit level, installable debug APK produced. **Physical-device
-QA, portal parity and owner acceptance are NOT done.**
+**Verdict:** builds, tested at the unit level, installable debug APK produced. Contract review
+and its two fixes are in `docs/PR31-REVIEW-REPORT.md`; device steps are in
+`docs/DEVICE-QA-CHECKLIST.md`. **Physical-device QA, portal parity and owner acceptance are NOT done.**
 
 ## 1. What this app is
 
@@ -27,7 +28,7 @@ owner. It is not a WebView wrapper and it does not replace the LocalProof compan
 | Overview | Verified collection, transaction counts, payment-link counts, navigation shortcuts |
 | Reads | `/api/v1/summary`, `/api/v1/merchant/upi`, `/api/v1/transactions`, `/api/v1/payment-links`, `/api/v1/api-keys`, `/api/v1/refunds` |
 | Admin boundary | Merchants, Admin and Reconcile refuse to operate on a merchant key and state that a verified owner session is required |
-| Unit tests | `OwnerCoreTest` — 10 JVM tests: money from minor units, paise parsing, UPI ID validation, HTTPS URL validation, UPI intent construction, key masking, session TTL boundaries, error description |
+| Unit tests | `OwnerCoreTest` — 12 JVM tests: money from minor units, paise parsing, UPI ID validation, HTTPS URL validation, UPI intent construction, key masking, session TTL boundaries, error description, payment-link amount bounds, collection eligibility wording |
 | CI | `.github/workflows/native-owner-android.yml` runs `:ownerApp:testDebugUnitTest` then builds both debug APKs and uploads artifacts |
 
 ## 3. Install and test instructions

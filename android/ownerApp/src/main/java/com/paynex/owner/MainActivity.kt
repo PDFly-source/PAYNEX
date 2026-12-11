@@ -20,7 +20,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import kotlin.concurrent.thread
 
-class MainActivity : Activity() {
+class MainActivity : androidx.activity.ComponentActivity() {
  private val defaultBase="https://paynex-api.sbn50088.workers.dev"
  private val prefs by lazy { getSharedPreferences("paynex_owner",MODE_PRIVATE) }
  private lateinit var root:LinearLayout; private lateinit var content:LinearLayout
@@ -30,6 +30,7 @@ class MainActivity : Activity() {
  @Volatile private var ownerAccessToken = ""
  @Volatile private var ownerEmail = ""
  @Volatile private var ownerAuthMethod = ""
+ @Volatile private var ownerAccessExpiresAt = 0L
  private var googleClientId = ""
  private val bg=Color.rgb(7,15,30); private val panel=Color.rgb(17,31,53); private val fg=Color.rgb(238,245,255); private val muted=Color.rgb(151,170,194); private val lime=Color.rgb(184,244,119)
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);if(ownerSessionStore.refreshToken().isNotBlank())restoreOwnerSession()else login()}
@@ -115,6 +116,7 @@ class MainActivity : Activity() {
   ownerAccessToken=access
   ownerEmail=session.optString("owner_email","")
   ownerAuthMethod=session.optString("auth_method","")
+  ownerAccessExpiresAt=System.currentTimeMillis()+session.optLong("access_expires_in",900L)*1000L
   ownerSessionStore.saveRefreshToken(refresh)
   prefs.edit().putString("base",base.text.toString().trim().ifBlank{defaultBase}).apply()
   current="Overview"
@@ -132,6 +134,7 @@ class MainActivity : Activity() {
      ownerAccessToken=session.optString("access_token","")
      ownerEmail=session.optString("owner_email","")
      ownerAuthMethod=session.optString("auth_method","")
+     ownerAccessExpiresAt=System.currentTimeMillis()+session.optLong("access_expires_in",900L)*1000L
      val next=session.optString("refresh_token","")
      if(next.isBlank()){ownerSessionStore.clear();login()}else{ownerSessionStore.saveRefreshToken(next);loadOwnerSummary()}
     }
@@ -222,12 +225,27 @@ class MainActivity : Activity() {
  private fun keys(){card("API KEY SECURITY","New keys are shown once. Existing plaintext keys cannot be recovered.");val l=input("Key label");content.addView(l);content.addView(btn("Create API key"){thread{try{val o=PaynexApi.request(baseUrl(),"/api/v1/api-keys","POST",apiKey(),JSONObject().put("label",l.text.toString().ifBlank{"Native Owner App"}));runOnUiThread{card("COPY AND STORE THIS KEY NOW",o.toString(2))}}catch(e:Exception){runOnUiThread{toast(e.message?:"Key creation failed")}}}});action("List and revoke keys","Key metadata and revocation"){load("/api/v1/api-keys")};action("Sandbox keys","Limited-access pn_test_ keys"){load("/api/v1/limited/api-keys")}}
  private fun loadOwner(path:String){
   val wait=txt("Loading secure Owner data…",12f,muted);content.addView(wait)
-  thread{try{val out=PaynexApi.ownerRequest(baseUrl(),path,token=ownerAccessToken);runOnUiThread{content.removeView(wait);content.addView(txt(out.toString(2),12f,fg))}}catch(e:Exception){runOnUiThread{content.removeView(wait);card("OWNER REQUEST FAILED",e.message?:"Not authorised")}}}
+  thread{try{
+   if(ownerAccessExpiresAt<=System.currentTimeMillis()+30000L) refreshOwnerSessionBlocking()
+   val out=PaynexApi.ownerRequest(baseUrl(),path,token=ownerAccessToken)
+   runOnUiThread{content.removeView(wait);content.addView(txt(out.toString(2),12f,fg))}
+  }catch(e:Exception){runOnUiThread{content.removeView(wait);card("OWNER REQUEST FAILED",e.message?:"Not authorised");if(e is PaynexHttpException && e.statusCode==401){ownerSessionStore.clear();ownerAccessToken="";login()}}}
+  }
+ }
+ private fun refreshOwnerSessionBlocking(){
+  val refresh=ownerSessionStore.refreshToken()
+  if(refresh.isBlank())throw IllegalStateException("Owner session expired. Sign in again.")
+  val result=PaynexApi.publicRequest(baseUrl(),"/api/native/owner/refresh","POST",JSONObject().put("refresh_token",refresh))
+  val access=result.optString("access_token","");val next=result.optString("refresh_token","")
+  if(access.isBlank()||next.isBlank())throw IllegalStateException("Invalid refreshed Owner session")
+  ownerAccessToken=access
+  ownerAccessExpiresAt=System.currentTimeMillis()+result.optLong("access_expires_in",900L)*1000L
+  ownerSessionStore.saveRefreshToken(next)
  }
  private fun signOut(){
   val refresh=ownerSessionStore.refreshToken()
   if(refresh.isNotBlank())thread{try{PaynexApi.publicRequest(baseUrl(),"/api/native/owner/logout","POST",JSONObject().put("refresh_token",refresh))}catch(_:Exception){}}
-  ownerSessionStore.clear();ownerAccessToken="";ownerEmail="";ownerAuthMethod=""
+  ownerSessionStore.clear();ownerAccessToken="";ownerEmail="";ownerAuthMethod="";ownerAccessExpiresAt=0L
   prefs.edit().remove("auth_at").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()
  }
  private fun baseUrl()=prefs.getString("base",defaultBase)!!

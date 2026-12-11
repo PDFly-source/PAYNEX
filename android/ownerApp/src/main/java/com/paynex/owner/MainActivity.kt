@@ -25,7 +25,7 @@ class MainActivity : Activity() {
  private fun btn(s:String,run:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setTextColor(bg);backgroundTintList=android.content.res.ColorStateList.valueOf(lime);setOnClickListener{run()}}
  private fun input(h:String,v:String="",secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);setSingleLine(true);setTextColor(fg);setHintTextColor(muted);setPadding(d(13),d(12),d(13),d(12));if(secret)inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
  private fun login(){
-  root=LinearLayout(this).apply{orientation=1;setPadding(d(24),d(36),d(24),d(24));setBackgroundColor(bg)}
+  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(24),d(36),d(24),d(24));setBackgroundColor(bg)}
   root.addView(txt("PAYNEX",32f,lime,true));root.addView(txt("OWNER • NATIVE CONTROL CENTER",11f,muted,true))
   root.addView(Space(this).apply{minimumHeight=d(45)})
   root.addView(txt("Connect your PAYNEX workspace",23f,fg,true))
@@ -50,16 +50,16 @@ class MainActivity : Activity() {
    toast("Owner session expired. Reconnect with an active API key.")
    login();return
   }
-  root=LinearLayout(this).apply{orientation=1;setBackgroundColor(bg)}
-  val head=LinearLayout(this).apply{orientation=1;setPadding(d(18),d(18),d(18),d(10))}
+  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
+  val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(18),d(18),d(18),d(10))}
   head.addView(txt("PAYNEX  /  OWNER",20f,lime,true));head.addView(txt("Your payment operations",12f,muted));root.addView(head)
-  val nav=HorizontalScrollView(this);val row=LinearLayout(this).apply{orientation=0}
+  val nav=HorizontalScrollView(this);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
   listOf("Overview","Collect","Transactions","Links","API Keys","LocalProof","Refunds","Reconcile","Merchants","Admin","Sign out").forEach{n->row.addView(txt(n,12f,if(n==current)lime else muted,true).apply{setPadding(d(12),d(12),d(12),d(12));setOnClickListener{current=n;render()}})}
   nav.addView(row);root.addView(nav)
-  val sc=ScrollView(this);content=LinearLayout(this).apply{orientation=1;setPadding(d(16),d(12),d(16),d(28))};sc.addView(content);root.addView(sc,LinearLayout.LayoutParams(-1,0,1f));setContentView(root);render()
+  val sc=ScrollView(this);content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(16),d(12),d(16),d(28))};sc.addView(content);root.addView(sc,LinearLayout.LayoutParams(-1,0,1f));setContentView(root);render()
  }
- private fun card(t:String,b:String){val box=LinearLayout(this).apply{orientation=1;setPadding(d(15),d(14),d(15),d(14));setBackgroundColor(panel);addView(txt(t,12f,muted,true));addView(txt(b,20f,fg,true))};val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(10);content.addView(box,p)}
- private fun action(t:String,sub:String,run:()->Unit){val box=LinearLayout(this).apply{orientation=1;setPadding(d(14),d(13),d(14),d(13));setBackgroundColor(panel);addView(txt(t,15f,fg,true));addView(txt(sub,11f,muted));setOnClickListener{run()}};val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(8);content.addView(box,p)}
+ private fun card(t:String,b:String){val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(15),d(14),d(15),d(14));setBackgroundColor(panel);addView(txt(t,12f,muted,true));addView(txt(b,20f,fg,true))};val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(10);content.addView(box,p)}
+ private fun action(t:String,sub:String,run:()->Unit){val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(14),d(13),d(14),d(13));setBackgroundColor(panel);addView(txt(t,15f,fg,true));addView(txt(sub,11f,muted));setOnClickListener{run()}};val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(8);content.addView(box,p)}
  private fun render(){
   content.removeAllViews();content.addView(txt(current,25f,fg,true));content.addView(txt("Connected workspace • live Worker data",11f,muted))
   when(current){

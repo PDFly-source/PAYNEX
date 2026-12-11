@@ -1,65 +1,70 @@
-# PAYNEX Native Owner Android — implementation status
+# PAYNEX All-in-One Native Android — current implementation status
 
-Updated: 11 December 2026, 18:09 UTC
-Branch: feat/native-owner-android-app
-Latest verified branch head: e513ef221835bd43250befdedaa7e4c0073083c3.
-PR: #31 — open, unmerged. Current main observed: 63fb5c7f214d1ad5983e7d27762ea3c97be91a99. PR branch is 36 commits ahead and 0 behind main at this check.
-Owner direction: continue the separate Native Owner app. This does not waive security, physical-device QA, owner acceptance, or production release gates.
+**Audit date:** 12 December 2026
+**Repository:** `PDFly-source/PAYNEX`
+**Implementation branch:** `feat/native-owner-android-app`
+**Pull request:** #31 — open, unmerged. Keep production deployment and signed distribution gated.
 
-## Product boundary
+## 1. Final product requirement
 
-A separate native Android app (android/ownerApp, package com.paynex.owner) alongside LocalProof (android/app, package com.paynex.localproof). This is not a WebView wrapper.
+Deliver ONE installed native PAYNEX Android app. Consolidate the current Owner app and LocalProof functionality into one application module and one final APK. The existing LocalProof APK remains a regression/reference artifact until feature parity and physical-device QA pass; it must not be a required companion app in the final workflow.
 
-The present implementation is a merchant-scoped operations client, not yet a complete Owner/Admin control plane. A merchant API key must never be treated as an owner credential or grant cross-merchant access. Native Owner/Admin authentication requires a reviewed, server-backed session flow; never embed a raw admin secret or Google OAuth client secret in the APK.
+Visual direction is the Figma PAYNEX All-in-One design (deep forest/dark surfaces, electric-lime accent, Manrope typography, premium cards and native navigation):
+https://www.figma.com/design/xT4fFifJV67L3gDCGSi0Ot
 
-## Implemented
+## 2. Authentication — corrected specification
 
-- Native Views with Overview, Collect, Transactions, Links, API Keys, LocalProof, Refunds, Reconcile, Merchants, Admin and Sign out entry points.
-- Merchant API key encrypted locally using Android Keystore AES-GCM; HTTPS Worker requests.
-- Personal UPI QR/Intent and hosted payment-link creation. The app displays personal-UPI eligibility accurately; QR/app launch is not payment verification.
-- Merchant summary, UPI profile, transaction, payment-link and API-key reads/actions where supported by existing Worker endpoints.
-- Admin, cross-merchant and global reconciliation screens remain gated from merchant credentials.
-- 12 OwnerCore JVM unit tests recorded by prior CI evidence, including paise parsing, UPI validation, HTTPS validation, session TTL, amount bounds, eligibility wording and current-entered-UPI regression.
-- Both Android modules already declare compileSdk 36 and targetSdk 36. Root Android Gradle Plugin was updated to 8.10.1. CI was updated to install Android 16 platform/build-tools 36.0.0 and use Gradle 8.11.1, build both APKs and run both lint tasks.
+The current authoritative design is `docs/NATIVE-OWNER-AUTH-DESIGN.md` (updated 12 Dec 2026). It explicitly requires:
 
-## Latest CI evidence — verified 11 Dec 2026, 18:08 UTC
+- Native Google Auth using Android Credential Manager / Google Identity Services and a Google ID token validated by the PAYNEX Worker. No browser OAuth redirect, Custom Tab, callback URI or browser-cookie transfer.
+- Separate Admin Key Auth, with the raw key sent only over HTTPS to a dedicated Worker exchange endpoint; server-side secret verification, rate limiting, audit, and no local persistence of the raw key.
+- Both Owner methods exchange into a PAYNEX-owned, short-lived, revocable session with strict scopes, rotation and device/session audit.
+- Merchant API keys remain merchant-scoped and cannot access Owner/Admin or cross-merchant routes.
 
-All three required workflow runs on the same latest PR head `e513ef221835bd43250befdedaa7e4c0073083c3` completed successfully:
+This is a design requirement, not implemented functionality yet.
 
-| Workflow | Run | Conclusion |
-| --- | ---: | --- |
-| PAYNEX Native Owner Android (API 36) | 48843573186 | SUCCESS |
-| PAYNEX Worker tests | 48843573071 | SUCCESS |
-| Deploy PAYNEX GitHub Pages | 48843573213 | SUCCESS |
+## 3. Verified existing implementation
 
-Android run 48843573186 uploaded two unexpired debug artifacts:
-- `paynex-native-owner-debug-apk-api36` (2,581,930 bytes)
-- `paynex-localproof-debug-apk-api36` (2,951,229 bytes)
+- Separate native Owner module: `android/ownerApp`, package `com.paynex.owner`.
+- Separate LocalProof module: `android/app`, package `com.paynex.localproof`.
+- Owner app currently has native entry points for Overview, Collect, Transactions, Links, API Keys, LocalProof, Refunds, Reconcile, Merchants, Admin and Sign out.
+- Current Owner connection is merchant API-key based; key storage uses Android Keystore AES/GCM.
+- Direct UPI QR/Intent and hosted payment-link creation are present. QR/Intent is not payment confirmation.
+- Owner/Admin and global reconciliation remain gated because privileged native authentication is not implemented.
+- LocalProof notification listener, signed observation pipeline and offline behavior exist in the separate LocalProof module. They have not yet been integrated into the Owner module.
+- API 36 debug build, unit tests, lint and separate Owner/LocalProof debug artifacts were reported passing on PR head `e513ef221835bd43250befdedaa7e4c0073083c3` (workflow runs 48843573186, 48843573071 and 48843573213). This evidence applies to that commit only; rerun all required checks on the current PR head before merge.
 
-Worker run 48843573071 also completed its `worker-tests` and `android-debug-apk` jobs successfully and uploaded `paynex-localproof-debug-apk`.
+## 4. Required implementation work
 
-Failure history and fixes:
-- Run 48841008562 exposed Android lint WrongConstant issues; Owner orientation now uses typed `LinearLayout.VERTICAL/HORIZONTAL` constants.
-- Run 48842471438 exposed shared LocalProof Gradle/toolchain mismatch; worker workflow Android job now uses API 36 and Gradle 8.11.1.
-- Maven Central transient 429 responses led to dependency caching and bounded retry loops in Android build/test jobs.
-- Run 48843573071 and 48843573186 are the successful reruns after these fixes.
+1. **Single-app consolidation:** integrate LocalProof services, manifest declarations, consent/onboarding, Keystore signing, encrypted queue, retry worker, parser/filter settings and diagnostics into the final PAYNEX application module. Remove the separate-install dependency only after parity tests pass.
+2. **Native Google Auth:** add Credential Manager dependencies and UI; obtain Google ID token; add Worker verification endpoint validating signature, issuer, exact audience, expiry, subject and verified email; enforce exact Owner allowlist.
+3. **Admin Key Auth:** add a separate masked input and dedicated Worker exchange endpoint; rate-limit, audit and verify server-side secret without returning or storing it on device.
+4. **PAYNEX session:** add hashed refresh-token storage, short-lived access tokens, rotation, replay rejection, logout, device revocation, strict scopes and audit. Keep merchant API-key validation completely separate.
+5. **Portal parity:** fully implement Owner Overview/analytics/health, Collect, Transactions, Orders/Invoices, Payment Links, Merchants/onboarding, API keys, LocalProof, Admin approvals, Refunds, Reconciliation, Security/Audit and Settings. Existing placeholder/gated pages are not complete parity.
+6. **Design implementation:** apply the Figma visual system and screen hierarchy to the native app; do not substitute a WebView or a basic connection screen.
+7. **Quality:** API 36 unit/instrumentation tests, Worker security tests, lint, TalkBack, focus order, touch targets, contrast, text scaling, landscape, process-death and offline-recovery tests.
+8. **Release:** build a single combined debug APK first. Signed release requires protected signing secrets and separate owner approval. No production Worker/D1 deployment is implied.
 
-The CI proves compilation, configured unit tests, lint and debug artifact production. It does not prove signed-release readiness, real-device behavior, privileged native authentication, accessibility or owner acceptance.
+## 5. Security invariants
 
-## Remaining gates — not complete
+- Merchant API keys never grant Owner/Admin or cross-merchant access.
+- Raw Admin Key and Google client secrets never ship in the APK.
+- No browser OAuth redirect flow in the requested native Google sign-in UX.
+- Notification, UPI Intent, QR, screenshot or UTR alone never sets bank_verified, confirms payment, posts verified ledger entries or triggers fulfilment.
+- LocalProof uploads only minimised observation metadata, never raw notification content.
+- PAYNEX does not hold, pool or settle customer funds.
 
-1. Resolve and rerun the API 36 unit-test failure; finish both APK builds and lint; verify artifacts.
-2. Reconcile the three main commits into the PR branch or otherwise prove the final merge base is current; rerun Worker tests and all required checks.
-3. Implement native Owner/Admin authentication end-to-end only after backend contract/security tests for verified identity, PKCE/state, one-time codes, refresh rotation, revocation, strict scopes and audit logging. Existing docs/NATIVE-OWNER-AUTH-DESIGN.md is a design, not implementation.
-4. Portal parity: current screens are thinner; Refunds, Reconcile, Merchants and Admin are not full portal workflows.
-5. Accessibility: TalkBack, focus order, touch targets, contrast, text scaling and landscape remain unverified.
-6. Physical-device QA on the owner's Android device: install, connect, UPI chooser/QR scan, rotation, process death/restart, offline recovery and sign-out. A repository-only agent cannot truthfully mark this complete.
-7. Signed release APK and distribution require protected signing secrets and a separately approved release process.
-8. Owner acceptance must be recorded before production distribution.
+## 6. Acceptance checklist
 
-## Safety boundaries
+- [ ] One installable PAYNEX APK contains all modules.
+- [ ] Native Google Auth works against the exact Owner allowlist.
+- [ ] Admin Key Auth works with server-side secret verification.
+- [ ] PAYNEX session rotation, expiry, logout and revocation tests pass.
+- [ ] Merchant key is denied from every Owner/Admin endpoint.
+- [ ] LocalProof consent, listener, signed observation, encrypted offline queue and retry work inside the same APK.
+- [ ] All required portal screens and actions have native parity.
+- [ ] API 36 build, tests, lint and artifact verification pass on current head.
+- [ ] Accessibility and physical Android 16 device QA evidence recorded.
+- [ ] Owner acceptance recorded; signed release approved separately.
 
-- UPI Intent/QR, screenshot, notification or customer-provided UTR never establishes bank-confirmed success.
-- LocalProof observations are unverified hints; do not create paid state, verified ledger journals, fulfilment or subscription activation from them.
-- Merchant credentials never gain Owner/Admin or cross-merchant privileges.
-- No production deployment, D1 write, real-money test, credential rotation, signed release or PR merge is claimed here.
+**Current verdict:** design direction and existing separate modules are established. The final combined APK, native Owner authentication, full portal parity, physical-device QA and signed release are not complete. Do not merge or distribute on the basis of the earlier two-artifact CI run alone.

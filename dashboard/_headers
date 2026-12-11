@@ -1,0 +1,16 @@
+# Security headers for statically served pages.
+#
+# The Worker applies these in src/security-headers.js, but static assets are served
+# by the edge asset layer without invoking the Worker, so HTML files reached that way
+# carried no headers at all. This file applies the same set at the asset layer.
+#
+# CSP stays report-only except frame-ancestors, matching the Worker policy, because
+# the dashboards use inline scripts and styles.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: frame-ancestors 'none'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'

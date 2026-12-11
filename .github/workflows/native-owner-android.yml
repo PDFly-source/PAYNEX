@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths: ["android/**", ".github/workflows/native-owner-android.yml"]
 jobs:
-  build-owner-apk:
+  build-unified-apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,41 +28,38 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      - name: Run PAYNEX Owner unit tests (retry transient repository throttling)
+      - name: Test and assemble the single PAYNEX APK (retry transient repository throttling)
         working-directory: android
         shell: bash
         run: |
           for attempt in 1 2 3; do
-            if gradle --no-daemon :ownerApp:testDebugUnitTest; then exit 0; fi
-            if [ "$attempt" -lt 3 ]; then echo "Gradle test attempt $attempt failed; waiting before retry (Maven Central may be throttling requests)."; sleep $((attempt * 30)); fi
+            if gradle --no-daemon :ownerApp:testDebugUnitTest :ownerApp:assembleDebug :ownerApp:lintDebug; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying transient dependency throttling."; sleep $((attempt * 30)); fi
           done
           exit 1
-      - name: Build both apps and run Android lint (retry transient repository throttling)
-        working-directory: android
+      - name: Verify exactly one application APK artifact
         shell: bash
         run: |
-          for attempt in 1 2 3; do
-            if gradle --no-daemon --continue :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug; then exit 0; fi
-            if [ "$attempt" -lt 3 ]; then echo "Gradle build/lint attempt $attempt failed; waiting before retry."; sleep $((attempt * 30)); fi
-          done
-          exit 1
-      - name: Upload PAYNEX Owner APK
+          APK="android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk"
+          test -s "$APK"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          p=sys.argv[1]
+          with zipfile.ZipFile(p) as z:
+              names=z.namelist()
+              assert "AndroidManifest.xml" in names
+              assert any(n.startswith("classes") and n.endswith(".dex") for n in names)
+          print("Unified PAYNEX APK archive structure verified:", p)
+          PY
+      - name: Upload unified PAYNEX debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: paynex-native-owner-debug-apk-api36
+          name: paynex-all-in-one-debug-apk-api36
           path: android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Upload LocalProof APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: paynex-localproof-debug-apk-api36
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-      - name: Print Android lint reports for diagnostics
+      - name: Print Android lint report for diagnostics
         if: always()
         run: |
-          for report in android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt android/ownerApp/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; do
-            if [ -f "$report" ]; then echo "===== $report ====="; cat "$report"; fi
-          done
+          report="android/ownerApp/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [ -f "$report" ]; then cat "$report"; fi

@@ -1,3 +1,5 @@
+> **Current-state correction (11 December 2026, post-merge):** PR #65 is **MERGED**. The current `main` head is `117f255a93a33b94ec8d2f16e21b2b87f5d23efd`. The merge-triggered Pages, staging and Worker-test runs succeeded; the staging workflow reapplied migrations 0033–0036 to staging and deployed the staging Worker. No production workflow ran and production was not deployed by this merge. Production remains **NOT READY / NOT AUTHORIZED**. See [POST-MERGE-STATUS-2026-12-11.md](POST-MERGE-STATUS-2026-12-11.md) for the verified current state, staging side effect, remaining owner actions and release boundary. Historical state statements below are snapshots from before PR #65 merged and are superseded by that report.
+
 # PAYNEX handover
 
 This file is the short entry point. The full history lives in `docs/PAYNEX-HANDOVER.md`, and the latest

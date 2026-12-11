@@ -32,6 +32,9 @@ jobs:
       - name: Check documentation consistency
         working-directory: .
         run: node scripts/check-docs.mjs
+      - name: Dry-run the migration history reconciler
+        working-directory: .
+        run: node scripts/reconcile-migration-history.mjs
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Check the production release gate

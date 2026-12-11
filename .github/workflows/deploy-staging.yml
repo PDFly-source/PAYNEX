@@ -14,6 +14,9 @@ on:
 # Privileged staging deployment is intentionally limited to the trusted
 # auth feature branch and manual dispatch. Pull requests must use CI-only
 # workflows and must never receive the Cloudflare deployment credential.
+permissions:
+  contents: read
+
 concurrency:
   group: paynex-worker-staging-deploy
   cancel-in-progress: true

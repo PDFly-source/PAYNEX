@@ -63,7 +63,7 @@ Refund lifecycle is separate: requested → approved_waiting_provider → provid
 - payment_disputes — provider dispute tracking.
 - merchant_review_records — auditable ownership/risk review status.
 
-The existing offer_catalog, subscriptions, refund_requests, transactions, provider_events, webhook and merchant tables remain in place. This migration is additive and does not drop or rewrite existing records.
+The existing offer_catalog, subscriptions, refund_requests, transactions, webhook and merchant tables remain in place. `provider_events` — DEFERRED; not required for the current PAYNEX product scope (it is not created in production and no migration is added for it). This migration is additive and does not drop or rewrite existing records.
 
 ## Delivery order
 

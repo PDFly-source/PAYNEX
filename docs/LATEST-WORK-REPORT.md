@@ -93,10 +93,11 @@ was enabled and no provider table, index, adapter or test was added.
    `CREATE INDEX IF NOT EXISTS` supporting the live rate-limit retention sweep; `0035` is the
    admin session revocation table without which a stolen admin cookie cannot be revoked;
    `0036` is the storage for the shipped CSP report-only collector. None involves a provider.
-4. **Full classification of all 36 migration files** in `docs/CURRENT-SCOPE.md` section 3:
-   25 already present in production, 3 required now, 1 deferred future feature
-   (`0002_provider_events.sql`), 8 legacy files already present, none blocked, `0037`+ not
-   applicable.
+4. **Full classification of all 36 migration files** in `docs/CURRENT-SCOPE.md` section 3.
+   Exact counts, no double counting: **32 ALREADY PRESENT IN PRODUCTION** (7 legacy files
+   `0002_webhook_secret_encryption`, `0003`-`0008` plus the 25 files `0009`-`0033`),
+   **3 REQUIRED NOW** (`0034`, `0035`, `0036`), **1 DEFERRED FUTURE FEATURE**
+   (`0002_provider_events.sql`), **0 BLOCKED**, **0 NOT APPLICABLE**. 32 + 3 + 1 = 36.
 5. **Current-scope coverage table** for all 15 stated priorities, each mapped to code, routes,
    tables and tests, with production presence verified from the D1 snapshot.
 6. **Documents updated.** New `docs/CURRENT-SCOPE.md`; readiness report, preflight checklist,
@@ -106,3 +107,7 @@ was enabled and no provider table, index, adapter or test was added.
 Verdict is unchanged: **READY FOR OWNER REVIEW, not READY FOR PRODUCTION.** The remaining
 blockers are the human release-safety steps, and the current-scope migrations `0034`-`0036`
 still need an approved release.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

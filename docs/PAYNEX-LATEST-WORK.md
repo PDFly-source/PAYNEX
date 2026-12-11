@@ -523,3 +523,7 @@ no code, migration, provider, secret, permission or production change.
 5. **Documentation** updated so deferred functionality is never described as completed:
    handover, readiness report, preflight checklist, reconciliation, owner blocker, acceptance
    checklist and this log.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

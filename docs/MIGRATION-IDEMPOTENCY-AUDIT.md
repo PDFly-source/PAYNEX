@@ -155,3 +155,6 @@ there is no ledger. Two consequences:
    reproduce this audit from artifact `16509586420` while it is inside its 30-day retention
    window, with no Cloudflare token.
 
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

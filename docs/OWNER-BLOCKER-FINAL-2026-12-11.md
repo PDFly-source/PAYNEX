@@ -173,3 +173,7 @@ GET only; documentation updated.
 **Not done, by rule:** no deployment, no dispatch, no rollback, no remote D1 write or
 migration, no secret or key change, no merchant permission change, no real-money
 transaction, no merge, no PR closure, no environment or ruleset modification.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

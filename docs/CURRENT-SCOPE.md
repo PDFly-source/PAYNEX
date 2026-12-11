@@ -131,6 +131,13 @@ No option is taken in this pass.
 Every file in `worker/migrations` is classified. "Present" is measured against the
 production D1 snapshot in `docs/PROD-REPO-MIGRATION-RECONCILIATION.md`.
 
+**Reconciled totals (36 files, no double counting):** 32 ALREADY PRESENT IN PRODUCTION
+(7 legacy files plus the 25 files `0009`-`0033`), 3 REQUIRED NOW (`0034`, `0035`, `0036`),
+1 DEFERRED FUTURE FEATURE (`0002_provider_events.sql`), 0 BLOCKED, 0 NOT APPLICABLE.
+32 + 3 + 1 = 36. An earlier draft of the latest-work report said "25 present + 8 legacy +
+3 required + 1 deferred", which counted `0002_provider_events.sql` twice; that is corrected
+here and in `docs/LATEST-WORK-REPORT.md`.
+
 | Migration | Classification | Reason |
 | --- | --- | --- |
 | `0002_provider_events.sql` | **DEFERRED FUTURE FEATURE** | provider event replay/dedup; no current feature depends on it |
@@ -141,7 +148,7 @@ production D1 snapshot in `docs/PROD-REPO-MIGRATION-RECONCILIATION.md`.
 | `0006_booking_and_provider_reference.sql` | ALREADY PRESENT IN PRODUCTION | bookings and provider reference column, current feature |
 | `0007_refund_requests.sql` | ALREADY PRESENT IN PRODUCTION | refund requests, current feature |
 | `0008_verification_monitor.sql` | ALREADY PRESENT IN PRODUCTION | verification monitor and risk flags, current feature |
-| `0009` - `0033` | ALREADY PRESENT IN PRODUCTION | verified object-by-object in the reconciliation document |
+| `0009` - `0033` (25 files) | ALREADY PRESENT IN PRODUCTION | verified object-by-object in the reconciliation document |
 | `0034_rate_limit_prune.sql` | **REQUIRED NOW** | single `CREATE INDEX IF NOT EXISTS` on `rate_limits(window_started_at)`; supports the live retention sweep in `src/rate-limits.js`, which runs on every cron and deletes expired rows. Current feature, no provider dependency. |
 | `0035_admin_sessions.sql` | **REQUIRED NOW** | admin session revocation for the current admin portal. Without it `adminAuth` keeps the stateless path, so a stolen admin cookie cannot be revoked at all. Current security scope, no provider dependency. |
 | `0036_csp_reports.sql` | **REQUIRED NOW** | storage for the shipped CSP report-only collector. Without it `POST /api/csp-report` drops every report, so the observation window the CSP rollout depends on cannot start. Current security scope, no provider dependency. |

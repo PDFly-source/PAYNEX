@@ -136,3 +136,7 @@ Owner step after release: `GET /api/v1/personal/public/<bogus-token>` must retur
 3. The repository has exactly one collaborator, so "prevent self-review" cannot be
    satisfied without a second account.
 4. No owner approval exists for any release of `main`.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

@@ -156,3 +156,7 @@ migrations create. No migration in the repository removes data.
 - No production D1 statement was executed by the agent, and none is required to reproduce
   this report: download artifact `16509586420` from run `48760007539` while it is inside its
   30-day retention window.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

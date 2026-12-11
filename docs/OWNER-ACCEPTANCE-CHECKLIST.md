@@ -129,3 +129,7 @@ The agent did not and will not: create, revoke or rotate merchant keys, change m
 permissions or UPI ownership status, create limited-access grants, run real-money tests,
 enable CSP enforcement, deploy, dispatch, roll back, change environment or ruleset settings,
 merge or close a pull request, or write to production D1.
+
+## Scope status
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.

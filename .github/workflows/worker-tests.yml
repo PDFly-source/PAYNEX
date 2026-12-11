@@ -3,8 +3,9 @@ name: PAYNEX worker tests
 on:
   pull_request:
     # chore/staging-migration-tracking-20261211 is here so a PR stacked on that branch
-    # still gets CI; remove it once PR #59 is merged.
-    branches: [main, chore/staging-migration-tracking-20261211, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
+    # still gets CI; remove it once PR #59 is merged. feat/csp-report-collector-20261211
+    # is here for the same reason until PR #60 is merged.
+    branches: [main, chore/staging-migration-tracking-20261211, feat/csp-report-collector-20261211, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
   push:
     branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
 

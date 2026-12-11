@@ -1,0 +1,125 @@
+name: Ops - merchant duplicate reference audit and staging archive rehearsal
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ops/merchant-dedup-audit
+    paths:
+      - .github/workflows/ops-merchant-dedup-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  production-reference-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACTIVE_ID: 2f7f7a91-c597-4bae-8956-f5c089a35cb4
+      PENDING_ID: 84589f1c-ffc1-4a3a-8fab-10ba2c158e65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Reference counts per merchant-scoped table (production, read-only)
+        run: |
+          set -euo pipefail
+          # Read-only convention guard: single SELECT/WITH statement only.
+          q() {
+            local sql="$1" label="$2"
+            if ! printf '%s' "$sql" | grep -qiE '^[[:space:]]*(select|with)[[:space:]]'; then
+              echo "REFUSED: not a SELECT/WITH: $label"; exit 1
+            fi
+            if printf '%s' "$sql" | grep -q ';'; then
+              echo "REFUSED: multi-statement SQL: $label"; exit 1
+            fi
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --command "$sql" --json
+          }
+          echo "### merchant rows (status and key/access counters only)"
+          q "SELECT id,status,currency,created_at,(SELECT COUNT(*) FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_keys,(SELECT COUNT(*) FROM api_keys k2 WHERE k2.merchant_id=m.id) AS total_keys,(SELECT COUNT(*) FROM merchant_limited_access a WHERE a.merchant_id=m.id AND a.revoked_at IS NULL) AS limited_access,(SELECT COUNT(*) FROM gateway_applications g WHERE lower(g.applicant_email)=lower(m.email)) AS email_matched_applications FROM merchants m WHERE m.id IN ('$ACTIVE_ID','$PENDING_ID') ORDER BY id" "merchant rows"
+          echo "### dependency scan"
+          PAIRS=$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT m.name AS t, p.name AS c FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type='table' AND p.name LIKE '%merchant%' ORDER BY 1,2" --json | python3 -c "import sys,json;d=json.load(sys.stdin);print('\n'.join(r['t']+'|'+r['c'] for r in d[0]['results']))")
+          while IFS='|' read -r t c; do
+            [ -z "$t" ] && continue
+            OUT=$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS n FROM \"$t\" WHERE \"$c\"='$PENDING_ID'" --json | python3 -c "import sys,json;d=json.load(sys.stdin);print(d[0]['results'][0]['n'])")
+            if [ "$OUT" != "0" ]; then echo "PENDING_DEPENDENCY $t.$c = $OUT"; fi
+          done <<< "$PAIRS"
+          echo "### active record dependencies (informational)"
+          while IFS='|' read -r t c; do
+            [ -z "$t" ] && continue
+            OUT=$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS n FROM \"$t\" WHERE \"$c\"='$ACTIVE_ID'" --json | python3 -c "import sys,json;d=json.load(sys.stdin);print(d[0]['results'][0]['n'])")
+            if [ "$OUT" != "0" ]; then echo "ACTIVE_DEPENDENCY $t.$c = $OUT"; fi
+          done <<< "$PAIRS"
+          echo "### audit actions recorded against the pending duplicate"
+          q "SELECT action,COUNT(*) AS n FROM audit_logs WHERE merchant_id='$PENDING_ID' GROUP BY action ORDER BY action" "pending audit actions"
+          echo "### financial tables touching the pending duplicate (must all be zero)"
+          q "SELECT (SELECT COUNT(*) FROM transactions WHERE merchant_id='$PENDING_ID') AS transactions,(SELECT COUNT(*) FROM orders WHERE merchant_id='$PENDING_ID') AS orders,(SELECT COUNT(*) FROM payment_attempts WHERE merchant_id='$PENDING_ID') AS payment_attempts,(SELECT COUNT(*) FROM ledger_journals WHERE merchant_id='$PENDING_ID') AS journals,(SELECT COUNT(*) FROM ledger_entries WHERE merchant_id='$PENDING_ID') AS entries,(SELECT COUNT(*) FROM refund_requests WHERE merchant_id='$PENDING_ID') AS refunds,(SELECT COUNT(*) FROM reconciliation_cases WHERE merchant_id='$PENDING_ID') AS recon_cases" "pending financial footprint"
+
+  staging-archive-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Seed staging duplicate fixtures (staging D1 only)
+        run: |
+          set -euo pipefail
+          cat > /tmp/dup-seed.sql <<'SQL'
+          INSERT OR REPLACE INTO merchants (id,business_name,email,upi_id,currency,status,upi_account_type,upi_ownership_verified)
+          VALUES ('fixture-dup-pending','Fixture Dup','fixture-dup@paynex.test',NULL,'INR','pending','personal',0),
+                 ('fixture-dup-blocked','Fixture Dup Blocked','fixture-dup2@paynex.test',NULL,'INR','pending','personal',0);
+          INSERT OR REPLACE INTO merchant_review_records (id,merchant_id,review_type,status,notes)
+          VALUES ('fixture-dup-review','fixture-dup-pending','identity','pending','fixture review');
+          INSERT OR REPLACE INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json)
+          VALUES ('fixture-dup-audit','fixture-dup-pending','system','merchant.application.submitted','merchant','fixture-dup-pending','{"fixture":true}');
+          INSERT OR REPLACE INTO gateway_applications (id,applicant_email,applicant_name,business_name,business_type,use_case,status)
+          VALUES ('fixture-dup-app','fixture-dup@paynex.test','Fixture Dup','Fixture Dup','individual','fixture duplicate cleanup rehearsal','submitted');
+          INSERT OR REPLACE INTO api_keys (id,merchant_id,key_hash,label,revoked_at)
+          VALUES ('fixture-dup-key-revoked','fixture-dup-pending','fixture-hash-revoked','fixture','2026-01-01 00:00:00');
+          INSERT OR REPLACE INTO api_keys (id,merchant_id,key_hash,label,revoked_at)
+          VALUES ('fixture-dup-blocked-key','fixture-dup-blocked','fixture-hash-active','fixture',NULL);
+          SQL
+          sed -i 's/^          //' /tmp/dup-seed.sql
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=/tmp/dup-seed.sql --json
+      - name: Rehearse the archive semantics used by the admin endpoint
+        run: |
+          set -euo pipefail
+          q() { echo "### $2"; npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "$1" --json; }
+          q "SELECT EXISTS(SELECT 1 FROM merchant_limited_access WHERE merchant_id='fixture-dup-pending' AND revoked_at IS NULL) AS limited_access,EXISTS(SELECT 1 FROM api_keys WHERE merchant_id='fixture-dup-pending' AND revoked_at IS NULL) AS active_keys,EXISTS(SELECT 1 FROM transactions WHERE merchant_id='fixture-dup-pending') AS transactions,EXISTS(SELECT 1 FROM payment_links WHERE merchant_id='fixture-dup-pending') AS payment_links" "precondition for the duplicate (all must be 0)"
+          q "SELECT EXISTS(SELECT 1 FROM api_keys WHERE merchant_id='fixture-dup-blocked' AND revoked_at IS NULL) AS active_keys_for_blocked_fixture" "blocked fixture precondition (1 = archive would be refused)"
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "UPDATE merchants SET status='suspended' WHERE id='fixture-dup-pending' AND status='pending'" --json > /dev/null
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) SELECT 'fixture-dup-archive-audit',id,'admin-secret-key','merchant.pending_archived','merchant',id,'{\"reason\":\"fixture duplicate\",\"previous_status\":\"pending\",\"preserved_history\":true}' FROM merchants WHERE id='fixture-dup-pending' AND status='suspended'" --json > /dev/null
+          q "SELECT id,status FROM merchants WHERE id='fixture-dup-pending'" "status after archive rehearsal (expect suspended)"
+          q "SELECT (SELECT COUNT(*) FROM audit_logs WHERE merchant_id='fixture-dup-pending') AS audit_rows,(SELECT COUNT(*) FROM merchant_review_records WHERE merchant_id='fixture-dup-pending') AS review_rows,(SELECT COUNT(*) FROM gateway_applications WHERE id='fixture-dup-app') AS application_rows,(SELECT COUNT(*) FROM api_keys WHERE merchant_id='fixture-dup-pending') AS key_rows" "history preserved after archive (expect 3 audit rows, 1 review, 1 application, 1 key)"
+          q "SELECT action FROM audit_logs WHERE merchant_id='fixture-dup-pending' AND action='merchant.pending_archived'" "archive audit action present"
+      - name: Cleanup fixtures and prove cleanup
+        if: always()
+        run: |
+          set -euo pipefail
+          cat > /tmp/dup-cleanup.sql <<'SQL'
+          DELETE FROM audit_logs WHERE merchant_id IN ('fixture-dup-pending','fixture-dup-blocked') OR id='fixture-dup-archive-audit';
+          DELETE FROM merchant_review_records WHERE merchant_id IN ('fixture-dup-pending','fixture-dup-blocked');
+          DELETE FROM gateway_applications WHERE id='fixture-dup-app';
+          DELETE FROM api_keys WHERE merchant_id IN ('fixture-dup-pending','fixture-dup-blocked');
+          DELETE FROM merchants WHERE id IN ('fixture-dup-pending','fixture-dup-blocked');
+          SQL
+          sed -i 's/^          //' /tmp/dup-cleanup.sql
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=/tmp/dup-cleanup.sql --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT (SELECT COUNT(*) FROM merchants WHERE id LIKE 'fixture-dup%') AS merchants,(SELECT COUNT(*) FROM api_keys WHERE merchant_id LIKE 'fixture-dup%') AS keys,(SELECT COUNT(*) FROM audit_logs WHERE merchant_id LIKE 'fixture-dup%') AS audits,(SELECT COUNT(*) FROM merchant_review_records WHERE merchant_id LIKE 'fixture-dup%') AS reviews,(SELECT COUNT(*) FROM gateway_applications WHERE id LIKE 'fixture-dup%') AS applications" --json

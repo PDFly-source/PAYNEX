@@ -4,7 +4,7 @@ Canonical long-form log: `docs/PAYNEX-LATEST-WORK.md`. This file records the new
 
 ## 11 December 2026 — owner acceptance execution
 
-Baseline `main` `f34ce91c15`; production release `3ac39fe5` (run 48608712190) untouched.
+Baseline `main` `2b0fe9e384` after the approved merge of PRs #51, #52 and #50; production release `3ac39fe5` (run 48608712190) untouched and still serving traffic.
 
 Verified in this pass:
 - Admin secret-key login works through the supported same-origin flow; cross-origin, missing-cookie and

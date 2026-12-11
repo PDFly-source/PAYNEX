@@ -30,7 +30,22 @@ jobs:
       - name: Read-only ledger, order and reconciliation audit (production)
         run: |
           set -euo pipefail
-          q() { echo ""; echo "### $2"; npx wrangler d1 execute paynex-db --remote --command "$1" --json; }
+          # Read-only convention guard: this workflow must never mutate production.
+          # Every statement must be a single SELECT/WITH with no statement separator.
+          q() {
+            local sql="$1" label="$2"
+            if ! printf '%s' "$sql" | grep -qiE '^[[:space:]]*(select|with)[[:space:]]'; then
+              echo "REFUSED: statement is not a SELECT/WITH: $label"
+              exit 1
+            fi
+            if printf '%s' "$sql" | grep -q ';'; then
+              echo "REFUSED: multi-statement SQL is not allowed: $label"
+              exit 1
+            fi
+            echo ""
+            echo "### $label"
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --command "$sql" --json
+          }
           q "SELECT (SELECT COUNT(*) FROM merchants) merchants,(SELECT COUNT(*) FROM transactions) transactions,(SELECT COUNT(*) FROM orders) orders,(SELECT COUNT(*) FROM payment_attempts) payment_attempts,(SELECT COUNT(*) FROM ledger_journals) journals,(SELECT COUNT(*) FROM ledger_entries) entries,(SELECT COUNT(*) FROM merchant_payment_confirmations) attestations,(SELECT COUNT(*) FROM reconciliation_cases) recon_cases,(SELECT COUNT(*) FROM refund_requests) refunds,(SELECT COUNT(*) FROM idempotency_keys) idempotency_keys,(SELECT COUNT(*) FROM audit_logs) audit_rows" "row counts"
           q "SELECT COUNT(*) AS unbalanced_journals FROM (SELECT journal_id,SUM(CASE WHEN side='debit' THEN amount_minor ELSE 0 END) AS d,SUM(CASE WHEN side='credit' THEN amount_minor ELSE 0 END) AS c FROM ledger_entries GROUP BY journal_id HAVING d<>c)" "journals where debits <> credits (must be 0)"
           q "SELECT COUNT(*) AS journal_total_mismatch FROM ledger_journals j JOIN (SELECT journal_id,SUM(CASE WHEN side='debit' THEN amount_minor ELSE 0 END) AS d FROM ledger_entries GROUP BY journal_id) e ON e.journal_id=j.id WHERE e.d<>j.total_minor" "journals whose entries do not match total_minor (must be 0)"

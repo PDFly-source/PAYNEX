@@ -42,17 +42,17 @@ jobs:
         run: echo "PAYNEX staging only; production Worker and database are not targeted."
       - name: Apply staging gateway application migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0009_gateway_applications.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0009_gateway_applications.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply staging Better Auth schema migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0010_better_auth_core.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0010_better_auth_core.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply staging legacy application import migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0011_legacy_application_import.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0011_legacy_application_import.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply staging merchant UPI account type migration (idempotent)
@@ -60,56 +60,56 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_account_type'" --json --env staging)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_account_type'" --json --env staging)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
             echo "upi_account_type already exists; skipping previously applied migration."
           else
-            npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0012_merchant_upi_account_type.sql --env staging
+            npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0012_merchant_upi_account_type.sql --env staging
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply merchant attestation separation migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0022_merchant_attestation_separation.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0022_merchant_attestation_separation.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply limited merchant dashboard access migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0023_merchant_limited_dashboard_access.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0023_merchant_limited_dashboard_access.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply limited merchant workspace and sandbox migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0024_merchant_limited_workspace_sandbox.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0024_merchant_limited_workspace_sandbox.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply mode-aware merchant onboarding migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0025_merchant_mode_aware_onboarding.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0025_merchant_mode_aware_onboarding.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply encrypted private KYC document migration
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0026_private_kyc_documents.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0026_private_kyc_documents.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Backfill legacy merchant Mode A/B/C onboarding profiles
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0027_backfill_merchant_mode_onboarding.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0027_backfill_merchant_mode_onboarding.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply LocalProof device observation schema (idempotent)
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0028_localproof_device_observation.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0028_localproof_device_observation.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply LocalProof observation direction migration (skip if already present)
         working-directory: worker
         run: |
-          if npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --env staging --json >/dev/null 2>&1; then
+          if npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --env staging --json >/dev/null 2>&1; then
             echo "LocalProof direction column already exists."
           else
-            npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0029_localproof_observation_direction.sql --env staging
+            npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0029_localproof_observation_direction.sql --env staging
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -117,32 +117,32 @@ jobs:
         working-directory: worker
         run: |
           set -euo pipefail
-          npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_payment_confirmations'" --json
-          npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_merchant_payment_confirmations_order','idx_merchant_payment_confirmations_reference') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_payment_confirmations'" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_merchant_payment_confirmations_order','idx_merchant_payment_confirmations_reference') ORDER BY name" --json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply personal collection lane schema (idempotent)
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0031_personal_collection_lane.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0031_personal_collection_lane.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply public checkout link schema (idempotent)
         working-directory: worker
-        run: npx wrangler d1 execute paynex-v2-staging --remote --file=./migrations/0032_public_checkout_links.sql --env staging
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0032_public_checkout_links.sql --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify personal collection staging schema
         working-directory: worker
         run: |
           set -euo pipefail
-          npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT status FROM personal_collection_orders LIMIT 0" --json
-          npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_personal_orders_amount_active'" --json
-          npx wrangler d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_collection_checkout_links','personal_collection_public_orders') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT status FROM personal_collection_orders LIMIT 0" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_personal_orders_amount_active'" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_collection_checkout_links','personal_collection_public_orders') ORDER BY name" --json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy staging Worker only
         working-directory: worker
-        run: npx wrangler deploy --env staging
+        run: npx wrangler@4.173.0 deploy --env staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Smoke-test staging health and pending-only payment policy

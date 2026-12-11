@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          npx wrangler d1 export paynex-db --remote --skip-confirmation --output=./artifacts/paynex-db-before-release.sql
+          npx wrangler@4.173.0 d1 export paynex-db --remote --skip-confirmation --output=./artifacts/paynex-db-before-release.sql
           test -s ./artifacts/paynex-db-before-release.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -83,41 +83,41 @@ jobs:
       - name: Apply gateway application, Better Auth and legacy import migrations
         run: |
           set -euo pipefail
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0009_gateway_applications.sql
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0010_better_auth_core.sql
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0011_legacy_application_import.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0009_gateway_applications.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0010_better_auth_core.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0011_legacy_application_import.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply merchant UPI account type migration only when missing
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_account_type'" --json)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_account_type'" --json)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
             echo "upi_account_type already exists; skipping."
           else
-            npx wrangler d1 execute paynex-db --remote --file=./migrations/0012_merchant_upi_account_type.sql
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0012_merchant_upi_account_type.sql
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply billing and commercial migrations
         run: |
           set -euo pipefail
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0013_hybrid_settlement_commission.sql
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0014_billing_invoices_double_entry.sql
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0015_billing_invoice_payment_reference.sql
-          npx wrangler d1 execute paynex-db --remote --file=./migrations/0016_invoice_item_credit_status.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0013_hybrid_settlement_commission.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0014_billing_invoices_double_entry.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0015_billing_invoice_payment_reference.sql
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0016_invoice_item_credit_status.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply unified checkout migration with partial-state guard
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT SUM(CASE WHEN name IN ('base_amount_minor','unique_paise_offset_minor') THEN 1 ELSE 0 END) AS present FROM pragma_table_info('transactions')" --json)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT SUM(CASE WHEN name IN ('base_amount_minor','unique_paise_offset_minor') THEN 1 ELSE 0 END) AS present FROM pragma_table_info('transactions')" --json)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2'; then
             echo "Unified checkout columns already exist; skipping migration."
           elif printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*0'; then
-            npx wrangler d1 execute paynex-db --remote --file=./migrations/0017_phase3_unified_checkout.sql
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0017_phase3_unified_checkout.sql
           else
             echo "::error::Partial unified checkout column state; stop for manual schema review."
             exit 1
@@ -125,114 +125,114 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply PAYNEX V2 foundation migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0018_pay-nex-10-system-foundation.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0018_pay-nex-10-system-foundation.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply Direct UPI ownership gate only when missing
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_ownership_verified'" --json)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_ownership_verified'" --json)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
             echo "upi_ownership_verified already exists; skipping."
           else
-            npx wrangler d1 execute paynex-db --remote --file=./migrations/0019_direct_upi_ownership_gate.sql
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0019_direct_upi_ownership_gate.sql
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply immutable double-entry ledger migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0020_v2_double_entry_ledger.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0020_v2_double_entry_ledger.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply reconciliation replay protection indexes
         shell: bash
         run: |
           set -euo pipefail
-          schema="$(npx wrangler d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='index' AND name IN ('idx_reconciliation_matched_ref_once','idx_reconciliation_matched_transaction_once')" --json)"
+          schema="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='index' AND name IN ('idx_reconciliation_matched_ref_once','idx_reconciliation_matched_transaction_once')" --json)"
           if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2'; then
             echo "Reconciliation replay-protection indexes already exist; skipping."
           else
-            duplicates="$(npx wrangler d1 execute paynex-db --remote --command "SELECT COUNT(*) AS duplicate_groups FROM (SELECT merchant_id, external_reference FROM reconciliation_items WHERE item_status='matched' AND external_reference IS NOT NULL AND external_reference<>'' GROUP BY merchant_id, external_reference HAVING COUNT(*)>1 UNION ALL SELECT merchant_id, transaction_id FROM reconciliation_items WHERE item_status='matched' AND transaction_id IS NOT NULL GROUP BY merchant_id, transaction_id HAVING COUNT(*)>1)" --json)"
+            duplicates="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS duplicate_groups FROM (SELECT merchant_id, external_reference FROM reconciliation_items WHERE item_status='matched' AND external_reference IS NOT NULL AND external_reference<>'' GROUP BY merchant_id, external_reference HAVING COUNT(*)>1 UNION ALL SELECT merchant_id, transaction_id FROM reconciliation_items WHERE item_status='matched' AND transaction_id IS NOT NULL GROUP BY merchant_id, transaction_id HAVING COUNT(*)>1)" --json)"
             if ! printf '%s' "$duplicates" | grep -Eq '"duplicate_groups"[[:space:]]*:[[:space:]]*0'; then
               echo "::error::Existing matched reconciliation duplicates need manual review; refusing to create uniqueness constraints."
               exit 1
             fi
-            npx wrangler d1 execute paynex-db --remote --file=./migrations/0021_reconciliation_replay_protection.sql
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0021_reconciliation_replay_protection.sql
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply merchant attestation separation migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0022_merchant_attestation_separation.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0022_merchant_attestation_separation.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply limited merchant dashboard access migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0023_merchant_limited_dashboard_access.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0023_merchant_limited_dashboard_access.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply limited merchant workspace and sandbox migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0024_merchant_limited_workspace_sandbox.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0024_merchant_limited_workspace_sandbox.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply mode-aware merchant onboarding migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0025_merchant_mode_aware_onboarding.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0025_merchant_mode_aware_onboarding.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply encrypted private KYC document migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0026_private_kyc_documents.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0026_private_kyc_documents.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Backfill legacy merchant Mode A/B/C onboarding profiles
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0027_backfill_merchant_mode_onboarding.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0027_backfill_merchant_mode_onboarding.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply LocalProof device observation schema (idempotent)
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0028_localproof_device_observation.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0028_localproof_device_observation.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply LocalProof observation direction migration (skip if already present)
         run: |
-          if npx wrangler d1 execute paynex-db --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --json >/dev/null 2>&1; then
+          if npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --json >/dev/null 2>&1; then
             echo "LocalProof direction column already exists."
           else
-            npx wrangler d1 execute paynex-db --remote --file=./migrations/0029_localproof_observation_direction.sql
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0029_localproof_observation_direction.sql
           fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply isolated sandbox API key migration
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0030_limited_sandbox_api_keys.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0030_limited_sandbox_api_keys.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply personal collection lane schema (idempotent)
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0031_personal_collection_lane.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0031_personal_collection_lane.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply public checkout link schema (idempotent)
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0032_public_checkout_links.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0032_public_checkout_links.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply personal sweep automation schema (idempotent)
-        run: npx wrangler d1 execute paynex-db --remote --file=./migrations/0033_personal_sweep.sql
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0033_personal_sweep.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gateway_applications','account','orders','payment_attempts','payment_routing_rules','reconciliation_batches','saas_invoices','ledger_accounts','ledger_journals','ledger_entries','merchant_review_records','localproof_devices','localproof_nonces','localproof_observations','localproof_audit_events') ORDER BY name" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_payment_confirmations'" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('merchant_mode_onboarding','merchant_kyc_documents','merchant_limited_access','merchant_limited_workspace','merchant_sandbox_checkouts') ORDER BY name" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='sandbox_api_keys'" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_merchant_payment_confirmations_order','idx_merchant_payment_confirmations_reference') ORDER BY name" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('merchants') WHERE name IN ('upi_account_type','upi_ownership_verified') ORDER BY name" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('transactions') WHERE name IN ('base_amount_minor','unique_paise_offset_minor') ORDER BY name" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT status FROM personal_collection_orders LIMIT 0" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_personal_orders_amount_active'" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_collection_checkout_links','personal_collection_public_orders') ORDER BY name" --json
-          npx wrangler d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gateway_applications','account','orders','payment_attempts','payment_routing_rules','reconciliation_batches','saas_invoices','ledger_accounts','ledger_journals','ledger_entries','merchant_review_records','localproof_devices','localproof_nonces','localproof_observations','localproof_audit_events') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='merchant_payment_confirmations'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('merchant_mode_onboarding','merchant_kyc_documents','merchant_limited_access','merchant_limited_workspace','merchant_sandbox_checkouts') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='sandbox_api_keys'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_merchant_payment_confirmations_order','idx_merchant_payment_confirmations_reference') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('merchants') WHERE name IN ('upi_account_type','upi_ownership_verified') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('transactions') WHERE name IN ('base_amount_minor','unique_paise_offset_minor') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT status FROM personal_collection_orders LIMIT 0" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_personal_orders_amount_active'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_collection_checkout_links','personal_collection_public_orders') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders') ORDER BY name" --json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy production Worker and dashboard assets
-        run: npx wrangler deploy
+        run: npx wrangler@4.173.0 deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify production health endpoint

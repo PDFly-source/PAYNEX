@@ -7,6 +7,39 @@ Canonical long-form log: `docs/PAYNEX-LATEST-WORK.md`. This file records the new
 > commits change the branch SHA but not the deployed or code state. Quote `63e2cf6cee` for code state and the
 > newest `docs:` commit for documentation state.
 
+## 11 December 2026 — staging completion: migrations, F3 authenticated verification, CSP collector
+
+Code state `4f4c63bed9` (PR #58). Staging serves it as deployment `7f4b0847-b905-439f-b190-a02c709aba48` (created `2026-12-11T07:10:39Z`,
+run 48734055101). Production is untouched: `b00bbdef`, release commit `3ac39fe5`.
+
+**Staging migrations 0034/0035 — PASS.** Staging D1 contains `admin_sessions` (9 columns),
+`idx_rate_limits_window_started_at` and `personal_sweep_runs`. `csp_reports` (0036) is absent by design.
+
+**F3 admin sessions — PASS, 24/24 authenticated checks** against staging with the secret read from the
+runtime store (never printed, never written to a file): login, cookie shape (`__Host-`, HttpOnly, Secure,
+SameSite=Strict, Max-Age, 3-part signed payload), session identity, listing with `current_session_tracked`,
+second-browser login, single revocation, revoked cookie rejected, caller still valid, pre-migration cookie
+(signed but no row) rejected, expired cookie rejected, forged signature rejected, forged nonce rejected,
+cross-origin login and cross-origin revoke-all rejected, `revoke-all?keep_current=1` revoking others while
+keeping the caller, logout revocation, logged-out cookie rejected. Read-only staging D1 confirms 5 session
+rows, 3 revoked with reasons `admin_revoked`/`logout`/`revoked_all`, one `admin.sessions.revoked_all` audit
+row, and `nonce_hash` stored at 64 hex characters with no raw nonce. **Session expiry is verified at the
+signature layer only; the 8-hour row expiry is NOT TESTED.**
+
+**Migration workflow correction — PR #59.** `deploy-worker.yml` had never applied 0033, 0034 or 0035; the PR
+adds them in order, adds `scripts/check-migrations.mjs` with explicit rules, and runs that check in
+`worker-tests.yml` and at the start of the staging deploy. The check fails on the pre-fix workflow with
+exactly those three migrations and passes after the fix.
+
+**CSP report collector — PR #60** (stacked on #59). `POST /api/csp-report`, report-only, 8 KiB bound,
+60/minute per hashed address, allowlisted fields only (paths without query strings, origins, directive
+vocabulary, sample hash), 14-day retention, 13 unit tests, worker suite 262/262. **Not deployed, so there is
+no live staging collection evidence yet**, and enforcement is unchanged.
+
+**PR #53 reconciliation.** Its four unique documents are preserved in `docs/` with a reconciliation section
+each: `PR-REVIEW-20261211.md`, `PROD-STAGING-DIFFERENCE-AND-RELEASE-PLAN.md`,
+`SECURITY-REMEDIATION-PROPOSAL.md`, `OWNER-ACTION-CHECKLIST.md`. PR #53 itself stays open and unmerged.
+
 ## 11 December 2026 — PR #54 merged (read-only audit guard)
 
 `main` moved from `2b0fe9e384` to **`63e2cf6cee`** by squashing PR #54 (head `0e3879d80f`) on 11 December

@@ -275,3 +275,70 @@ Run 48616811876 (`Ops - staging personal lane sweep and public checkout e2e`) co
 **Still open and unmerged:** PR #53. It is the only place where `docs/OWNER-ACTION-CHECKLIST.md`, `docs/SECURITY-REMEDIATION-PROPOSAL.md`, `docs/PROD-STAGING-DIFFERENCE-AND-RELEASE-PLAN.md` and `docs/PR-REVIEW-20261211.md` exist, so those four documents are absent from `main` until the owner decides.
 
 **New finding, not fixed.** The four deploy workflows (`deploy-production.yml`, `deploy-staging.yml`, `deploy-v2-staging.yml`, `deploy-worker.yml`) still call `npx wrangler d1 execute` without a version pin. PR #54 pinned only the two audit workflows, which matches its stated scope, but a wrangler minor release can still change `d1 execute` behaviour under a production-facing release workflow. Recommended follow-up: pin the deploy workflows to `4.173.0` in a separate approved change, with a staging run first.
+
+### Staging completion: migrations, F3 authenticated verification, CSP collector — 11 December 2026
+
+Code state `4f4c63bed9` (PR #58). Staging Cloudflare deployment `7f4b0847-b905-439f-b190-a02c709aba48`, created `2026-12-11T07:10:39Z`
+(run 48734055101, `Deploy PAYNEX Staging API`, SUCCESS). Production Cloudflare deployment
+`b00bbdef-ffd8-4601-895b-64cd5d187165`, created `2026-12-10T17:51:14Z`, release commit `3ac39fe5`:
+**unchanged**.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Staging migration 0033 | PASS | `personal_sweep_runs` present in staging D1 |
+| Staging migration 0034 | PASS | `idx_rate_limits_window_started_at` present |
+| Staging migration 0035 | PASS | `admin_sessions` present, 9 columns |
+| Staging migration 0036 (`csp_reports`) | NOT APPLIED | Code is in open PR #60 |
+| F3 authenticated matrix | PASS 24/24 | see the table below |
+| Worker suite | PASS 262/262 | `npm test` in `worker/` |
+| Migration tracking check | PASS 36 files | `node scripts/check-migrations.mjs` |
+| Production deploy in this pass | NONE | guarded workflow not dispatched |
+
+The authenticated F3 matrix was executed against staging only, using the admin secret from the runtime
+secret store. The key was never printed, logged, written to a file or included in any artefact.
+
+| # | Check | Expected | Observed |
+| --- | --- | --- | --- |
+| 1 | `/health` unauthenticated | 200 | 200, `ok:true` |
+| 2 | Session list without a cookie | 401 | 401 |
+| 3 | Cross-origin `key-login` | 403 | 403 "A same-origin request is required." |
+| 4 | Admin login (A) | 200 | 200, `authenticated:true` |
+| 5 | Cookie shape | `__Host-`, HttpOnly, Secure, SameSite=Strict, Max-Age, 3-part payload | all present |
+| 6 | `GET /api/admin/session` | 200 | 200, `auth_method:secret_key` |
+| 7 | Session listing | 1 row, `current_session_tracked:true` | 1 row, 1 active, tracked |
+| 8 | Second-browser login (B) | 200 | 200 |
+| 9 | Listing shows two sessions | 2 active | 2 active |
+| 10 | Revoke B by id | 200 `revoked:true` | 200, `revoked:true` |
+| 11 | Revoked cookie B | 401 | 401 |
+| 12 | Caller A unaffected | 200 | 200 |
+| 13 | Pre-migration cookie (valid signature, no row) | 401 | 401 |
+| 14 | Expired cookie | 401 | 401 |
+| 15 | Forged signature | 401 | 401 |
+| 16 | Forged nonce with reused signature | 401 | 401 |
+| 17 | Cross-origin `revoke-all` | 403 | 403 |
+| 18 | Forced re-login (C) | 200 | 200 |
+| 19 | `revoke-all?keep_current=1` | 200, others revoked, caller kept | `revoked:1`, `kept_current:true` |
+| 20 | Current session after revoke-all | 200 | 200 |
+| 21 | Other session after revoke-all | 401 | 401 |
+| 22 | Logout | 200 | 200, `ok:true` |
+| 23 | Logged-out cookie | 401 | 401 |
+| 24 | Final listing | active 1, revoked 3 | rows 4, active 1, revoked 3 |
+
+Read-only staging D1 confirms the audit trail: session rows carry `revoked_reason` values `admin_revoked`,
+`logout` and `revoked_all`; `admin.sessions.revoked_all` appears once in `audit_logs`; `nonce_hash` is 64 hex
+characters, so no raw nonce is stored and a database read cannot reconstruct a cookie.
+
+**Session expiry, stated precisely.** Expiry is verified at the signature layer: a correctly signed cookie
+whose `expires` value is in the past is rejected with 401. The 8-hour *row* expiry (`expires_at` in
+`admin_sessions`) is **NOT TESTED**, because proving it requires waiting eight hours or a clock change. Do
+not describe it as verified.
+
+**CSP report collector.** Implemented in PR #60 (`POST /api/csp-report`, report-only, 8 KiB bound, 60/minute
+per hashed address, allowlisted fields, 14-day retention, 13 tests). It is **not deployed**, so no live
+staging report has been collected and none is claimed. Enforcement is unchanged: the policy remains
+report-only.
+
+**Migration workflow correction.** PR #59 adds migrations 0033, 0034 and 0035 to `deploy-worker.yml` in order
+and adds `scripts/check-migrations.mjs`, which fails when a migration is untracked, when the staging deployer
+skips or reorders one, when a staging workflow points at production, or when the production workflow loses its
+`DEPLOY-PRODUCTION` gate or gains a staging reference.

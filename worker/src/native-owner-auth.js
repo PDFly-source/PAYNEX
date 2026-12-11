@@ -75,6 +75,48 @@ async function issueSession(env, request, email, authMethod) {
   };
 }
 
+
+function decodeBase64Url(value) {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
+  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+}
+
+async function verifyGoogleIdToken(token, env) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
+  try {
+    const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0])));
+    const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
+    if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
+    const audience = String(env.NATIVE_GOOGLE_CLIENT_ID || "").trim();
+    const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
+    if (!audience || !allowedEmail) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) return null;
+    if (claims.aud !== audience || (claims.azp && claims.azp !== audience)) return null;
+    if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3600) return null;
+    if (!Number.isSafeInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) return null;
+    if (typeof claims.sub !== "string" || claims.sub.length < 5 || claims.email_verified !== true) return null;
+    const email = String(claims.email || "").trim().toLowerCase();
+    if (!email || email !== allowedEmail) return null;
+    const keyResponse = await fetch("https://www.googleapis.com/oauth2/v3/certs", { cf: { cacheTtl: 300, cacheEverything: true } });
+    if (!keyResponse.ok) return null;
+    const keySet = await keyResponse.json();
+    const jwk = keySet.keys?.find((key) => key.kid === header.kid && key.kty === "RSA" && key.use === "sig");
+    if (!jwk) return null;
+    const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const verified = await crypto.subtle.verify(
+      { name: "RSASSA-PKCS1-v1_5" },
+      publicKey,
+      decodeBase64Url(parts[2]),
+      new TextEncoder().encode(parts[0] + "." + parts[1])
+    );
+    return verified ? { email, subject: claims.sub } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyNativeOwnerAccess(request, env) {
   const token = bearer(request);
   if (!token) return null;
@@ -96,6 +138,20 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
   if (!url.pathname.startsWith("/api/native/owner/")) return null;
   if (request.method !== "POST" && !(request.method === "GET" && url.pathname === "/api/native/owner/session")) {
     return response({ error: "Method not allowed" }, 405, origin);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/native/owner/google-login") {
+    const raw = await request.text();
+    if (raw.length > 16384) return response({ error: "Invalid request" }, 413, origin);
+    let body;
+    try { body = JSON.parse(raw); } catch { body = null; }
+    const identity = await verifyGoogleIdToken(body?.id_token, env);
+    if (!identity) return response({ error: "Google identity could not be verified or is not authorised" }, 401, origin);
+    try {
+      return response(await issueSession(env, request, identity.email, "google"), 200, origin);
+    } catch {
+      return response({ error: "Native Owner session storage is unavailable" }, 503, origin);
+    }
   }
 
   if (request.method === "POST" && url.pathname === "/api/native/owner/admin-key-login") {

@@ -105,19 +105,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Install Android SDK packages
+      - name: Install Android 16 SDK packages
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-      - name: Build LocalProof debug APK
-        uses: gradle/gradle-build-action@v3
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Set up Gradle with dependency cache
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
-          build-root-directory: android
-          arguments: --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          gradle-version: "8.11.1"
+      - name: Build LocalProof debug APK (retry transient repository throttling)
+        working-directory: android
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying after possible Maven Central throttling."; sleep $((attempt * 30)); fi
+          done
+          exit 1
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

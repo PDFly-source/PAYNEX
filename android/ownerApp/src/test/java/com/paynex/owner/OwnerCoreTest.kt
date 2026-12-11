@@ -1,0 +1,92 @@
+package com.paynex.owner
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OwnerCoreTest {
+
+    @Test
+    fun `money is rendered from exact minor units`() {
+        assertEquals("₹1500.00", OwnerCore.formatMinor(150000))
+        assertEquals("₹0.07", OwnerCore.formatMinor(7))
+        assertEquals("—", OwnerCore.formatMinor(0))
+        assertEquals("—", OwnerCore.formatMinor(-1))
+    }
+
+    @Test
+    fun `amounts parse to paise and reject junk`() {
+        assertEquals(150050L, OwnerCore.parseAmountToMinor("1500.5"))
+        assertEquals(150000L, OwnerCore.parseAmountToMinor("1500"))
+        assertEquals(99L, OwnerCore.parseAmountToMinor("0.99"))
+        assertNull(OwnerCore.parseAmountToMinor("0"))
+        assertNull(OwnerCore.parseAmountToMinor("-5"))
+        assertNull(OwnerCore.parseAmountToMinor("1.234"))
+        assertNull(OwnerCore.parseAmountToMinor("abc"))
+        assertNull(OwnerCore.parseAmountToMinor(""))
+        assertNull(OwnerCore.parseAmountToMinor("1e3"))
+    }
+
+    @Test
+    fun `upi ids are validated before any intent is built`() {
+        assertTrue(OwnerCore.isValidUpiId("kr69@ptyes"))
+        assertTrue(OwnerCore.isValidUpiId("owner.personal-1@okhdfcbank"))
+        assertFalse(OwnerCore.isValidUpiId("kr69"))
+        assertFalse(OwnerCore.isValidUpiId("@ptyes"))
+        assertFalse(OwnerCore.isValidUpiId("kr 69@ptyes"))
+    }
+
+    @Test
+    fun `worker url must be https`() {
+        assertNull(OwnerCore.validateHttpsBase("https://paynex-api.sbn50088.workers.dev"))
+        assertEquals("HTTPS Worker URL required", OwnerCore.validateHttpsBase("http://paynex-api.sbn50088.workers.dev"))
+        assertEquals("HTTPS Worker URL required", OwnerCore.validateHttpsBase(""))
+        assertEquals("Enter a valid Worker URL", OwnerCore.validateHttpsBase("https://"))
+    }
+
+    @Test
+    fun `upi intent carries the exact amount and a bounded note`() {
+        val intent = OwnerCore.upiIntent("kr69@ptyes", "OxigenDev", 150000, "Invoice 42")
+        assertEquals("upi://pay?pa=kr69%40ptyes&pn=OxigenDev&am=1500.00&cu=INR&tn=Invoice%2042", intent)
+    }
+
+    @Test
+    fun `upi intent refuses an invalid payee or amount`() {
+        assertNull(OwnerCore.upiIntent("kr69", "OxigenDev", 150000, "x"))
+        assertNull(OwnerCore.upiIntent("kr69@ptyes", "OxigenDev", 0, "x"))
+    }
+
+    @Test
+    fun `upi intent falls back to a neutral payee name`() {
+        val intent = OwnerCore.upiIntent("kr69@ptyes", "   ", 100, "")
+        assertEquals("upi://pay?pa=kr69%40ptyes&pn=PAYNEX&am=1.00&cu=INR&tn=", intent)
+    }
+
+    @Test
+    fun `keys are masked and never shown in full`() {
+        assertEquals("not connected", OwnerCore.maskKey(""))
+        assertEquals("••••", OwnerCore.maskKey("short"))
+        assertEquals("pn_l••••9f2a", OwnerCore.maskKey("pn_live_0123456789f2a"))
+    }
+
+    @Test
+    fun `session state covers missing active and expired sessions`() {
+        val now = 1_000_000L
+        assertEquals(SessionState.NONE, OwnerCore.sessionState(0L, now))
+        assertEquals(SessionState.ACTIVE, OwnerCore.sessionState(now - 1000L, now))
+        assertEquals(SessionState.EXPIRED, OwnerCore.sessionState(now - OwnerCore.DEFAULT_SESSION_TTL_MS - 1L, now))
+        assertEquals(SessionState.EXPIRED, OwnerCore.sessionState(now - 5000L, now, ttlMs = 1000L))
+    }
+
+    @Test
+    fun `authorisation failures are described honestly`() {
+        assertTrue(OwnerCore.describeApiError(401, "{}").contains("Not authorised"))
+        assertTrue(OwnerCore.describeApiError(403, "{}").contains("Not authorised"))
+        assertEquals("Endpoint not available (404).", OwnerCore.describeApiError(404, ""))
+        assertTrue(OwnerCore.describeApiError(503, "").contains("unavailable"))
+        assertTrue(OwnerCore.describeApiError(422, "bad\namount").contains("422"))
+        assertFalse(OwnerCore.describeApiError(422, "bad\namount").contains("\n"))
+    }
+}

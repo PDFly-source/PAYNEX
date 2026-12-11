@@ -22,6 +22,12 @@ jobs:
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - name: Run PAYNEX Owner unit tests
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: "8.9"
+          build-root-directory: android
+          arguments: --no-daemon :ownerApp:testDebugUnitTest
       - name: Build LocalProof and PAYNEX Owner debug APKs
         uses: gradle/gradle-build-action@v3
         with:

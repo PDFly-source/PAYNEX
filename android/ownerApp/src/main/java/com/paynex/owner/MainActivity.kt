@@ -39,16 +39,22 @@ class MainActivity : Activity() {
  }
  private fun connect(){
   val b=base.text.toString().trim();val k=key.text.toString().trim()
-  if(!b.startsWith("https://")||k.isBlank()){toast("HTTPS URL and API key required");return}
+  OwnerCore.validateHttpsBase(b)?.let{toast(it);return}
+  if(k.isBlank()){toast("An active API key is required");return}
   prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k)).putString("upi_id",upi.text.toString().trim()).apply()
-  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
+  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
  }
  private fun workspace(){
+  if(OwnerCore.sessionState(prefs.getLong("auth_at",0L),System.currentTimeMillis())!=SessionState.ACTIVE){
+   prefs.edit().remove("key_enc").remove("auth_at").apply()
+   toast("Owner session expired. Reconnect with an active API key.")
+   login();return
+  }
   root=LinearLayout(this).apply{orientation=1;setBackgroundColor(bg)}
   val head=LinearLayout(this).apply{orientation=1;setPadding(d(18),d(18),d(18),d(10))}
   head.addView(txt("PAYNEX  /  OWNER",20f,lime,true));head.addView(txt("Your payment operations",12f,muted));root.addView(head)
   val nav=HorizontalScrollView(this);val row=LinearLayout(this).apply{orientation=0}
-  listOf("Overview","Collect","Transactions","Links","API Keys","LocalProof","Refunds","Reconcile","Merchants","Admin").forEach{n->row.addView(txt(n,12f,if(n==current)lime else muted,true).apply{setPadding(d(12),d(12),d(12),d(12));setOnClickListener{current=n;render()}})}
+  listOf("Overview","Collect","Transactions","Links","API Keys","LocalProof","Refunds","Reconcile","Merchants","Admin","Sign out").forEach{n->row.addView(txt(n,12f,if(n==current)lime else muted,true).apply{setPadding(d(12),d(12),d(12),d(12));setOnClickListener{current=n;render()}})}
   nav.addView(row);root.addView(nav)
   val sc=ScrollView(this);content=LinearLayout(this).apply{orientation=1;setPadding(d(16),d(12),d(16),d(28))};sc.addView(content);root.addView(sc,LinearLayout.LayoutParams(-1,0,1f));setContentView(root);render()
  }
@@ -65,6 +71,7 @@ class MainActivity : Activity() {
    "LocalProof"->{card("LOCALPROOF","Device observations are unverified hints, never bank confirmation.");action("Pair LocalProof companion","Open the separate companion app to enroll/revoke a device"){toast("Install and pair PAYNEX LocalProof companion separately.")}}
    "Refunds"->{card("REFUND CONTROL","Submit full refund requests for verified transactions. Approval is not a money movement; settlement requires an authorised provider webhook.");load("/api/v1/refunds")}
    "Reconcile"->{card("RECONCILIATION","Global reconciliation cases require the secure owner/admin session. Merchant-scoped refund status is shown in Refunds. UTR or screenshot alone is not bank confirmation.");action("Open owner admin session","Admin reconciliation is not available with a merchant API key"){login()}}
+   "Sign out"->{card("SIGN OUT","Clears the locally encrypted API key and returns to secure sign-in. Server-side keys must still be revoked in the dashboard if exposed.");action("Sign out of this device","Clear the local session now"){prefs.edit().remove("key_enc").remove("auth_at").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()}}
    "Merchants","Admin"->{card("OWNER SESSION REQUIRED","A merchant API key cannot access admin or cross-merchant records. Use PAYNEX secure owner/admin authentication.");action("Reconnect","Return to secure sign-in"){login()}}
   }
  }
@@ -72,15 +79,15 @@ class MainActivity : Activity() {
   content.addView(txt("Direct UPI collection",15f,fg,true));content.addView(txt("Funds go directly to the configured UPI account. UPI app launch is not payment verification.",12f,muted))
   val upi=input("Receiving UPI ID",upiProfile.optString("upi_id",""));val amount=input("Amount in INR");val note=input("Payment description");content.addView(upi);content.addView(btn("Save receiving UPI profile"){val v=upi.text.toString().trim();if(!v.contains("@")){toast("Enter valid UPI ID");return@btn};thread{try{val p=PaynexApi.request(baseUrl(),"/api/v1/merchant/upi","POST",apiKey(),JSONObject().put("upi_id",v).put("account_type","personal"));val u=PaynexApi.request(baseUrl(),"/api/v1/merchant/upi",key=apiKey());runOnUiThread{upiProfile=u;toast(p.optString("message","UPI profile saved. Ownership approval reset."));}}catch(e:Exception){runOnUiThread{toast(e.message?:"UPI profile save failed")}}}});content.addView(amount);content.addView(note)
   content.addView(btn("Generate UPI QR + open UPI app"){
-   val v=amount.text.toString().toDoubleOrNull();if(v==null||v<=0){toast("Enter valid amount");return@btn}
-   val receivingUpi=upi.text.toString().trim();if(!receivingUpi.contains("@")){toast("Enter a valid receiving UPI ID");return@btn}
-   val uri="upi://pay?pa="+Uri.encode(upiProfile.optString("upi_id",receivingUpi))+"&pn="+Uri.encode(upiProfile.optString("business_name","PAYNEX"))+"&am="+String.format(java.util.Locale.US,"%.2f",v)+"&cu=INR&tn="+Uri.encode(note.text.toString())
+   val minor=OwnerCore.parseAmountToMinor(amount.text.toString());if(minor==null){toast("Enter a valid amount, up to two decimals");return@btn}
+   val receivingUpi=upi.text.toString().trim();if(!OwnerCore.isValidUpiId(receivingUpi)){toast("Enter a valid receiving UPI ID");return@btn}
+   val uri=OwnerCore.upiIntent(upiProfile.optString("upi_id",receivingUpi),upiProfile.optString("business_name","PAYNEX"),minor,note.text.toString()) ?: run{toast("Enter a valid receiving UPI ID and amount");return@btn}
    qr(uri);val i=Intent(Intent.ACTION_VIEW,Uri.parse(uri));if(i.resolveActivity(packageManager)!=null)startActivity(i)else toast("No UPI app found; scan the QR")
   })
   val title=input("Payment link title");val price=input("Payment link amount INR");content.addView(txt("Hosted payment link",15f,fg,true));content.addView(title);content.addView(price)
   content.addView(btn("Create payment link"){
-   val v=price.text.toString().toDoubleOrNull();if(title.text.isBlank()||v==null||v<=0){toast("Enter title and valid amount");return@btn}
-   thread{try{val out=PaynexApi.request(baseUrl(),"/api/v1/payment-links","POST",apiKey(),JSONObject().put("title",title.text.toString()).put("amount_minor",(v*100).toLong()).put("currency","INR"));runOnUiThread{card("LINK CREATED",out.toString())}}catch(e:Exception){runOnUiThread{toast(e.message?:"Create failed")}}}
+   val minor=OwnerCore.parseAmountToMinor(price.text.toString());if(title.text.isBlank()||minor==null){toast("Enter a title and a valid amount");return@btn}
+   thread{try{val out=PaynexApi.request(baseUrl(),"/api/v1/payment-links","POST",apiKey(),JSONObject().put("title",title.text.toString()).put("amount_minor",minor).put("currency","INR"));runOnUiThread{card("LINK CREATED",out.toString())}}catch(e:Exception){runOnUiThread{toast(e.message?:"Create failed")}}}
   })
  }
  private fun qr(value:String){try{val m=MultiFormatWriter().encode(value,BarcodeFormat.QR_CODE,d(240),d(240));val bmp=Bitmap.createBitmap(m.width,m.height,Bitmap.Config.ARGB_8888);for(x in 0 until m.width)for(y in 0 until m.height)bmp.setPixel(x,y,if(m[x,y])Color.BLACK else Color.WHITE);content.addView(ImageView(this).apply{setImageBitmap(bmp);setPadding(d(10),d(10),d(10),d(10));setBackgroundColor(Color.WHITE)},LinearLayout.LayoutParams(d(260),d(260)));content.addView(txt("UPI ID: "+upiProfile.optString("upi_id","Not configured")+" • "+upiProfile.optString("account_type","personal")+" • "+(if(upiProfile.optBoolean("public_collection_eligible"))"ownership approved" else "private testing only")+" • Pending until independently verified",12f,muted))}catch(e:Exception){toast("QR error: "+e.message)}}
@@ -88,6 +95,6 @@ class MainActivity : Activity() {
  private fun keys(){card("API KEY SECURITY","New keys are shown once. Existing plaintext keys cannot be recovered.");val l=input("Key label");content.addView(l);content.addView(btn("Create API key"){thread{try{val o=PaynexApi.request(baseUrl(),"/api/v1/api-keys","POST",apiKey(),JSONObject().put("label",l.text.toString().ifBlank{"Native Owner App"}));runOnUiThread{card("COPY AND STORE THIS KEY NOW",o.toString(2))}}catch(e:Exception){runOnUiThread{toast(e.message?:"Key creation failed")}}}});action("List and revoke keys","Key metadata and revocation"){load("/api/v1/api-keys")};action("Sandbox keys","Limited-access pn_test_ keys"){load("/api/v1/limited/api-keys")}}
  private fun baseUrl()=prefs.getString("base",defaultBase)!!
  private fun apiKey()=SecureStore.decrypt(prefs.getString("key_enc",""))
- private fun money(v:Long)=if(v==0L)"—" else "₹"+String.format(java.util.Locale.US,"%.2f",v/100.0)
+ private fun money(v:Long)=OwnerCore.formatMinor(v)
  private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
 }

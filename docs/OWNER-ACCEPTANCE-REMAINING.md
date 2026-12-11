@@ -42,10 +42,14 @@ Report the parser version shown (`android-0.3.1`) and the timestamps you observe
 
 ## 3. Interactive merchant-session journeys
 
-Why only you: these need a real merchant login (Google or verified email). The agent will not fabricate or
-replay a session.
+Why only you: these need a real merchant credential. The merchant workspace page (`/v2-payments`) connects
+with a merchant **API key** held only in page memory (it is not a Google/email session; Google and verified-email
+sessions belong to the account/admin portal). The agent will not fabricate or replay either credential, and a
+merchant API key is a secret it must not receive in chat.
 
-- Merchant login and session persistence; confirm one merchant cannot read another merchant's data.
+- Merchant login with an API key issued from the admin console (create it there, then use it in the page or
+  place it in the agent secret store if you want the agent to run the read-only journeys); confirm the session
+  is memory-only and one merchant cannot read another merchant's data.
 - Onboarding and KYC/KYB status; private KYC upload and retrieval.
 - UPI configuration save and its ownership state display.
 - Payment link create / list / disable from the merchant UI.

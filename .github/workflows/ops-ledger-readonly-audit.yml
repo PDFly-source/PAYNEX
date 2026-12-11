@@ -44,4 +44,5 @@ jobs:
           q "SELECT status,COUNT(*) AS n FROM refund_requests GROUP BY status" "refunds by status"
           q "SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE '%wallet%' OR name LIKE '%escrow%' OR name LIKE '%pooled%' OR name LIKE '%payout%' OR name LIKE '%settlement%')" "custody / pooled / payout tables (expected empty)"
           q "SELECT action,COUNT(*) AS n FROM audit_logs GROUP BY action ORDER BY n DESC LIMIT 12" "audit actions"
-          q "SELECT COUNT(*) AS expired_orders_past_ttl FROM orders WHERE status='pending' AND expires_at IS NOT NULL AND datetime(expires_at)<=datetime('now')" "pending orders past TTL (informational)"
+          q "SELECT status,COUNT(*) AS n FROM payment_attempts GROUP BY status ORDER BY n DESC" "payment attempts by status"
+          q "SELECT COUNT(*) AS orders_awaiting_payment FROM orders WHERE status IN ('created','awaiting_payment')" "orders awaiting payment (informational)"

@@ -17,6 +17,7 @@ import { handlePersonalSweepRequest, runPersonalSweep } from "./personal-sweep.j
 import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
 import { applySecurityHeaders } from "./security-headers.js";
 import { pruneRateLimits } from "./rate-limits.js";
+import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -90,7 +91,14 @@ async function verifyAdminKeySession(request, env) {
   try {
     const payload = expiresText + "." + nonce;
     const expected = await signAdminKeySession(payload, secret);
-    return await secretMatches(signature, expected);
+    if (!(await secretMatches(signature, expected))) return false;
+    // F3: a correctly signed cookie is also checked against the revocation list.
+    // Until migration 0035 is applied the deployment keeps the stateless behaviour.
+    if (!(await adminSessionsTableExists(env))) return true;
+    const tracked = await getActiveAdminSession(env, nonce);
+    if (!tracked) return false;
+    await touchAdminSession(env, nonce);
+    return true;
   } catch {
     return false;
   }
@@ -644,12 +652,15 @@ export default {
       const nonce = crypto.randomUUID();
       const payload = expires + "." + nonce;
       const signature = await signAdminKeySession(payload, configured);
+      await createAdminSession(env, { nonce, expiresAt: expires, request });
       const response = json({ authenticated: true, auth_method: "secret_key", expires_in: ADMIN_KEY_SESSION_SECONDS }, 200, origin);
       response.headers.append("set-cookie", adminKeyCookie(payload + "." + signature, ADMIN_KEY_SESSION_SECONDS));
       return response;
     }
     if (request.method === "POST" && url.pathname === "/api/admin/key-logout") {
       if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+      const logoutParts = cookieValue(request, ADMIN_KEY_COOKIE).split(".");
+      if (logoutParts.length === 3) await revokeAdminSessionByNonce(env, logoutParts[1], "logout");
       const response = json({ ok: true }, 200, origin);
       response.headers.append("set-cookie", adminKeyCookie("", 0));
       return response;
@@ -963,6 +974,30 @@ export default {
         }
         if (request.method === "GET" && url.pathname === "/api/admin/session") {
           return json({ authenticated: true, auth_method: adminAuth.authMethod || "google", email: adminAuth.authMethod === "google" ? adminAuth.email : undefined }, 200, origin);
+        }
+        if (request.method === "GET" && url.pathname === "/api/admin/sessions") {
+          const sessions = await listAdminSessions(env);
+          if (sessions === null) return json({ error: "Admin session tracking is not enabled on this deployment yet." }, 503, origin);
+          const currentNonce = cookieValue(request, ADMIN_KEY_COOKIE).split(".")[1] || null;
+          return json({ sessions, current_session_tracked: Boolean(currentNonce) }, 200, origin);
+        }
+        if (request.method === "POST" && url.pathname === "/api/admin/sessions/revoke-all") {
+          if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+          const keep = url.searchParams.get("keep_current") === "1" ? (cookieValue(request, ADMIN_KEY_COOKIE).split(".")[1] || null) : null;
+          const revoked = await revokeAllAdminSessions(env, { exceptNonce: keep });
+          if (revoked === null) return json({ error: "Admin session tracking is not enabled on this deployment yet." }, 503, origin);
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) VALUES (?,NULL,?,'admin.sessions.revoked_all','admin_session',NULL)").bind(makeId(), adminAuth.email || "admin").run().catch(() => {});
+          return json({ revoked, kept_current: Boolean(keep) }, 200, origin);
+        }
+        if (request.method === "POST" && url.pathname.startsWith("/api/admin/sessions/") && url.pathname.endsWith("/revoke")) {
+          if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);
+          const sessionId = url.pathname.slice("/api/admin/sessions/".length, -"/revoke".length);
+          if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return json({ error: "Invalid session id" }, 400, origin);
+          const done = await revokeAdminSession(env, sessionId, "admin_revoked");
+          if (done === null) return json({ error: "Admin session tracking is not enabled on this deployment yet." }, 503, origin);
+          if (!done) return json({ error: "Session not found or already revoked" }, 404, origin);
+          await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) VALUES (?,NULL,?,'admin.session.revoked','admin_session',?)").bind(makeId(), adminAuth.email || "admin", sessionId).run().catch(() => {});
+          return json({ revoked: true, session_id: sessionId }, 200, origin);
         }
         if (request.method === "GET" && url.pathname === "/api/admin/applications") {
           const status = url.searchParams.get("status") || "submitted";

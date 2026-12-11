@@ -355,3 +355,51 @@ report-only.
 and adds `scripts/check-migrations.mjs`, which fails when a migration is untracked, when the staging deployer
 skips or reorders one, when a staging workflow points at production, or when the production workflow loses its
 `DEPLOY-PRODUCTION` gate or gains a staging reference.
+
+## PR #65 final security hardening - 11 December 2026
+
+Branch `fix/production-gate-dispatch-only`, PR #65 (open, not merged). This pass closes
+the remaining review findings. Nothing was deployed, dispatched, migrated, rolled back or
+merged, and no secret was read, printed or changed.
+
+**Credentials on every migration step.** The `0033`, `0034` and `0035` steps in
+`deploy-production.yml` ran remote `wrangler d1 execute` commands with no step-level
+`CLOUDFLARE_API_TOKEN`, so the release would have failed authentication *after* the D1
+backup and the earlier migrations had already touched production. All three now carry the
+same step-level mapping as every other remote step. `scripts/check-production-gate.mjs`
+now audits the whole workflow: every remote `d1 execute`, `d1 export` or `deploy` step
+must map `CLOUDFLARE_API_TOKEN` to a `secrets.*` reference, must not echo it, and must not
+enable shell xtrace around it.
+
+**The gate is structural, not textual.** The previous checker searched the workflow text,
+so a comment mentioning `contains()` could trip it and a `run:` script echoing the
+confirmation phrase could satisfy it. `scripts/lib/workflow-yaml.mjs` is a small strict
+YAML subset parser (block maps, block sequences, block scalars, flow collections, quoted
+scalars) that refuses anchors, tags, tab indentation, duplicate keys and multiple
+documents. `scripts/check-production-gate.mjs` now reads the parsed trigger map, the
+`workflow_dispatch` inputs, the one job that actually runs `wrangler deploy`, that job's
+`if:` conjunction and its `environment`. An unreadable workflow is reported unsafe rather
+than assumed safe.
+
+**The synthetic fixture false positive is fixed.** The old `SAFE` fixture passed while
+enforcing neither `github.event_name == 'workflow_dispatch'` nor
+`github.ref == 'refs/heads/main'`. The gate now requires both as top-level conjuncts of
+the release job's condition, rejects any `||`, and rejects a comparison against a
+different event or branch.
+
+**Production migration coverage is enforced.** `scripts/check-migrations.mjs` now requires
+every migration from `0033` upwards in `deploy-production.yml` exactly once and in
+ascending order, requires any skipped older migration to be a documented entry in
+`PRODUCTION_LEGACY_EXCEPTIONS`, requires the production workflow to verify
+`personal_sweep_runs`, `personal_sweep_reminders`,
+`idx_rate_limits_window_started_at`, `admin_sessions` and `csp_reports` with read-only
+schema queries, and rejects `--local` or any staging target inside the production path.
+
+**Local-only migration validation.** A new CI step applies `0033`-`0036` twice against
+local D1 and asserts the resulting tables, indexes and columns. All four migrations are
+additive (`CREATE ... IF NOT EXISTS`), `0034` depends on the `rate_limits` table from
+`0004`, and `0033` references `merchants(id)` without needing rows to exist. No remote D1
+connection was made at any point.
+
+**Test counts.** Worker suite 343/343 passing (292 before this pass). Gate regression
+tests 36, migration-coverage tests 14, parser tests 10.

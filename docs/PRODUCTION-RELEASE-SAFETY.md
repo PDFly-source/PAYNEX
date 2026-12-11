@@ -18,11 +18,67 @@ This document is the rule set for releasing PAYNEX production. It exists because
 7. **Staging stays separate.** `deploy-worker.yml` targets `paynex-v2-staging` and must
    never carry a production target, and the production workflow must never carry
    `--env staging`.
-8. **Migration coverage.** Every migration file in `worker/migrations` must be applied
-   by the production workflow, or explicitly listed as staging-only with a reason.
-   `scripts/check-migrations.mjs` enforces the coverage half of this.
+8. **Migration coverage.** Every migration from `0033` upwards must be applied by the
+   production workflow exactly once, in ascending order, and every older migration the
+   production workflow skips must be a documented legacy exception (provisioned through
+   `worker/schema.sql`). Production must also verify the schema objects those migrations
+   create before the Worker rolls. `scripts/check-migrations.mjs` enforces this.
 9. **Guard tests run in CI.** `scripts/check-production-gate.mjs` runs on every pull
    request, so a workflow change that weakens the gate fails before merge.
+
+## How the guard is enforced
+
+`scripts/check-production-gate.mjs` parses the workflow with
+`scripts/lib/workflow-yaml.mjs` and reasons about its structure, not its text. A comment
+that mentions `contains()` cannot trip a rule, and a `run:` script that echoes the
+confirmation phrase cannot satisfy one. Anything the parser cannot read is reported as
+unsafe: an unreadable workflow is never treated as safe.
+
+Structural rules:
+
+- `on:` contains `workflow_dispatch` and no other trigger key. Any additional key
+  (`push`, `pull_request`, `pull_request_target`, `schedule`, `workflow_run`, ...) fails.
+- `workflow_dispatch` declares `release_confirmation` as required and
+  `google_oauth_redirect_ready` as required with a default that is not `true`.
+- Exactly one job contains a production `wrangler deploy` step. Two deploy jobs fail,
+  because a gate on one of them can be bypassed through the other.
+- That job's `if:` is a conjunction that requires `github.event_name ==
+  'workflow_dispatch'`, `github.ref == 'refs/heads/main'`, exact
+  `inputs.release_confirmation == 'DEPLOY-PRODUCTION'` and a truthy
+  `inputs.google_oauth_redirect_ready`. A disjunction (`||`) fails, and so does a
+  comparison against any other event or branch.
+- That job declares `environment: production`.
+- No value anywhere in the document reads `github.event.head_commit`, uses `contains()`,
+  `startsWith()` or `endsWith()` in a condition, or references `--env staging`,
+  `paynex-v2-staging` or `paynex-api-v2-staging`.
+- Every remote Cloudflare command (a remote `d1 execute`, `d1 export`, or `deploy`)
+  carries a step-level `CLOUDFLARE_API_TOKEN` mapped to a `secrets.*` reference, and no
+  step echoes the token or enables shell xtrace around it. A missing credential is a
+  failure *after* earlier steps have already touched production, which is why it is a
+  gate rule rather than a convenience.
+
+Production migration rules (`scripts/check-migrations.mjs`):
+
+- `0033`-`0036` and every later migration appear exactly once in
+  `deploy-production.yml`, in ascending order.
+- An older migration that production does not apply must be listed in
+  `PRODUCTION_LEGACY_EXCEPTIONS` with its reason, so an omission cannot hide as
+  "historical".
+- `personal_sweep_runs`, `personal_sweep_reminders`, `idx_rate_limits_window_started_at`,
+  `admin_sessions` and `csp_reports` are each verified by a read-only schema query in the
+  production workflow.
+- The production workflow contains no `--local` command and no staging target.
+
+## Local validation of the newest migrations
+
+CI applies `0033`-`0036` twice against a local D1 database and asserts the resulting
+tables, indexes and columns, so idempotency and dependencies are proven without touching
+production or staging. The same step runs locally:
+
+```
+cd worker
+bash -c 'npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0033_personal_sweep.sql'
+```
 
 ## Owner steps to add required reviewers (GitHub UI)
 

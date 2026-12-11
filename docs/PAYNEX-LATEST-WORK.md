@@ -462,3 +462,39 @@ payment, key change, merge or PR closure. Full current-state summary:
 - Documents added: `docs/LATEST-WORK-REPORT.md`,
   `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`, `docs/OWNER-ACCEPTANCE-CHECKLIST.md`,
   `docs/PRODUCTION-READINESS-REPORT.md`.
+
+## 11 December 2026 - final owner-blocker completion pass
+
+Commit `d627c8167` (PR #65 head) was re-audited read-only. Nothing was deployed,
+dispatched, merged, closed, rolled back, migrated, keyed, permitted or paid.
+
+1. **PR #65 recheck.** 4 commits, 17 files, +2761/-67, `mergeable: true`,
+   `mergeable_state: clean`, base `b32ab2ab69` identical to `main`. CI at `d627c816`:
+   `build`, `worker-tests`, `android-debug-apk` success, `deploy` skipped. 0 reviews.
+2. **Independent re-verification.** Gate checker PASS, migration checker PASS (36 files,
+   highest `0036`, 5 verified objects, 8 column guards), wrangler pin PASS (136 at
+   `4.173.0`), worker suite **363/363** on Node 20.20.2 after `npm install`. The earlier
+   claim is now reproduced rather than repeated.
+3. **Environment protection.** `production`: `protection_rules: []`,
+   `can_admins_bypass: true`, `deployment_branch_policy: null`. `main`: not protected, zero
+   rulesets. Collaborators: one. Consequence: required reviewers cannot be satisfied
+   without a second GitHub account, and with one account plus prevent-self-review the
+   release becomes unapprovable. Documented as a decision with two honest options.
+4. **Read-only production D1 access - solved without secrets.** The release workflow
+   already uploads a pre-change D1 export. Artifact `16509586420` from run `48760007539`
+   (exported `10:05:33Z`) was downloaded through the GitHub API and analysed. Production:
+   71 tables, 70 indexes, 9 triggers, 114 rows; `0034`-`0036` objects absent; all four
+   guarded columns present; `provider_events` missing; no `d1_migrations` ledger exists.
+   Report: `docs/PROD-REPO-MIGRATION-RECONCILIATION.md`.
+5. **Preflight checklist.** `docs/RELEASE-PREFLIGHT-CHECKLIST.md` covers commit and PR
+   state, Worker version `f20ebc20-834b-4230-8b1d-c1501e1815ec`, Pages `b32ab2ab6`
+   (deployment `8468179042`), migrations, checkout, authentication, CSP, rollback and
+   post-release probes, with each line marked verified or not executed.
+6. **PR reconciliation.** 15 open PRs inventoried with divergence and dependencies:
+   #65 active and blocking; #64 superseded; #12 -> #13 -> #16 a stacked chain; #15 and #16
+   duplicates of one branch; #10/#11/#12 overlapping auth work; #6/#9/#31 LocalProof;
+   #39/#43/#53 superseded documentation. No state was changed.
+7. **Acceptance checklist completed.** Every merchant and LocalProof item now cites the
+   test or source that supports it and stays unticked, because no live merchant session,
+   key creation or payment is permitted. `docs/OWNER-ACCEPTANCE-CHECKLIST.md`.
+8. **Verdict.** READY FOR OWNER REVIEW, not READY FOR PRODUCTION.

@@ -131,12 +131,31 @@ both the table and the column, and the step must branch on the result. A missing
 a probe naming the wrong column, fails CI. The 0002 and 0008 additions are applied by no
 workflow and are recorded in `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`.
 
-## Environment protection status (verified 11 December 2026)
+## Environment protection status (re-verified 11 December 2026, second pass)
 
 The GitHub API reports the `production` environment with `protection_rules: []`,
 `can_admins_bypass: true` and `deployment_branch_policy: null`. **Required reviewers are
-not configured.** Until the owner adds them, the workflow gate is the only barrier, and
-rule 5 of the contract above is unmet.
+not configured.** Until the owner adds them, the workflow gate is the only barrier and rule
+5 of the contract above is unmet.
+
+Two further facts constrain the fix, and both are owner-only:
+
+- **`main` is not protected.** `GET /branches/main/protection` returns `Branch not
+  protected`, and the repository ruleset list is empty, so a merge into `main` is also
+  unreviewed. A branch ruleset requiring a pull request and the `worker-tests` and `build`
+  status checks closes that half.
+- **The repository has exactly one collaborator** (`PDFly-source`, admin). Because GitHub
+  will not let the triggering actor approve when **Prevent self-review** is enabled, a
+  single-account repository cannot satisfy required reviewers at all. Independent review
+  needs a second trusted account added as a collaborator. Without it, the honest choice is
+  a single-account approval step (reviewer = owner, self-review allowed) recorded as such in
+  the release note.
+
+The `github-pages` environment is separate and already carries a branch policy; it must not
+receive the production reviewer list, because Pages deploys on documentation merges.
+
+Exact UI steps, in GitHub's own labels, are in `docs/OWNER-BLOCKER-FINAL-2026-12-11.md`
+section 2.
 
 ## Release readiness
 

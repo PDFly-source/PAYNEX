@@ -1,6 +1,6 @@
 # Migration idempotency audit: 0009-0036
 
-**Last verified commit:** `726864a2a5fa040f51f535069f67ade4e2a15a3f` (PR #65 branch)
+**Last verified commit:** `d627c816748f05008a25bea24734164a62ca4b0f` (PR #65 branch)
 **Audit date:** 11 December 2026
 **Method:** static statement analysis of every file plus repeat-execution against a
 disposable local D1 database. No production or staging D1 was read, written or migrated.
@@ -121,3 +121,37 @@ for f in migrations/*.sql; do npx wrangler@4.173.0 d1 execute paynex-db --local 
 ```
 
 Local only. Never point these commands at a remote database.
+
+## Production verification addendum (11 December 2026, second pass)
+
+This audit originally stated that production D1 had not been inspected. It now has been,
+read-only, without any credential: the release pipeline exports a full D1 dump before it
+changes schema and uploads it as a workflow artifact, and artifact `16509586420` from run
+`48760007539` (exported `10:05:33Z`) was downloaded and analysed.
+
+Result against the matrix above:
+
+- `0012`, `0017`, `0019` and `0029` columns are **present in production**, and the incident
+  run log shows each guard taking the skip branch. The four "PASS WITH GUARD" verdicts are
+  confirmed in the live path, not only locally.
+- `0034`, `0035`, `0036` objects are **absent**, as expected: that release's workflow never
+  referenced them.
+- `0027` executed and wrote 3 rows during the unauthorized release. Idempotent and
+  non-authorising, so a re-run is safe.
+- `provider_events` (from `0002_provider_events.sql`) is **absent** from production even
+  though `worker/schema.sql` declares it. It is the only `schema.sql` object missing. The
+  Worker writes to it from six call sites, all gated today.
+
+Full matrix: `docs/PROD-REPO-MIGRATION-RECONCILIATION.md`.
+
+### Method note for future audits
+
+Production has no `d1_migrations` table; migrations are applied with `d1 execute --file`, so
+there is no ledger. Two consequences:
+
+1. Migration history must always be reconciled from schema objects, never from a tracking
+   table.
+2. The pre-release export artifact is the standing read-only evidence channel. Anyone can
+   reproduce this audit from artifact `16509586420` while it is inside its 30-day retention
+   window, with no Cloudflare token.
+

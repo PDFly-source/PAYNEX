@@ -1,66 +1,73 @@
 # PAYNEX latest work report
 
-**Last verified commit:** `726864a2a5fa040f51f535069f67ade4e2a15a3f`
+**Last verified commit:** `d627c816748f05008a25bea24734164a62ca4b0f`
 **Date:** 11 December 2026
 **Branch:** `fix/production-gate-dispatch-only` (PR #65, open, unmerged)
+**`main`:** `b32ab2ab695ca2ca27d19973c60d52b332106702`
+**Production:** `7f24c814afcb61266773867a4f1c2edbcfa16e0b`
 
-This is the required current-state report. The full chronological decision log remains in
-`docs/PAYNEX-LATEST-WORK.md`; this file states where things stand now.
+This is the required current-state report. The chronological log remains in
+`docs/PAYNEX-LATEST-WORK.md`; the owner-facing action list and verdict are in
+`docs/OWNER-BLOCKER-FINAL-2026-12-11.md`.
+
+## Verdict
+
+**READY FOR OWNER REVIEW: yes. READY FOR PRODUCTION: no.**
+
+PR #65 is green, clean, unmerged, and closes the mechanism that released production without
+approval. Production's schema is now reconciled from evidence. What is missing is entirely
+human: required reviewers on the `production` environment, protection on `main`, a second
+GitHub account for independent review, and an explicit release approval.
 
 ## Completed in this pass
 
-1. **Baseline verification.** PR #65 head confirmed at `726864a`, 3 commits, 12 files,
-   `mergeable_state: clean`, still open and unmerged. `main` is `b32ab2ab69`.
-2. **Production gate review.** Trigger is `workflow_dispatch` only; the release job
-   requires the dispatch event, `refs/heads/main`, the exact `DEPLOY-PRODUCTION`
-   confirmation and an explicit `inputs.google_oauth_redirect_ready == true`; the OAuth
-   input must be a required `type: boolean` with `default: false` or no default;
-   `environment: production` is declared; `||`, other events, other branches,
-   `head_commit`, `contains()`, `startsWith()` and `endsWith()` are rejected; unparsable
-   YAML fails closed.
-3. **Credential review.** Every remote `d1 execute`, `d1 export` and `wrangler deploy`
-   step maps `CLOUDFLARE_API_TOKEN` at step level from `secrets.*`; no echo, no xtrace, no
-   credential in any file or report.
-4. **Migration checker.** Reads only executable `run:` commands with shell comments
-   stripped; a migration counts only as a `d1 execute --file=migrations/...` application; a
-   schema object counts only as an executable read-only `SELECT`; target separation,
-   ascending order, exactly-once, legacy exceptions and schema-object verification are all
-   enforced.
-5. **New rule: unguarded column additions need a probe.** All 8 bare
-   `ALTER TABLE ... ADD COLUMN` statements are detected; the 5 that production applies
-   (0012, 0017, 0019, 0029) must each be guarded by a probe line naming the table and the
-   column. Two regression tests cover a missing guard and a wrong-column probe.
-6. **Migration idempotency audit 0009-0036.** 28 files, static and dynamic (local D1 only):
-   24 self-idempotent, 4 repeat-safe only behind the release guards, 1 data backfill
-   verified with seeded rows. Schema hash and row counts identical after a guarded re-run.
-   `docs/MIGRATION-IDEMPOTENCY-AUDIT.md`.
-7. **Incident audit.** Run `48760007539` (push, success) deployed Worker version
-   `f20ebc20-834b-4230-8b1d-c1501e1815ec` from `7f24c814af` after applying migrations
-   0009-0033. A second push-triggered production run, `48759959419` from `fba46469cc`,
-   also succeeded 17 seconds earlier. Both were unauthorized.
-8. **Environment protection inspected.** `production` has no protection rules, admin
-   bypass is enabled and no branch policy is set. Owner-only fix; not attempted.
-9. **Production state probed read-only.** Health 200 `ok:true, mode:collection-only`;
-   dashboard and public site 200; production is 3 commits behind `main`.
-10. **Documentation.** This report, the idempotency audit, the owner acceptance checklist,
-    the production readiness report, plus updates to the incident record, the release
-    safety contract, the handover and the decision log.
+1. **PR #65 recheck.** Open, unmerged, 4 commits, 17 files, +2761/-67,
+   `mergeable_state: clean`, base identical to `main`. CI: `build`, `worker-tests`,
+   `android-debug-apk` success, `deploy` skipped. 0 reviews, 3 evidence comments.
+2. **Independent verification, reproduced not repeated.** `check-production-gate.mjs` PASS,
+   `check-migrations.mjs` PASS, `check-wrangler-pin.mjs` PASS (136 at `4.173.0`), worker
+   suite 363/363 on Node 20.20.2 after `npm install`.
+3. **Environment and branch protection inspected.** `production` has no protection rules,
+   admin bypass enabled, no branch policy. `main` is unprotected with no rulesets. One
+   collaborator, so independent review requires a second account.
+4. **Production D1 verified read-only without secrets.** Downloaded the pipeline's own
+   pre-change D1 export artifact (`16509586420`, run `48760007539`, `10:05:33Z`) and
+   reconciled every migration against it: 71 tables, 70 indexes, 9 triggers, 114 rows,
+   `0034`-`0036` absent, all four guarded columns present, `provider_events` missing, no
+   `d1_migrations` ledger.
+5. **Incident evidence extended.** Run `48760007539` applied `0009`-`0033`, wrote 3 rows in
+   the `0027` backfill, took the skip branch on all four column guards, and deployed Worker
+   `f20ebc20-834b-4230-8b1d-c1501e1815ec`. No production dispatch has happened since.
+6. **Preflight checklist.** `docs/RELEASE-PREFLIGHT-CHECKLIST.md`, covering Worker version,
+   Pages version, migrations, checkout, authentication, CSP and rollback, with verified and
+   not-executed states distinguished.
+7. **PR reconciliation.** All 15 open PRs inventoried with divergence, duplicates and the
+   `#12 -> #13 -> #16` dependency chain. Nothing merged, closed or labelled.
+8. **Acceptance checklist completed with evidence.** Merchant and LocalProof items cite
+   their tests or source and stay unticked; no key, permission or payment action was taken.
+9. **Documentation updated.** Handover, latest work, readiness report, release safety
+   contract, idempotency audit, acceptance checklist, plus four new documents.
 
-## Pending (owner)
+## Pending (owner only)
 
-- Required reviewers and branch restriction on the `production` environment.
-- Review and merge decision for PR #65; decisions for PRs #64, #53, #43, #39.
-- A fresh `DEPLOY-PRODUCTION` approval for any release.
-- The merchant journey and LocalProof acceptance walkthrough.
+- Required reviewers, prevent self-review, `main`-only deployment branch rule, and the
+  admin bypass decision on the `production` environment.
+- A branch ruleset protecting `main`.
+- A second GitHub account if independent review is wanted.
+- Merge or change-request decision for PR #65; decisions for #64, #53, #43, #39 and the
+  dormant feature stack.
+- A decision on adding `0002_provider_events.sql` to the production path.
+- A fresh exact `DEPLOY-PRODUCTION` approval for any release.
 
-## Blocked
+## Blocked / unknown
 
-- Production D1 schema and migration history: remote D1 access is outside the current
-  authorization. No claim is made.
-- Production release: no approval.
+- `UPI_PROVIDER_WEBHOOK_SECRET` presence in production: unknown.
+- Google OAuth redirect registration: owner assertion, not verifiable by the agent.
+- Route-level live probes (bogus checkout token, owner 401, admin 401, CSP 405): not
+  executed here because they write a rate-limit row.
 
 ## Not claimed
 
-Production is not described as fixed, verified or secure. The gate is enforced in code
-and CI; the human approval layer is still missing, and the production database has not
-been inspected.
+Production is not described as fixed, secure or released. The gate is enforced in code and
+CI; the human approval layer is still missing; `0034`-`0036` are unapplied; production runs
+three commits behind `main`; and `provider_events` is absent.

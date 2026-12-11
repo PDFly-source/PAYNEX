@@ -1,55 +1,83 @@
 # Production readiness report
 
-**Last verified commit:** `726864a2a5fa040f51f535069f67ade4e2a15a3f` (PR #65 branch)
+**Last verified commit:** `d627c816748f05008a25bea24734164a62ca4b0f` (PR #65 branch)
+**`main`:** `b32ab2ab695ca2ca27d19973c60d52b332106702`
 **Production deployed commit (verified):** `7f24c814afcb61266773867a4f1c2edbcfa16e0b`
 **Date:** 11 December 2026
-**Verdict: NOT READY for release.** The release gate is now enforced in code and CI, but
-the `production` environment has no protection rules and the owner has not approved a
-release. Nothing below was deployed, migrated or verified against production D1.
+**Verdict: NOT READY for release.** The release gate is enforced in code and CI, the
+migration picture is now reconciled against a real production snapshot, and the remaining
+blockers are all human: no required reviewers on the `production` environment, no branch
+protection on `main`, one collaborator, and no owner approval. Nothing was deployed,
+migrated or written in this pass.
 
 ## 1. What is verified
 
 | Item | Result | Evidence |
 | --- | --- | --- |
-| PR #65 state | Open, unmerged, `mergeable_state: clean`, 3 commits | GitHub API, head `726864a` |
-| Worker test suite | 363/363 pass | local run; CI run recorded on PR #65 checks |
-| Production gate checker | PASS | `scripts/check-production-gate.mjs` |
-| Migration coverage checker | PASS | `scripts/check-migrations.mjs`, 36 files, 5 schema objects, 8 column guards |
-| Wrangler pin | PASS, 136 invocations at 4.173.0 | `scripts/check-wrangler-pin.mjs` |
+| PR #65 state | open, unmerged, `mergeable: true`, `mergeable_state: clean`, 4 commits, 17 files, +2761/-67 | GitHub API, head `d627c816` |
+| PR #65 base | `b32ab2ab69`, identical to current `main` head, 0 behind | compare API |
+| PR #65 CI | `build`, `worker-tests`, `android-debug-apk` success; `deploy` skipped | check-runs at `d627c816` |
+| PR #65 reviews | 0 submitted, 3 evidence comments | reviews API |
+| Worker test suite | **363/363 pass** | re-run by the agent on `d627c816`, Node 20.20.2, after `npm install` |
+| Production gate checker | PASS | `node scripts/check-production-gate.mjs` on the PR head |
+| Migration coverage checker | PASS, 36 files, 5 verified objects, 8 column guards | `node scripts/check-migrations.mjs` on the PR head |
+| Wrangler pin | PASS, 136 invocations at `4.173.0` | `node scripts/check-wrangler-pin.mjs` |
 | Migration idempotency 0009-0036 | PASS (4 files PASS WITH GUARD) | `docs/MIGRATION-IDEMPOTENCY-AUDIT.md` |
-| Production health endpoint | 200 `{"ok":true,"service":"PAYNEX API","mode":"collection-only"}` | live read-only GET |
-| Production dashboard asset | 200, title "PAYNEX — Merchant Dashboard" | live read-only GET |
+| Production schema | 71 tables, 70 indexes, 9 triggers, 114 rows | D1 export artifact `16509586420` from run `48760007539` |
+| Production migration state | `0034`-`0036` objects absent; everything else present | same artifact, `docs/PROD-REPO-MIGRATION-RECONCILIATION.md` |
+| Production schema drift | `provider_events` missing (only `schema.sql` object absent) | same artifact |
+| Production Worker version | `f20ebc20-834b-4230-8b1d-c1501e1815ec` | run `48760007539` log |
+| Production behind `main` | 3 commits (`e984bf03f`, `09b2c26e5`, `b32ab2ab6`) | compare API |
+| Production health endpoint | 200 `{"ok":true,"service":"PAYNEX API","mode":"collection-only","payment_status_policy":"pending_until_authorised_verification"}` | live read-only GET |
 | Public site | 200 at `https://pdfly-source.github.io/PAYNEX/` | live read-only GET |
 | Public dashboard | 200 at `/PAYNEX/dashboard/` | live read-only GET |
-| Production Worker version | `f20ebc20-834b-4230-8b1d-c1501e1815ec` | run `48760007539` deploy log |
-| Production runs behind `main` | 3 commits | `7f24c814af` vs `b32ab2ab69` |
-| CSP mode | Report-Only, unchanged | `worker/src/security-headers.js` |
+| Pages deployment | id `8468179042`, ref `main`, `b32ab2ab6` | deployments API |
+| CSP mode | Report-Only, unchanged | `worker/src/csp-reports.js` |
+| Degradation with missing tables | `admin-sessions` fail-open, `csp-reports` drops reports | source review of both modules |
+| Production dispatches since the incident | none | workflow runs API |
 
 ## 2. What is blocked
 
 | Item | Status | Why |
 | --- | --- | --- |
-| `production` environment protection | **FAIL** | API shows `protection_rules: []`, `can_admins_bypass: true`, `deployment_branch_policy: null`. Owner-only action. |
-| Required reviewers / prevent self-review | BLOCKED — OWNER | Not configurable through the connected integration under the current authorization boundary. |
-| Production D1 schema verification | BLOCKED — ACCESS REQUIRED | Remote D1 access is prohibited by the current authorization. No claim is made about production tables, columns or migration history. |
-| Production migration history | BLOCKED — ACCESS REQUIRED | Same. `d1_migrations` was not read. |
-| Production release | BLOCKED — OWNER APPROVAL | Requires a fresh exact `DEPLOY-PRODUCTION` approval. |
-| CSP enforcement decision | BLOCKED — OWNER | Report-Only must stay until a separately reviewed change. |
-| Merchant journey acceptance | BLOCKED — OWNER | Requires the owner's own merchant account and real UI interaction. |
+| `production` environment protection | **FAIL** | API: `protection_rules: []`, `can_admins_bypass: true`, `deployment_branch_policy: null`. Owner-only action. |
+| Required reviewers / prevent self-review | BLOCKED - OWNER | Only one collaborator exists, so independent review needs a second GitHub account. |
+| `main` branch protection / ruleset | **FAIL** | API: `Branch not protected`; ruleset list empty. |
+| Production release | BLOCKED - OWNER APPROVAL | Requires a fresh exact `DEPLOY-PRODUCTION` approval. |
+| CSP enforcement decision | BLOCKED - OWNER | Report-Only must stay until a separately reviewed change. |
+| Merchant journey acceptance | BLOCKED - OWNER | Requires the owner's own merchant account and real UI interaction. |
+| `UPI_PROVIDER_WEBHOOK_SECRET` presence in production | UNKNOWN | The release workflow checks five secret names, not this one. |
+| Google OAuth redirect registration | UNKNOWN | Owner assertion via the dispatch input; not verifiable by the agent. |
 
 ## 3. Migration posture
 
-Production ran migrations `0009`-`0033` in the unauthorized 11 December release and
-verified `gateway_applications`, the `personal_sweep_*` tables and the ledger tables
-before deploying. `0034_rate_limit_prune`, `0035_admin_sessions` and `0036_csp_reports`
-are **not** applied by that release: the workflow of the time did not reference them.
+Production ran migrations `0009`-`0033` in the unauthorized 11 December releases and
+verified `gateway_applications`, the `personal_sweep_*` tables and the ledger tables before
+deploying. `0034_rate_limit_prune`, `0035_admin_sessions` and `0036_csp_reports` are **not**
+applied: the workflow of the time did not reference them, and the snapshot confirms the
+absence of `idx_rate_limits_window_started_at`, `admin_sessions` and `csp_reports`.
+
 The next approved release applies all three, plus verifies
-`idx_rate_limits_window_started_at`, `admin_sessions` and `csp_reports`.
+`idx_rate_limits_window_started_at`, `admin_sessions` and `csp_reports` before the Worker
+rolls.
+
+One separate gap is recorded for an owner decision: `provider_events` (from
+`0002_provider_events.sql`, a documented legacy exception) does not exist in production,
+while the Worker writes to it from six call sites. Those paths are gated today
+(`PAYTM_ENABLED = "false"`; the partner webhook returns 503 without
+`UPI_PROVIDER_WEBHOOK_SECRET`), so this is latent, not active. The file is idempotent and
+safe to add to the production path.
 
 ## 4. Honest limits of this report
 
-- No production D1 statement was executed. The production schema is unverified.
+- The production snapshot is a point in time (`10:05:33Z`); production runs two crons
+  (`* * * * *`, `0 2 1 * *`) that keep writing.
+- No production D1 statement was executed by the agent. No secret was read or shared.
+- Live probing in this pass was GET-only: `/health`, the public site and the dashboard.
+  Route-level checks (`/pay`, bogus checkout token, owner 401, admin 401, CSP 405) touch a
+  rate-limited path that writes a row, so they are left as owner steps in
+  `docs/RELEASE-PREFLIGHT-CHECKLIST.md` rather than executed here.
 - The health endpoint proves the Worker responds, not that every route behaves.
-- The public site check proves the Pages deployment serves HTML, not that every page works.
-- Merchant-scoped behaviour was verified by the test suite, not by a live merchant session.
+- Merchant-scoped behaviour is evidenced by the 363-test suite, not by a live merchant
+  session.
 - Nothing in this report implies owner approval.

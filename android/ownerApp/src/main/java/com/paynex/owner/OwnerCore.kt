@@ -102,6 +102,17 @@ object OwnerCore {
             "&tn=" + enc(note.take(50))
     }
 
+    /**
+     * Builds the Collect request from the value currently entered in the UPI field.
+     * Do not substitute a stale saved profile value after the owner edits the field.
+     */
+    fun collectUpiIntent(
+        enteredUpi: String,
+        payee: String,
+        amountMinor: Long,
+        note: String,
+    ): String? = upiIntent(enteredUpi.trim(), payee, amountMinor, note)
+
     fun sessionState(
         lastAuthAtMs: Long,
         nowMs: Long,

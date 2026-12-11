@@ -17,6 +17,30 @@ production workflow did not reference them. Corrective change: dispatch-only gat
 guard script with nine regression tests, and production migration coverage extended to
 `0036`. Release rules: `docs/PRODUCTION-RELEASE-SAFETY.md`.
 
+## Current product scope (binding, 11 December 2026)
+
+PAYNEX ships only what the current product needs: personal UPI collection, merchant UPI
+collection, payment links, dynamic QR and UPI intent, checkout, UTR entry with
+evidence-based observation, the `pending -> observed_paid -> confirmed` lifecycle, the
+double-entry ledger, reconciliation, the merchant dashboard and admin portal, SaaS
+subscriptions and billing, LocalProof, authentication and security, release safety, and the
+Native Owner App at its existing scope.
+
+Future provider work is **not** implemented, activated or migrated. Full inventory and
+classification: `docs/CURRENT-SCOPE.md`.
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.
+
+Deferred, and not to be built without a new scope decision: the `provider_events` table and
+its migration, Paytm, the UPI partner webhook, provider adapters, provider event
+replay/deduplication and provider-specific reconciliation. The six `provider_events` call
+sites in `worker/src/index.js` are isolated behind `PAYTM_ENABLED = "false"`, absent Paytm
+credentials and an HMAC requirement, so no current journey can reach them. No `0037`
+migration exists or will be created for them.
+
+Migrations `0034`, `0035` and `0036` are current-scope and **REQUIRED NOW**: rate-limit
+retention, admin session revocation and CSP report storage.
+
 ## 1. Product purpose and non-negotiable boundary
 
 PAYNEX is a self-hosted payment collection platform built around Cloudflare Workers and D1. The current Route B / Personal Collection Mode is an owner-operated, tightly capped UPI collection lane. It is not a PSP, payment aggregator, bank feed, or custodian of customer funds.
@@ -388,8 +412,9 @@ skips or reorders one, when a staging workflow points at production, or when the
 `fix/production-gate-dispatch-only` (PR #65, open, unmerged). `main` is `b32ab2ab69`.
 Production is `7f24c814af`.
 
-**Where to read first:** `docs/OWNER-BLOCKER-FINAL-2026-12-11.md` (what you must do, and
-the verdict), `docs/LATEST-WORK-REPORT.md` (current state),
+**Where to read first:** `docs/CURRENT-SCOPE.md` (what is in scope, what is deferred),
+`docs/OWNER-BLOCKER-FINAL-2026-12-11.md` (what you must do, and the verdict),
+`docs/LATEST-WORK-REPORT.md` (current state),
 `docs/PROD-REPO-MIGRATION-RECONCILIATION.md` (production schema, now verified),
 `docs/RELEASE-PREFLIGHT-CHECKLIST.md` (release gate, item by item),
 `docs/PR-INVENTORY-2026-12-11.md` (all 15 open PRs and their dependencies),
@@ -407,7 +432,8 @@ reference, and migration coverage derived only from executable `d1 execute --fil
 commands. 363 worker tests pass, and the gate, migration and wrangler-pin checkers were
 re-run on the PR head in this pass. Production is no longer a black box: its schema was
 reconciled from the pipeline's own D1 export artifact - 71 tables, 70 indexes, 9 triggers,
-114 rows, `0034`-`0036` unapplied, and `provider_events` missing (gated today). The gap that
+114 rows, with `0034`-`0036` unapplied and classified REQUIRED NOW, and `provider_events`
+absent and classified DEFERRED future scope (no migration will be added for it). The gap that
 remains is human: the `production` environment has no required reviewers and no branch
 policy, `main` has no protection or ruleset, the repository has one collaborator, and no
 release approval exists. Production runs `7f24c814af` (Worker

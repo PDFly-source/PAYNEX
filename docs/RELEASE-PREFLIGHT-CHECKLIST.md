@@ -62,10 +62,14 @@ must not inherit the production reviewer list.
 | Repeat safety | schema hash and row counts identical after a guarded re-run | PASS (`docs/MIGRATION-IDEMPOTENCY-AUDIT.md`) |
 | Pre-change backup | D1 export + 30-day artifact | in the workflow, and it is what made this audit possible |
 
-Outstanding migration item for the owner to decide: `0002_provider_events.sql` creates
-`provider_events`, which production does not have, and which the Worker writes to from six
-places (gated today, see F2 of the reconciliation). It is idempotent and safe to add to the
-production path. **Not changed in this pass.**
+Not part of the release: `0002_provider_events.sql` creates `provider_events`, which
+production does not have. Provider event replay/dedup is **DEFERRED** future scope, so the
+file stays out of the production path and no `0037` migration is created for it. The six
+Worker call sites are isolated behind disabled provider configuration and a signature
+requirement; see `docs/CURRENT-SCOPE.md` section 2.
+
+`0034`-`0036` are **REQUIRED NOW** in this release: they serve rate-limit retention, admin
+session revocation and the CSP report-only collector, all current features.
 
 ## E. Checkout
 

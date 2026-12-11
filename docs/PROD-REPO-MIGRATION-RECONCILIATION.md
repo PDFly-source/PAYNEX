@@ -49,7 +49,7 @@ missing object was already applied (or its object was provisioned by `schema.sql
 
 | Migration | Objects | Missing in production | Verdict |
 | --- | --- | --- | --- |
-| `0002_provider_events.sql` | 1 table, 1 index | **`provider_events`, `idx_provider_events_transaction`** | **GAP - see F2** |
+| `0002_provider_events.sql` | 1 table, 1 index | **`provider_events`, `idx_provider_events_transaction`** | **DEFERRED FUTURE FEATURE - see F2** |
 | `0002_webhook_secret_encryption.sql` | 1 column | none | applied |
 | `0003_webhook_delivery_idempotency.sql` | 1 object | none | applied |
 | `0004_api_rate_limits.sql` | 2 | none | applied |
@@ -102,20 +102,27 @@ never happened for this table. The Worker writes to it in six places:
 `worker/src/index.js` lines 500 and 517 (Paytm status application) and 1386, 1405, 1421,
 1431 (the signed `upi-partner` webhook, including the duplicate-event lookup).
 
-Reachability today, stated honestly:
+**Classification: DEFERRED FUTURE FEATURE.** Provider event replay and deduplication is not
+part of the current PAYNEX product scope, so the table is deliberately **not** added and no
+`0037` migration is created for it. The earlier version of this document proposed adding
+`0002_provider_events.sql` to the production path; that proposal is **withdrawn** and
+superseded by the owner scope correction recorded in `docs/CURRENT-SCOPE.md`.
 
-- The Paytm paths require `PAYTM_ENABLED === "true"` and a matching
-  `PAYTM_OWNER_MERCHANT_ID`; `worker/wrangler.toml` sets `PAYTM_ENABLED = "false"` in both
-  production and staging, so those two writes are not reachable in the current deployment.
-- The `upi-partner` webhook returns `503` before touching the table when
-  `UPI_PROVIDER_WEBHOOK_SECRET` is unset. Whether that secret is bound in production was
-  **not verified** (the release workflow checks only `BETTER_AUTH_SECRET`,
-  `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAIL`, `WEBHOOK_ENCRYPTION_KEY`).
-  If it is bound, the first signed partner event would fail with "no such table".
+Reachability of the six call sites today, stated honestly:
 
-`0002_provider_events.sql` is `CREATE TABLE IF NOT EXISTS` plus `CREATE INDEX IF NOT
-EXISTS`, so it is idempotent and safe to add to the production path. That is a **proposed**
-change for the owner to approve; nothing was changed in this pass.
+- The Paytm paths require `PAYTM_ENABLED === "true"` with a matching
+  `PAYTM_OWNER_MERCHANT_ID`, plus Paytm credentials; `worker/wrangler.toml` sets
+  `PAYTM_ENABLED = "false"` in both environments, so no current checkout can create a
+  `provider_code='paytm'` transaction, and `pollPaytmPendingTransactions()` returns
+  `{checked: 0}` before touching the database when the credentials are absent.
+- The `upi-partner` webhook returns `503` before any database access when
+  `UPI_PROVIDER_WEBHOOK_SECRET` is unset, and `401` before the `provider_events` read when
+  the HMAC does not verify. No current journey calls it.
+
+So all six sites are isolated future-provider code. No current supported feature depends on
+`provider_events`, nothing was changed in this pass, and the residual risk (the secret might
+be bound in production) is documented with the owner's three options in
+`docs/CURRENT-SCOPE.md` section 2.5.
 
 **F3. All four guarded columns already exist in production.** `merchants.upi_account_type`,
 `merchants.upi_ownership_verified`, `transactions.base_amount_minor`,

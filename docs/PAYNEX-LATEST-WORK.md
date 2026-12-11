@@ -498,3 +498,28 @@ dispatched, merged, closed, rolled back, migrated, keyed, permitted or paid.
    test or source that supports it and stays unticked, because no live merchant session,
    key creation or payment is permitted. `docs/OWNER-ACCEPTANCE-CHECKLIST.md`.
 8. **Verdict.** READY FOR OWNER REVIEW, not READY FOR PRODUCTION.
+
+## 11 December 2026 - owner scope correction (current product only)
+
+The owner excluded future provider features from the release. Read-only inspection only;
+no code, migration, provider, secret, permission or production change.
+
+1. **Provider code audit.** Six `provider_events` references in `worker/src/index.js`
+   (500, 517 in `applyPaytmStatus()`; 1386, 1405, 1421, 1431 in the signed `upi-partner`
+   webhook). Each is behind disabled configuration: `PAYTM_ENABLED = "false"` in
+   `worker/wrangler.toml`, absent `PAYTM_MID`/`PAYTM_MERCHANT_KEY` (poll returns
+   `{checked: 0}` before querying), and `503`/`401` before the `provider_events` read on the
+   partner webhook. Current checkout never creates a `paytm` transaction. Conclusion: no
+   current journey can reach them.
+2. **Decision.** `provider_events` is DEFERRED future scope. The earlier recommendation to
+   add `0002_provider_events.sql` to the production path is withdrawn. No `0037` migration.
+   No provider table, index, adapter, webhook or test is added.
+3. **Migration inspection.** `0034` = index for the live rate-limit retention sweep;
+   `0035` = admin session revocation (today admin auth falls back to stateless, so
+   revocation is inert); `0036` = CSP report storage (today reports are dropped). All three
+   are current-scope and classified REQUIRED NOW.
+4. **Classification of all 36 migration files** and a coverage table for the 15 current
+   priorities: `docs/CURRENT-SCOPE.md`.
+5. **Documentation** updated so deferred functionality is never described as completed:
+   handover, readiness report, preflight checklist, reconciliation, owner blocker, acceptance
+   checklist and this log.

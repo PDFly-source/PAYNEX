@@ -39,9 +39,10 @@ this pass.
   green at `d627c816`, 0 reviews, 363/363 tests re-verified locally.
 - [ ] **Decide the fate of PR #64 and the older documentation PRs #53, #43, #39.**
   **Evidence:** `docs/PR-INVENTORY-2026-12-11.md`. None were closed or edited.
-- [ ] **Decide whether to add `0002_provider_events.sql` to the production path.**
-  **Evidence:** `provider_events` is absent from production and written to from six call
-  sites; gated today. See F2 in `docs/PROD-REPO-MIGRATION-RECONCILIATION.md`.
+- [x] **No action: `provider_events` is DEFERRED.** Provider event replay/dedup is outside
+  the current product scope; the table is not created and no migration is added.
+  **Evidence:** the six call sites are isolated behind disabled provider configuration and a
+  signature check, so no current journey reaches them. `docs/CURRENT-SCOPE.md` section 2.
 
 ## B. The release itself
 

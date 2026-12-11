@@ -61,12 +61,18 @@ The next approved release applies all three, plus verifies
 `idx_rate_limits_window_started_at`, `admin_sessions` and `csp_reports` before the Worker
 rolls.
 
-One separate gap is recorded for an owner decision: `provider_events` (from
-`0002_provider_events.sql`, a documented legacy exception) does not exist in production,
-while the Worker writes to it from six call sites. Those paths are gated today
-(`PAYTM_ENABLED = "false"`; the partner webhook returns 503 without
-`UPI_PROVIDER_WEBHOOK_SECRET`), so this is latent, not active. The file is idempotent and
-safe to add to the production path.
+One item is deliberately **not** part of the release: `provider_events` (from
+`0002_provider_events.sql`) does not exist in production, and it will not be created.
+Provider event replay and deduplication is a future feature, outside the current product
+scope. The six Worker call sites that reference it are isolated behind disabled provider
+configuration and a signature requirement, so no current journey can reach them.
+
+`provider_events` — DEFERRED; not required for the current PAYNEX product scope.
+
+Migrations `0034`-`0036` are classified **REQUIRED NOW**, not deferred: they serve the live
+rate-limit retention sweep, admin session revocation and the shipped CSP report-only
+collector, none of which involve a provider. Full classification of all 36 files:
+`docs/CURRENT-SCOPE.md` section 3.
 
 ## 4. Honest limits of this report
 

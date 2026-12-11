@@ -1,6 +1,6 @@
 # PAYNEX latest work report
 
-**Last verified commit:** `d627c816748f05008a25bea24734164a62ca4b0f`
+**Last verified commit:** `a1747e7c3` plus this pass's documentation commit
 **Date:** 11 December 2026
 **Branch:** `fix/production-gate-dispatch-only` (PR #65, open, unmerged)
 **`main`:** `b32ab2ab695ca2ca27d19973c60d52b332106702`
@@ -71,3 +71,38 @@ GitHub account for independent review, and an explicit release approval.
 Production is not described as fixed, secure or released. The gate is enforced in code and
 CI; the human approval layer is still missing; `0034`-`0036` are unapplied; production runs
 three commits behind `main`; and `provider_events` is absent.
+
+## Scope correction pass (11 December 2026, latest)
+
+The owner narrowed the release to the current product and excluded future provider work.
+Nothing was deployed, dispatched, merged, rolled back, migrated, keyed or paid; no provider
+was enabled and no provider table, index, adapter or test was added.
+
+1. **Six `provider_events` call sites audited.** All are in `worker/src/index.js` (lines 500,
+   517, 1386, 1405, 1421, 1431). Two sit in `applyPaytmStatus()`, reachable only through the
+   Paytm callback or the every-minute poll, both of which require `PAYTM_MID` and
+   `PAYTM_MERCHANT_KEY`, and both of which need an existing `provider_code='paytm'`
+   transaction that current checkout cannot create because `PAYTM_ENABLED = "false"`. Four
+   sit in `POST /api/providers/upi-partner/webhook` after a `503` when the secret is unset
+   and an `401` when the HMAC fails. **Verdict: exclusively future-provider code, unreachable
+   from every current journey.** No code change, no migration, no new tests.
+2. **`provider_events` classified DEFERRED FUTURE FEATURE.** The earlier proposal to add
+   `0002_provider_events.sql` to the production path is withdrawn. No `0037` migration is
+   created.
+3. **Migrations `0034`-`0036` inspected and classified REQUIRED NOW.** `0034` is one
+   `CREATE INDEX IF NOT EXISTS` supporting the live rate-limit retention sweep; `0035` is the
+   admin session revocation table without which a stolen admin cookie cannot be revoked;
+   `0036` is the storage for the shipped CSP report-only collector. None involves a provider.
+4. **Full classification of all 36 migration files** in `docs/CURRENT-SCOPE.md` section 3:
+   25 already present in production, 3 required now, 1 deferred future feature
+   (`0002_provider_events.sql`), 8 legacy files already present, none blocked, `0037`+ not
+   applicable.
+5. **Current-scope coverage table** for all 15 stated priorities, each mapped to code, routes,
+   tables and tests, with production presence verified from the D1 snapshot.
+6. **Documents updated.** New `docs/CURRENT-SCOPE.md`; readiness report, preflight checklist,
+   migration reconciliation, owner blocker, acceptance checklist, handover and decision log
+   updated so that deferred functionality is never described as completed.
+
+Verdict is unchanged: **READY FOR OWNER REVIEW, not READY FOR PRODUCTION.** The remaining
+blockers are the human release-safety steps, and the current-scope migrations `0034`-`0036`
+still need an approved release.

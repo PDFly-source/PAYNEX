@@ -113,8 +113,9 @@ This is what stops a direct push to `main` from being the release vector that ca
 1. Review PR #65 (green, clean, 0 reviews) and merge it, or request changes.
 2. Decide #64 (superseded by #65), and the older documentation PRs #53, #43, #39. See
    `docs/PR-INVENTORY-2026-12-11.md`.
-3. Decide whether to add the idempotent `0002_provider_events.sql` to the production path
-   (production is missing `provider_events`; see F2 in the reconciliation).
+3. Nothing to decide about `provider_events`. It is **DEFERRED** future scope, not required
+   for the current product, and it is not part of this release. See
+   `docs/CURRENT-SCOPE.md`.
 4. For any release: Actions → **Deploy PAYNEX production (guarded)** → **Run workflow** →
    branch `main` → confirmation `DEPLOY-PRODUCTION` → tick `google_oauth_redirect_ready`
    only after the Google redirect URI is really registered → approve the environment
@@ -156,8 +157,9 @@ Four things are missing and none of them can be done by the agent:
 4. No release approval exists for `main`, and `0034`-`0036` are still unapplied in
    production.
 
-Additionally, production is missing `provider_events` (latent, gated today) and runs code
-three commits behind `main`.
+Additionally, production runs code three commits behind `main`, and `0034`-`0036` (all
+current-scope: rate-limit retention, admin session revocation, CSP report collection) are
+unapplied. `provider_events` is deferred future scope and is not a release blocker.
 
 ## 5. What was and was not done in this pass
 

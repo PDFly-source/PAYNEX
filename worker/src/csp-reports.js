@@ -12,16 +12,31 @@
 //     control characters are stripped before the value reaches the database.
 //  3. The body is bounded before parsing, so a large or hostile report cannot cost
 //     unbounded memory or storage.
-//  4. Reports are rate limited per hashed client address. The address itself is
-//     never stored, only used as a rate-limit key.
+//  4. Reports are rate limited per hashed client address, 20 requests per client per
+//     minute. The address itself is never stored, only used as a rate-limit key, and
+//     the user agent is never read at all.
 //  5. A report endpoint must never break a page: every failure path returns a small
 //     status and no body, and a storage failure is swallowed after the response.
 
 const MAX_BODY_BYTES = 8192;
-const MAX_REPORTS_PER_REQUEST = 5;
-const RATE_LIMIT_PER_MINUTE = 60;
+// One stored report per request. A browser sends a violation as its own request, so
+// a batched body is either a broken client or an attempt to inflate storage; the
+// first report is kept and the rest are dropped rather than rejected outright, so a
+// real page is never broken by its own report.
+const MAX_REPORTS_PER_REQUEST = 1;
+// 20 report requests per client per minute. A page with a real violation sends a
+// handful; anything above this is a loop and is answered with 429.
+const RATE_LIMIT_PER_MINUTE = 20;
 const RETENTION_DAYS = 14;
 const FIELD_MAX = 200;
+
+/** Frozen bounds, exported so the tests assert the shipped values, not a copy. */
+export const CSP_LIMITS = Object.freeze({
+  maxBodyBytes: MAX_BODY_BYTES,
+  maxReportsPerRequest: MAX_REPORTS_PER_REQUEST,
+  rateLimitPerMinute: RATE_LIMIT_PER_MINUTE,
+  retentionDays: RETENTION_DAYS
+});
 
 const TOKENS = new Set(["inline", "eval", "self", "data", "blob", "about", "none", "unknown", "wasm-eval"]);
 

@@ -122,7 +122,8 @@ test("parseReports accepts the legacy body and the Reporting API array", () => {
 
 test("parseReports caps a single request and rejects junk", () => {
   const many = parseReports(Array.from({ length: 12 }, () => ({ type: "csp-violation", body: { documentURL: "/a", effectiveDirective: "img-src" } })));
-  assert.equal(many.length, 5);
+  // The cap tightened from 5 to 1 in the rate-cap hardening change.
+  assert.equal(many.length, 1);
   assert.deepEqual(parseReports("nope"), []);
   assert.deepEqual(parseReports(null), []);
   assert.deepEqual(parseReports({ hello: "world" }), []);
@@ -171,7 +172,7 @@ test("handler stores sanitised fields only and never the raw sample", async () =
 });
 
 test("handler rate limits per client and reports 429 with retry-after", async () => {
-  const env = makeEnv({ rateCount: 61 });
+  const env = makeEnv({ rateCount: 21 });
   const response = await handleCspReportRequest(request({ body: legacyBody, headers: { "cf-connecting-ip": "203.0.113.9" } }), env);
   assert.equal(response.status, 429);
   assert.equal(response.headers.get("retry-after"), "60");

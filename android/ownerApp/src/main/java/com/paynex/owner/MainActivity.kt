@@ -89,16 +89,16 @@ class MainActivity : androidx.activity.ComponentActivity() {
   if(googleClientId.isBlank()){toast("Native Google Auth is not configured");return}
   lifecycleScope.launch{
    try{
+    val worker=base.text.toString().trim().ifBlank{defaultBase}
+    val challenge=PaynexApi.publicRequest(worker,"/api/native/owner/google-nonce","POST",JSONObject())
+    googleChallengeNonce=challenge.optString("nonce","")
+    if(googleChallengeNonce.isBlank())throw IllegalStateException("Google sign-in challenge unavailable")
     val option=GetGoogleIdOption.Builder()
      .setServerClientId(googleClientId)
      .setFilterByAuthorizedAccounts(false)
      .setAutoSelectEnabled(false)
      .setNonce(googleChallengeNonce)
      .build()
-    val worker=base.text.toString().trim().ifBlank{defaultBase}
-    val challenge=PaynexApi.publicRequest(worker,"/api/native/owner/google-nonce","POST",JSONObject())
-    googleChallengeNonce=challenge.optString("nonce","")
-    if(googleChallengeNonce.isBlank())throw IllegalStateException("Google sign-in challenge unavailable")
     val request=GetCredentialRequest.Builder().addCredentialOption(option).build()
     val result=CredentialManager.create(this@MainActivity).getCredential(this@MainActivity,request)
     val credential=result.credential
@@ -252,7 +252,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
   val refresh=ownerSessionStore.refreshToken()
   if(refresh.isNotBlank())thread{try{PaynexApi.publicRequest(baseUrl(),"/api/native/owner/logout","POST",JSONObject().put("refresh_token",refresh))}catch(_:Exception){}}
   ownerSessionStore.clear();ownerAccessToken="";ownerEmail="";ownerAuthMethod="";ownerAccessExpiresAt=0L
-  prefs.edit().remove("auth_at").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()
+  prefs.edit().remove("auth_at").remove("key_enc").apply();summary=JSONObject();upiProfile=JSONObject();current="Overview";login()
  }
  private fun baseUrl()=prefs.getString("base",defaultBase)!!
  private fun apiKey()=SecureStore.decrypt(prefs.getString("key_enc",""))

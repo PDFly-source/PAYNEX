@@ -26,6 +26,9 @@ jobs:
           node-version: 22
       - name: Confirm isolated staging target
         run: echo "Deploying the reviewed main-branch source to PAYNEX staging only."
+      - name: Validate migration tracking
+        working-directory: .
+        run: node scripts/check-migrations.mjs
       - name: Check Worker and onboarding script syntax
         run: |
           node --check worker/src/index.js
@@ -129,6 +132,29 @@ jobs:
       - name: Apply public checkout link schema (idempotent)
         working-directory: worker
         run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0032_public_checkout_links.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply personal sweep schema (idempotent)
+        working-directory: worker
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0033_personal_sweep.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply rate-limit retention index (idempotent)
+        working-directory: worker
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0034_rate_limit_prune.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply F3 admin session schema (idempotent)
+        working-directory: worker
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0035_admin_sessions.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify F3 session and retention schema
+        working-directory: worker
+        run: |
+          set -euo pipefail
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('admin_sessions','personal_sweep_runs') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_rate_limits_window_started_at'" --json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify personal collection staging schema

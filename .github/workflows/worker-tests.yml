@@ -23,6 +23,9 @@ jobs:
       - name: Verify Wrangler is pinned in every workflow
         working-directory: .
         run: node scripts/check-wrangler-pin.mjs
+      - name: Verify migration tracking matches the staging deployer
+        working-directory: .
+        run: node scripts/check-migrations.mjs
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Check Worker and auth syntax

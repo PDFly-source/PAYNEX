@@ -24,7 +24,7 @@ const REAL = readFileSync(new URL("../../.github/workflows/deploy-production.yml
 
 const REAL_CONDITION =
   "if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && " +
-  "inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready";
+  "inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready == true";
 
 function mutateReal(search, replacement) {
   assert.ok(REAL.includes(search), `fixture drift: the real workflow no longer contains ${JSON.stringify(search)}`);
@@ -60,7 +60,7 @@ permissions:
   contents: read
 jobs:
   production-release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready == true
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -97,8 +97,60 @@ test("real: a gate without the main-branch restriction fails", () => {
 });
 
 test("real: a gate without the OAuth acknowledgement fails", () => {
-  const text = mutateReal(REAL_CONDITION, REAL_CONDITION.replace(" && inputs.google_oauth_redirect_ready", ""));
+  const text = mutateReal(REAL_CONDITION, REAL_CONDITION.replace(" && inputs.google_oauth_redirect_ready == true", ""));
   assertUnsafe(text, "google_oauth_redirect_ready");
+});
+
+test("real: the OAuth acknowledgement must be a boolean input", () => {
+  const text = mutateReal(
+    "        required: true\n        type: boolean\n        default: false",
+    "        required: true\n        type: string\n        default: false"
+  );
+  assertUnsafe(text, "must declare type: boolean");
+});
+
+test("real: an OAuth input with no type fails", () => {
+  const text = mutateReal(
+    "        required: true\n        type: boolean\n        default: false",
+    "        required: true\n        default: false"
+  );
+  assertUnsafe(text, "must declare type: boolean");
+});
+
+test("real: an OAuth input defaulting to true fails", () => {
+  const text = mutateReal(
+    "        required: true\n        type: boolean\n        default: false",
+    "        required: true\n        type: boolean\n        default: true"
+  );
+  assertUnsafe(text, "must default to false");
+});
+
+test("real: an OAuth input defaulting to the string 'true' fails", () => {
+  const text = mutateReal(
+    "        required: true\n        type: boolean\n        default: false",
+    "        required: true\n        type: boolean\n        default: 'true'"
+  );
+  assertUnsafe(text, "must default to false");
+});
+
+test("real: an OAuth input that is not required fails", () => {
+  const text = mutateReal(
+    "        required: true\n        type: boolean\n        default: false",
+    "        required: false\n        type: boolean\n        default: false"
+  );
+  assertUnsafe(text, "not declared required");
+});
+
+test("real: a bare truthy OAuth reference is not explicit enough", () => {
+  const text = mutateReal(
+    REAL_CONDITION,
+    REAL_CONDITION.replace(" && inputs.google_oauth_redirect_ready == true", " && inputs.google_oauth_redirect_ready")
+  );
+  assertUnsafe(text, "explicit inputs.google_oauth_redirect_ready == true");
+});
+
+test("real: the OAuth acknowledgement condition is explicitly truthy", () => {
+  assert.match(REAL, /inputs\.google_oauth_redirect_ready\s*==\s*true/);
 });
 
 test("real: the wrong event in the condition fails", () => {
@@ -250,13 +302,38 @@ test("synthetic: SAFE without the main-branch restriction fails (previous false 
 });
 
 test("synthetic: SAFE without the OAuth acknowledgement fails", () => {
-  const text = SAFE.replace(" && inputs.google_oauth_redirect_ready", "");
+  const text = SAFE.replace(" && inputs.google_oauth_redirect_ready == true", "");
   assertUnsafe(text, "google_oauth_redirect_ready");
 });
 
 test("synthetic: SAFE with an OAuth input defaulting to true fails", () => {
   const text = SAFE.replace("        required: true\n        type: boolean\n        default: false", "        required: true\n        type: boolean\n        default: true");
-  assertUnsafe(text, "defaults to true");
+  assertUnsafe(text, "must default to false");
+});
+
+test("synthetic: a string-typed OAuth input fails", () => {
+  const text = SAFE.replace("        type: boolean", "        type: string");
+  assertUnsafe(text, "must declare type: boolean");
+});
+
+test("synthetic: an OAuth input with no type fails", () => {
+  const text = SAFE.replace("        type: boolean\n", "");
+  assertUnsafe(text, "must declare type: boolean");
+});
+
+test("synthetic: an OAuth default of the string 'true' fails", () => {
+  const text = SAFE.replace("        default: false", "        default: 'true'");
+  assertUnsafe(text, "must default to false");
+});
+
+test("synthetic: an OAuth input with no default at all still passes", () => {
+  const text = SAFE.replace("        default: false\n", "");
+  assert.deepEqual(violationsOf(text), []);
+});
+
+test("synthetic: a bare OAuth reference in the condition fails", () => {
+  const text = SAFE.replace(" && inputs.google_oauth_redirect_ready == true", " && inputs.google_oauth_redirect_ready");
+  assertUnsafe(text, "explicit inputs.google_oauth_redirect_ready == true");
 });
 
 test("synthetic: SAFE without a deploy step is not a guardable release", () => {
@@ -276,7 +353,7 @@ test("synthetic: a workflow with no confirmation input fails", () => {
 
 test("synthetic: a phrase printed by a run script does not satisfy the gate", () => {
   const text = SAFE.replace(
-    "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready\n",
+    "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_confirmation == 'DEPLOY-PRODUCTION' && inputs.google_oauth_redirect_ready == true\n",
     ""
   ).replace(
     "      - uses: actions/checkout@v4",

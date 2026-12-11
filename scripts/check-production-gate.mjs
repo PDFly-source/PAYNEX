@@ -97,8 +97,21 @@ function inspectDispatchInputs(dispatch, violations) {
     return;
   }
   if (oauth.required !== true) violations.push(`the ${REQUIRED_OAUTH_INPUT} input is not declared required`);
-  if (oauth.default === true) {
-    violations.push(`the ${REQUIRED_OAUTH_INPUT} input defaults to true, which auto-approves every release`);
+  // The acknowledgement must be a boolean input. As a string input, any non-empty value
+  // (including "false") is truthy, so a type slip would turn the gate into a formality.
+  if (oauth.type !== "boolean") {
+    violations.push(
+      `the ${REQUIRED_OAUTH_INPUT} input must declare type: boolean, found ` +
+        `${oauth.type === undefined ? "no type" : JSON.stringify(oauth.type)}`
+    );
+  }
+  // Absent default means GitHub supplies an empty value, which fails the truthy check.
+  // Anything other than boolean false pre-approves releases nobody reviewed.
+  if (Object.prototype.hasOwnProperty.call(oauth, "default") && oauth.default !== false) {
+    violations.push(
+      `the ${REQUIRED_OAUTH_INPUT} input must default to false or declare no default, found ` +
+        `${JSON.stringify(oauth.default)}`
+    );
   }
 }
 
@@ -124,11 +137,13 @@ function inspectReleaseJob(jobName, job, violations) {
     if (!has(/^inputs\.release_confirmation\s*==\s*['"]DEPLOY-PRODUCTION['"]$/)) {
       violations.push(`${label} condition does not require exact inputs.release_confirmation == 'DEPLOY-PRODUCTION'`);
     }
-    if (
-      !has(/^inputs\.google_oauth_redirect_ready$/) &&
-      !has(/^inputs\.google_oauth_redirect_ready\s*==\s*(?:true|'true'|"true")$/)
-    ) {
-      violations.push(`${label} condition does not require inputs.google_oauth_redirect_ready to be true`);
+    // Explicit truthiness only. A bare `inputs.google_oauth_redirect_ready` is truthy for
+    // the string "false" if the input type ever slips back to string, so the gate must
+    // compare against true rather than rely on the input type staying correct.
+    if (!has(/^inputs\.google_oauth_redirect_ready\s*==\s*(?:true|'true'|"true")$/)) {
+      violations.push(
+        `${label} condition does not require an explicit inputs.google_oauth_redirect_ready == true`
+      );
     }
     for (const conjunct of conjuncts) {
       if (/github\.event_name\s*==/.test(conjunct) && !/['"]workflow_dispatch['"]/.test(conjunct)) {

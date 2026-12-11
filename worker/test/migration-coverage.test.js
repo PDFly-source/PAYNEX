@@ -238,3 +238,101 @@ test("the staging deployer must still apply 0036_csp_reports.sql", () => {
   assert.equal(status, 1, output);
   assert.match(output, /deploy-worker\.yml never applies 0036_csp_reports\.sql/);
 });
+
+// ---------------------------------------------------------------------------
+// Executable-only evidence: a comment, a step name or an echo applies nothing.
+// ---------------------------------------------------------------------------
+
+test("a migration filename that appears only in a comment is not applied", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace(
+        "        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0036_csp_reports.sql\n",
+        "        run: |\n          # npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0036_csp_reports.sql\n"
+      )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /never applies 0036_csp_reports\.sql/);
+});
+
+test("a migration filename that appears only in a step name is not applied", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text
+        .replace(
+          "      - name: Apply admin session migration (idempotent)\n        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0035_admin_sessions.sql\n",
+          "      - name: Apply 0035_admin_sessions.sql (idempotent)\n        run: echo \"the admin session schema is handled by the staging deployer\"\n"
+        )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /never applies 0035_admin_sessions\.sql/);
+});
+
+test("a migration filename that appears only in an echo is not applied", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace(
+        "        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0033_personal_sweep.sql\n",
+        "        run: echo \"0033_personal_sweep.sql\"\n"
+      )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /never applies 0033_personal_sweep\.sql/);
+});
+
+test("a schema object that appears only in a comment is not verified", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace(
+        "          npx wrangler@4.173.0 d1 execute paynex-db --remote --command \"SELECT name FROM sqlite_master WHERE type='table' AND name='csp_reports'\" --json\n",
+        "          # npx wrangler@4.173.0 d1 execute paynex-db --remote --command \"SELECT name FROM sqlite_master WHERE type='table' AND name='csp_reports'\" --json\n"
+      )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /never verifies csp_reports with an executable read-only D1 query/);
+});
+
+test("a schema object that appears only in a step name is not verified", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text
+        .replace(
+          "      - name: Verify production schema before Worker rollout\n",
+          "      - name: Verify production schema (admin_sessions) before Worker rollout\n"
+        )
+        .replace(
+          "          npx wrangler@4.173.0 d1 execute paynex-db --remote --command \"SELECT name FROM sqlite_master WHERE type='table' AND name='admin_sessions'\" --json\n",
+          ""
+        )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /never verifies admin_sessions with an executable read-only D1 query/);
+});
+
+test("a new migration mentioned only in a comment is not tracked at all", () => {
+  const root = buildTree((tree) => {
+    writeFileSync(
+      join(tree, "worker", "migrations", "0037_future.sql"),
+      "CREATE TABLE IF NOT EXISTS future_thing (id TEXT PRIMARY KEY);\n"
+    );
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace(
+        "      - name: Apply CSP report schema (idempotent)\n",
+        "      # 0037_future.sql is applied by a future release\n      - name: Apply CSP report schema (idempotent)\n"
+      )
+    );
+  });
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /0037_future\.sql is not applied by any executable/);
+});

@@ -403,3 +403,33 @@ connection was made at any point.
 
 **Test counts.** Worker suite 343/343 passing (292 before this pass). Gate regression
 tests 36, migration-coverage tests 14, parser tests 10.
+
+## PR #65 final two regression fixes - 11 December 2026
+
+Follow-up commit on `fix/production-gate-dispatch-only`, PR #65 still open and unmerged.
+No deployment, dispatch, remote D1 access, migration, rollback, secret operation,
+environment change, payment, key change, merge or PR closure.
+
+**OAuth input type enforcement.** `scripts/check-production-gate.mjs` now requires
+`google_oauth_redirect_ready` to be a required `type: boolean` input whose default is
+`false` or absent. `type: string`, a missing `type`, `default: true`, `default: 'true'`
+and `required: false` are each rejected with their own message. The release job's
+condition must compare explicitly (`inputs.google_oauth_redirect_ready == true`); a bare
+truthy reference is rejected, because a string-typed input makes any non-empty value
+(including `"false"`) truthy. The production workflow's condition was made explicit.
+
+**Executable-only migration evidence.** `scripts/check-migrations.mjs` now parses every
+workflow and reads only the `run:` scripts its runner would execute, with shell comments
+stripped. A migration counts as applied only when a `d1 execute ... --file=migrations/…`
+command names it, and a schema object counts as verified only by an executable read-only
+`SELECT` against `sqlite_master` or `pragma_table_info` that names it. A filename or
+object appearing only in a YAML comment, a step name, a job name, an `env:` value, an
+`echo` or documentation no longer satisfies any rule. The production and staging
+separation, ascending-order, exactly-once, legacy-exception and schema-object rules are
+unchanged. `worker/package.json` is read as JSON and only its `scripts` values count.
+
+**Tests.** Gate tests 48 (was 36), migration-coverage tests 20 (was 14), parser tests 10.
+Worker suite 361 passing. New negative cases include: a migration filename only in a
+comment, only in a step name, only in an `echo`; a schema object only in a comment and
+only in a step name; a new migration mentioned only in a comment; and every rejected OAuth
+input configuration.

@@ -39,14 +39,17 @@ Structural rules:
 - `on:` contains `workflow_dispatch` and no other trigger key. Any additional key
   (`push`, `pull_request`, `pull_request_target`, `schedule`, `workflow_run`, ...) fails.
 - `workflow_dispatch` declares `release_confirmation` as required and
-  `google_oauth_redirect_ready` as required with a default that is not `true`.
+  `google_oauth_redirect_ready` as a required `type: boolean` input whose default is
+  `false` or absent. A string-typed or untyped acknowledgement fails, because any
+  non-empty string (including `"false"`) is truthy.
 - Exactly one job contains a production `wrangler deploy` step. Two deploy jobs fail,
   because a gate on one of them can be bypassed through the other.
 - That job's `if:` is a conjunction that requires `github.event_name ==
   'workflow_dispatch'`, `github.ref == 'refs/heads/main'`, exact
-  `inputs.release_confirmation == 'DEPLOY-PRODUCTION'` and a truthy
-  `inputs.google_oauth_redirect_ready`. A disjunction (`||`) fails, and so does a
-  comparison against any other event or branch.
+  `inputs.release_confirmation == 'DEPLOY-PRODUCTION'` and an explicit
+  `inputs.google_oauth_redirect_ready == true`. A bare truthy reference is rejected, so
+  the gate cannot depend on the input type staying boolean. A disjunction (`||`) fails,
+  and so does a comparison against any other event or branch.
 - That job declares `environment: production`.
 - No value anywhere in the document reads `github.event.head_commit`, uses `contains()`,
   `startsWith()` or `endsWith()` in a condition, or references `--env staging`,
@@ -59,6 +62,11 @@ Structural rules:
 
 Production migration rules (`scripts/check-migrations.mjs`):
 
+- Only executable `run:` commands count. A migration is applied only when a
+  `d1 execute ... --file=migrations/...` command names it, and a schema object is verified
+  only by an executable read-only `SELECT` against `sqlite_master` or `pragma_table_info`
+  that names it. A filename or object that appears only in a YAML comment, a step name, a
+  job name, an `env:` value, an `echo` or documentation is worth nothing.
 - `0033`-`0036` and every later migration appear exactly once in
   `deploy-production.yml`, in ascending order.
 - An older migration that production does not apply must be listed in

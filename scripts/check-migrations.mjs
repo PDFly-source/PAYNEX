@@ -12,8 +12,8 @@
  * path is worse, so production coverage is now enforced the same way staging is.
  *
  * Scope of the rules, stated so they are reviewable rather than magic:
- *  - every migration file must be referenced by at least one deployment path
- *    (a workflow, `worker/package.json` or `worker/schema.sql`);
+ *  - every migration file must be referenced by an executable deployment path (a
+ *    workflow `run:` command, an `npm` script or `worker/schema.sql`);
  *  - every migration from STAGING_REQUIRED_FROM upwards must be applied exactly once by
  *    `deploy-worker.yml`, in ascending order;
  *  - every migration from PRODUCTION_REQUIRED_FROM upwards must be applied exactly once
@@ -22,20 +22,28 @@
  *  - a migration older than PRODUCTION_REQUIRED_FROM that production does not apply must
  *    be listed in PRODUCTION_LEGACY_EXCEPTIONS with a documented reason, so an omission
  *    cannot hide as "historical";
- *  - production must verify the schema objects that the newest migrations create, so a
- *    migration that ran but created nothing cannot pass as applied;
+ *  - production must verify the schema objects that the newest migrations create, using
+ *    an executable read-only D1 query, so a migration that ran but created nothing cannot
+ *    pass as applied;
  *  - staging workflows must target the staging database with `--env staging --remote`;
  *  - the production workflow must target `paynex-db` only, never `--env staging`, never
  *    the staging Worker or database, never `--local`, and must keep its DEPLOY-PRODUCTION
- *    gate;
+ *    gate in an executable job condition;
  *  - the two read-only audit workflows may read production, but must carry the
- *    SELECT-only guard;
+ *    SELECT-only guard in their executable commands;
  *  - `--local` commands are local D1 and are not environment traffic.
+ *
+ * Every workflow rule reads *executable* `run:` commands from the parsed workflow, never
+ * the raw file. A migration filename or schema object that appears only in a YAML comment,
+ * a step name, a job name, an `env:` value or documentation is therefore worth nothing:
+ * the check counts what the runner would actually execute. Anything the parser cannot read
+ * fails closed.
  *
  * Static analysis only: no network, no credentials.
  */
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseWorkflowYaml } from "./lib/workflow-yaml.mjs";
 
 const MIGRATION_DIR = "worker/migrations";
 const WORKFLOW_DIR = ".github/workflows";
@@ -88,7 +96,10 @@ const REQUIRED_PRODUCTION_SCHEMA_OBJECTS = [
 ];
 
 const FILE_RE = /^(\d{4})_([A-Za-z0-9_.-]+)\.sql$/;
-const REF_RE = /migrations\/(\d{4})_([A-Za-z0-9_.-]+)\.sql/g;
+// A migration is only "applied" when an executable `d1 execute ... --file=migrations/…`
+// command names it. Mentioning the filename anywhere else (a comment, a step name, an
+// echo, a doc line) applies nothing.
+const APPLY_RE = /\bd1\s+execute\b[^\n]*--file=(?:\.\/)?migrations\/(\d{4})_([A-Za-z0-9_.-]+?\.sql)/g;
 
 const problems = [];
 const notes = [];
@@ -116,24 +127,97 @@ for (let index = 1; index < distinct.length; index += 1) {
   }
 }
 
-// 2. every migration must be referenced by some deployment path
-const workflows = readdirSync(WORKFLOW_DIR).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"));
-const corpus = [
-  ...workflows.map((name) => ({ name, text: readFileSync(join(WORKFLOW_DIR, name), "utf8") })),
-  { name: "worker/package.json", text: readFileSync("worker/package.json", "utf8") },
-  ...(existsSync("worker/schema.sql") ? [{ name: "worker/schema.sql", text: readFileSync("worker/schema.sql", "utf8") }] : [])
-];
-for (const migration of migrations) {
-  if (LEGACY_UNTRACKED.has(migration.file)) continue;
-  if (!corpus.some((entry) => entry.text.includes(migration.file))) {
-    fail(`${migration.file} is not referenced by any workflow, worker/package.json or worker/schema.sql`);
+// 2. executable sources only
+//
+// A workflow contributes the `run:` scripts its runner would execute. Comments, step
+// names, job names, `env:` values and documentation are not executable, so a migration
+// mentioned only there must not satisfy any rule below.
+
+/** Remove shell comments, respecting single and double quotes. */
+const stripShellComments = (script) =>
+  String(script)
+    .split(/\r?\n/)
+    .map((line) => {
+      let quote = null;
+      for (let index = 0; index < line.length; index += 1) {
+        const char = line[index];
+        if (quote) {
+          if (char === "\\" && quote === '"') index += 1;
+          else if (char === quote) quote = null;
+          continue;
+        }
+        if (char === '"' || char === "'") {
+          quote = char;
+          continue;
+        }
+        if (char === "#" && (index === 0 || /\s/.test(line[index - 1]))) return line.slice(0, index);
+      }
+      return line;
+    })
+    .join("\n");
+
+/** Every executable run command in a workflow, keyed by job and step. */
+function executableCommands(workflowName, text) {
+  const { value, problems: parseProblems } = parseWorkflowYaml(text);
+  if (parseProblems.length > 0) {
+    fail(`${workflowName} cannot be parsed, so its executable commands cannot be audited: ${parseProblems[0]}`);
+    return { workflowName, runs: [], doc: null, text: "" };
   }
+  const runs = [];
+  const jobs = value && typeof value === "object" && value.jobs && typeof value.jobs === "object" ? value.jobs : {};
+  for (const [jobName, job] of Object.entries(jobs)) {
+    const steps = job && Array.isArray(job.steps) ? job.steps : [];
+    steps.forEach((step, index) => {
+      if (!step || typeof step !== "object" || typeof step.run !== "string") return;
+      runs.push({
+        job: jobName,
+        step: typeof step.name === "string" ? step.name : `step ${index + 1}`,
+        command: stripShellComments(step.run)
+      });
+    });
+  }
+  return { workflowName, runs, doc: value, text: runs.map((entry) => entry.command).join("\n") };
 }
 
-const referencesIn = (text) =>
-  [...text.matchAll(REF_RE)].map((match) => ({
+/** Split an executable source into trimmed command lines. */
+const commandLines = (source) =>
+  source ? source.runs.flatMap((entry) => entry.command.split("\n")).map((line) => line.trim()) : [];
+
+/** Every string in a parsed document, so comments are already excluded. */
+const documentStrings = (node, out = []) => {
+  if (typeof node === "string") out.push(node);
+  else if (Array.isArray(node)) node.forEach((item) => documentStrings(item, out));
+  else if (node && typeof node === "object") Object.values(node).forEach((item) => documentStrings(item, out));
+  return out;
+};
+
+/** Every executable `if:` expression in a parsed document. */
+const executableConditions = (node, out = []) => {
+  if (Array.isArray(node)) node.forEach((item) => executableConditions(item, out));
+  else if (node && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "if" && typeof value === "string") out.push(value);
+      else executableConditions(value, out);
+    }
+  }
+  return out;
+};
+
+const workflows = readdirSync(WORKFLOW_DIR).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"));
+const workflowSources = new Map(
+  workflows.map((name) => [name, executableCommands(name, readFileSync(join(WORKFLOW_DIR, name), "utf8"))])
+);
+
+// Non-workflow deployment path: npm scripts, which are executable by definition.
+const packageScripts = (() => {
+  const manifest = JSON.parse(readFileSync("worker/package.json", "utf8"));
+  const scripts = manifest.scripts && typeof manifest.scripts === "object" ? manifest.scripts : {};
+  return Object.values(scripts).join("\n");
+})();
+const appliedIn = (text) =>
+  [...String(text || "").matchAll(APPLY_RE)].map((match) => ({
     number: Number(match[1]),
-    file: `${match[1]}_${match[2]}.sql`
+    file: `${match[1]}_${match[2]}`
   }));
 
 const countByFile = (references) => {
@@ -142,9 +226,25 @@ const countByFile = (references) => {
   return counts;
 };
 
-// 3. the staging deployer must apply every recent migration, once, in order
-const stagingText = corpus.find((entry) => entry.name === STAGING_DEPLOYER).text;
-const stagingReferences = referencesIn(stagingText);
+const appliedByWorkflows = [...workflowSources.values()].flatMap((source) => appliedIn(source.text));
+const appliedByPackageScripts = appliedIn(packageScripts);
+const appliedEverywhere = new Set([...appliedByWorkflows, ...appliedByPackageScripts].map((entry) => entry.file));
+
+// 3. every migration must be applied by some executable deployment path
+for (const migration of migrations) {
+  if (LEGACY_UNTRACKED.has(migration.file)) continue;
+  if (!appliedEverywhere.has(migration.file)) {
+    fail(
+      `${migration.file} is not applied by any executable \`d1 execute --file\` workflow command or ` +
+        `worker/package.json script (a comment, a step name or documentation does not count)`
+    );
+  }
+}
+
+// 4. the staging deployer must apply every recent migration, once, in order
+const stagingSource = workflowSources.get(STAGING_DEPLOYER);
+if (!stagingSource) fail(`${STAGING_DEPLOYER} is missing, so staging migration coverage cannot be verified`);
+const stagingReferences = appliedIn(stagingSource ? stagingSource.text : "");
 const stagingCounts = countByFile(stagingReferences);
 for (const migration of migrations.filter((entry) => entry.number >= STAGING_REQUIRED_FROM)) {
   const count = stagingCounts.get(migration.file) || 0;
@@ -162,9 +262,11 @@ for (let index = 1; index < stagingReferences.length; index += 1) {
   }
 }
 
-// 4. the production release path must apply every required migration, once, in order
-const productionText = corpus.find((entry) => entry.name === PRODUCTION_WORKFLOW).text;
-const productionReferences = referencesIn(productionText);
+// 5. the production release path must apply every required migration, once, in order
+const productionSource = workflowSources.get(PRODUCTION_WORKFLOW);
+if (!productionSource) fail(`${PRODUCTION_WORKFLOW} is missing, so production migration coverage cannot be verified`);
+const productionCommands = productionSource ? productionSource.text : "";
+const productionReferences = appliedIn(productionCommands);
 const productionCounts = countByFile(productionReferences);
 
 for (const migration of migrations.filter((entry) => entry.number >= PRODUCTION_REQUIRED_FROM)) {
@@ -201,37 +303,51 @@ for (let index = 1; index < productionReferences.length; index += 1) {
     );
   }
 }
-// The name has to appear inside a read-only schema query, not merely as a file name or a
-// step title: a migration file that is applied but never verified is exactly the failure
-// mode this check exists for.
-const verificationLines = productionText
-  .split("\n")
-  .filter((line) => /d1\s+execute/.test(line) && /sqlite_master|pragma_table_info/.test(line));
+
+// Schema verification must be an executable read-only query, not a step title or a
+// comment. A name that only appears in a label would let a migration that never ran pass
+// as applied.
+const verificationCommands = commandLines(productionSource)
+  .filter((line) => /\bd1\s+execute\b/.test(line))
+  .filter((line) => /sqlite_master|pragma_table_info/.test(line))
+  .filter((line) => /\bselect\b/i.test(line));
 for (const object of REQUIRED_PRODUCTION_SCHEMA_OBJECTS) {
-  if (!verificationLines.some((line) => line.includes(object.name))) {
+  if (!verificationCommands.some((line) => line.includes(object.name))) {
     fail(
-      `${PRODUCTION_WORKFLOW} never verifies ${object.name}, which ${object.migration} creates, ` +
+      `${PRODUCTION_WORKFLOW} never verifies ${object.name} with an executable read-only D1 query ` +
+        `(a comment or a step name does not count), which ${object.migration} creates, ` +
         `so a skipped migration would only fail after the Worker rolls`
     );
   }
 }
-if (/(^|\s)--local\b/.test(productionText)) {
+
+// Comment-insensitive document rules: staging targets and the release gate.
+for (const value of documentStrings(productionSource ? productionSource.doc : null)) {
+  if (/paynex-v2-staging|paynex-api-v2-staging/.test(value)) {
+    fail(`${PRODUCTION_WORKFLOW}: references the staging database or Worker`);
+  }
+}
+if (/(^|\s)--local\b/.test(productionCommands)) {
   fail(`${PRODUCTION_WORKFLOW} runs a --local command: the release path must exercise the real database`);
 }
-if (productionText.includes(STAGING_WORKER)) {
-  fail(`${PRODUCTION_WORKFLOW} references the staging Worker ${STAGING_WORKER}`);
-}
-if (/--env[ =]staging\b/.test(productionText)) {
+if (/--env[ =]staging\b/.test(productionCommands)) {
   fail(`${PRODUCTION_WORKFLOW} carries --env staging: production and staging targets must never mix`);
 }
+if (
+  !executableConditions(productionSource ? productionSource.doc : null).some((condition) =>
+    condition.includes("DEPLOY-PRODUCTION")
+  )
+) {
+  fail(`${PRODUCTION_WORKFLOW}: the DEPLOY-PRODUCTION authorization gate is missing from every executable job condition`);
+}
 
-// 5. per-workflow environment targeting
+// 6. per-workflow environment targeting, executable commands only
 for (const workflow of workflows) {
-  const text = corpus.find((entry) => entry.name === workflow).text;
+  const source = workflowSources.get(workflow);
   const isProduction = workflow === PRODUCTION_WORKFLOW;
   const isAudit = AUDIT_WORKFLOWS.includes(workflow);
-  const commandLines = text.split("\n").filter((line) => /\bd1\s+execute\b/.test(line) && !/--local\b/.test(line));
-  for (const line of commandLines) {
+  const lines = commandLines(source).filter((line) => /\bd1\s+execute\b/.test(line) && !/--local\b/.test(line));
+  for (const line of lines) {
     const targetMatch = line.match(/\bd1\s+execute\s+([A-Za-z0-9_$-]+)/);
     const target = targetMatch ? targetMatch[1] : "";
     if (isProduction) {
@@ -258,17 +374,15 @@ for (const workflow of workflows) {
   }
 }
 
-// 6. production release stays gated, audit workflows stay guarded
-if (!/DEPLOY-PRODUCTION/.test(productionText)) {
-  fail(`${PRODUCTION_WORKFLOW}: the DEPLOY-PRODUCTION authorization gate is missing`);
-}
-if (/paynex-v2-staging/.test(productionText)) {
-  fail(`${PRODUCTION_WORKFLOW}: references the staging database or Worker`);
-}
+// 7. audit workflows stay guarded (executable guard, not a comment)
 for (const audit of AUDIT_WORKFLOWS) {
-  const text = corpus.find((entry) => entry.name === audit).text;
-  if (!text.includes("REFUSED: statement must start with SELECT")) {
-    fail(`${audit}: the SELECT-only guard is missing`);
+  const source = workflowSources.get(audit);
+  if (!source) {
+    fail(`${audit} is missing, so its SELECT-only guard cannot be verified`);
+    continue;
+  }
+  if (!source.text.includes("REFUSED: statement must start with SELECT")) {
+    fail(`${audit}: the SELECT-only guard is missing from its executable commands`);
   }
 }
 
@@ -282,11 +396,11 @@ const highest = String(migrations[migrations.length - 1].number).padStart(4, "0"
 const productionRequired = migrations.filter((entry) => entry.number >= PRODUCTION_REQUIRED_FROM).length;
 for (const note of notes) console.log(`note: ${note}`);
 console.log(
-  `Migration tracking OK: ${migrations.length} files (highest ${highest}); every file is referenced; ` +
+  `Migration tracking OK: ${migrations.length} files (highest ${highest}); every file is applied by an executable path; ` +
     `${STAGING_DEPLOYER} applies all migrations from ${String(STAGING_REQUIRED_FROM).padStart(4, "0")} upwards once, in order; ` +
     `${PRODUCTION_WORKFLOW} applies all ${productionRequired} migrations from ` +
     `${String(PRODUCTION_REQUIRED_FROM).padStart(4, "0")} upwards once, in order, plus ` +
     `${productionReferences.length - productionRequired} earlier ones, verifies ` +
-    `${REQUIRED_PRODUCTION_SCHEMA_OBJECTS.length} schema objects and keeps its gate; ` +
+    `${REQUIRED_PRODUCTION_SCHEMA_OBJECTS.length} schema objects with executable read-only queries and keeps its gate; ` +
     `staging workflows target ${STAGING_DB}; production targets ${PRODUCTION_DB} only.`
 );

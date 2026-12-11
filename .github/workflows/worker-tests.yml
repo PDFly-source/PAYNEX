@@ -7,7 +7,7 @@ on:
     # is here for the same reason until PR #60 is merged.
     branches: [main, chore/staging-migration-tracking-20261211, feat/csp-report-collector-20261211, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
   push:
-    branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
+    branches: [main, feat/native-owner-android-app, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
 
 permissions:
   contents: read
@@ -42,6 +42,7 @@ jobs:
       - name: Check Worker and auth syntax
         run: |
           node --check src/index.js
+          node --check src/native-owner-auth.js
           node --check src/auth.js
           node --check src/localproof.js
           node --check src/personal-lane.js
@@ -93,7 +94,7 @@ jobs:
           for column in effective_directive blocked_origin document_path sample_sha256; do
             grep -q "\"${column}\"" /tmp/paynex-csp-reports-columns.json || { echo "::error::csp_reports missing ${column}"; exit 1; }
           done
-          echo "Local D1 validation passed for migrations 0033-0036 (applied twice, schema asserted)."
+          echo "Local D1 validation passed for migrations 0033-0037 (applied twice, schema asserted)."
       - name: Run worker tests
         run: npm test
 

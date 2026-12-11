@@ -1,0 +1,173 @@
+const ACCESS_TTL_SECONDS = 15 * 60;
+const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+const b64url = (bytes) => {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+};
+
+const randomToken = (bytes = 32) => {
+  const value = new Uint8Array(bytes);
+  crypto.getRandomValues(value);
+  return b64url(value);
+};
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function response(data, status, origin) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "access-control-allow-origin": origin,
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-headers": "content-type,authorization",
+      "vary": "Origin"
+    }
+  });
+}
+
+function bearer(request) {
+  const value = String(request.headers.get("authorization") || "");
+  return /^Bearer [A-Za-z0-9_-]{40,}$/.test(value) ? value.slice(7) : "";
+}
+
+async function secretMatches(candidate, configured) {
+  const encoder = new TextEncoder();
+  const [left, right] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(candidate)),
+    crypto.subtle.digest("SHA-256", encoder.encode(configured))
+  ]);
+  const a = new Uint8Array(left);
+  const b = new Uint8Array(right);
+  let difference = 0;
+  for (let index = 0; index < a.length; index++) difference |= a[index] ^ b[index];
+  return difference === 0;
+}
+
+async function issueSession(env, request, email, authMethod) {
+  const sessionId = crypto.randomUUID();
+  const accessToken = randomToken();
+  const refreshToken = randomToken();
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "INSERT INTO native_owner_sessions (id,owner_email,auth_method,access_token_hash,access_expires_at,refresh_token_hash,refresh_expires_at,created_at,last_used_at,device_label) VALUES (?,?,?,?,?,?,?,?,?,?)"
+  ).bind(
+    sessionId, email, authMethod, await sha256Hex(accessToken), now + ACCESS_TTL_SECONDS,
+    await sha256Hex(refreshToken), now + REFRESH_TTL_SECONDS, now, now,
+    String(request.headers.get("x-paynex-device") || "android").slice(0, 80)
+  ).run();
+  return {
+    authenticated: true,
+    auth_method: authMethod,
+    owner_email: email,
+    session_id: sessionId,
+    access_token: accessToken,
+    access_expires_in: ACCESS_TTL_SECONDS,
+    refresh_token: refreshToken,
+    refresh_expires_in: REFRESH_TTL_SECONDS,
+    token_type: "Bearer"
+  };
+}
+
+export async function verifyNativeOwnerAccess(request, env) {
+  const token = bearer(request);
+  if (!token) return null;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT id,owner_email,auth_method FROM native_owner_sessions WHERE access_token_hash=? AND access_expires_at>? AND refresh_expires_at>? AND revoked_at IS NULL LIMIT 1"
+    ).bind(await sha256Hex(token), Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000)).first();
+    if (!row) return null;
+    await env.DB.prepare("UPDATE native_owner_sessions SET last_used_at=? WHERE id=? AND revoked_at IS NULL")
+      .bind(Math.floor(Date.now() / 1000), row.id).run();
+    return { ok: true, email: row.owner_email, authMethod: row.auth_method, sessionId: row.id };
+  } catch {
+    return null;
+  }
+}
+
+export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/native/owner/")) return null;
+  if (request.method !== "POST" && !(request.method === "GET" && url.pathname === "/api/native/owner/session")) {
+    return response({ error: "Method not allowed" }, 405, origin);
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/native/owner/admin-key-login") {
+    const configured = String(env.ADMIN_ACCESS_KEY || "");
+    if (!/^[0-9a-f]{64}$/i.test(configured)) return response({ error: "Native Admin Key authentication is not configured" }, 503, origin);
+    const raw = await request.text();
+    if (raw.length > 4096) return response({ error: "Invalid request" }, 413, origin);
+    let body;
+    try { body = JSON.parse(raw); } catch { body = null; }
+    const candidate = typeof body?.key === "string" ? body.key.trim() : "";
+    if (!/^[0-9a-f]{64}$/i.test(candidate) || !(await secretMatches(candidate, configured))) {
+      return response({ error: "Invalid Admin Key" }, 401, origin);
+    }
+    const email = String(env.ADMIN_EMAIL || "").trim().toLowerCase() || "admin-secret-key";
+    try {
+      return response(await issueSession(env, request, email, "admin_key"), 200, origin);
+    } catch {
+      return response({ error: "Native Owner session storage is unavailable" }, 503, origin);
+    }
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/native/owner/refresh") {
+    const raw = await request.text();
+    if (raw.length > 4096) return response({ error: "Invalid request" }, 413, origin);
+    let body;
+    try { body = JSON.parse(raw); } catch { body = null; }
+    const refreshToken = typeof body?.refresh_token === "string" ? body.refresh_token : "";
+    if (!/^[A-Za-z0-9_-]{40,}$/.test(refreshToken)) return response({ error: "Invalid refresh token" }, 401, origin);
+    try {
+      const oldHash = await sha256Hex(refreshToken);
+      const nextAccess = randomToken();
+      const nextRefresh = randomToken();
+      const now = Math.floor(Date.now() / 1000);
+      const row = await env.DB.prepare(
+        "UPDATE native_owner_sessions SET access_token_hash=?,access_expires_at=?,refresh_token_hash=?,refresh_expires_at=?,last_used_at=? WHERE refresh_token_hash=? AND refresh_expires_at>? AND revoked_at IS NULL RETURNING id,owner_email,auth_method"
+      ).bind(
+        await sha256Hex(nextAccess), now + ACCESS_TTL_SECONDS, await sha256Hex(nextRefresh),
+        now + REFRESH_TTL_SECONDS, now, oldHash, now
+      ).first();
+      if (!row) return response({ error: "Refresh token expired, revoked or already rotated" }, 401, origin);
+      return response({
+        authenticated: true, auth_method: row.auth_method, owner_email: row.owner_email,
+        session_id: row.id, access_token: nextAccess, access_expires_in: ACCESS_TTL_SECONDS,
+        refresh_token: nextRefresh, refresh_expires_in: REFRESH_TTL_SECONDS, token_type: "Bearer"
+      }, 200, origin);
+    } catch {
+      return response({ error: "Session refresh is unavailable" }, 503, origin);
+    }
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/native/owner/logout") {
+    const raw = await request.text();
+    let body;
+    try { body = JSON.parse(raw || "{}"); } catch { body = {}; }
+    const token = typeof body?.refresh_token === "string" ? body.refresh_token : "";
+    if (!token) return response({ error: "Refresh token required" }, 400, origin);
+    try {
+      const result = await env.DB.prepare(
+        "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE refresh_token_hash=? AND revoked_at IS NULL"
+      ).bind(Math.floor(Date.now() / 1000), await sha256Hex(token)).run();
+      return response({ revoked: Number(result.meta?.changes || 0) > 0 }, 200, origin);
+    } catch {
+      return response({ error: "Session revocation is unavailable" }, 503, origin);
+    }
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/native/owner/session") {
+    const session = await verifyNativeOwnerAccess(request, env);
+    return session
+      ? response({ authenticated: true, owner_email: session.email, auth_method: session.authMethod, session_id: session.sessionId }, 200, origin)
+      : response({ authenticated: false }, 401, origin);
+  }
+
+  return response({ error: "Native Owner authentication route not found" }, 404, origin);
+}

@@ -1,71 +1,60 @@
 # PAYNEX Native Owner Android — implementation status
 
-**Updated:** 11 December 2026
-**Branch:** `feat/native-owner-android-app`, rebased onto `main` (`4a2c6d7`)
-**PR:** #31 (ready for review, not merged)
-**CI:** run `48828808698` on `bd439ee` — **success** (unit tests, both debug APKs)
-**Verdict:** builds, tested at the unit level, installable debug APK produced. Contract review
-and its two fixes are in `docs/PR31-REVIEW-REPORT.md`; device steps are in
-`docs/DEVICE-QA-CHECKLIST.md`. **Physical-device QA, portal parity and owner acceptance are NOT done.**
+**Updated:** 11 December 2026, 17:35 UTC  
+**Branch:** `feat/native-owner-android-app` at `bd439eecbb91c304cc4d44023ba1c24383c245a0`  
+**Base:** current `main` `b32ab2ab695ca2ca27d19973c60d52b332106702`  
+**PR:** #31 — open, ready for review, not merged  
+**Ancestry:** current-main comparison is `ahead` by 16 commits and `behind` by 0.  
+**CI evidence on this exact head:** Owner Android run `48828808698` SUCCESS; Worker tests `48828808789` SUCCESS; GitHub Pages run `48828808702` CANCELLED.  
+**Owner direction:** on 11 December 2026 the owner instructed continuation and completion of the separate Native Owner app. This records product direction; it does not waive security, physical-device, owner-acceptance or production release gates.
 
-## 1. What this app is
+## 1. Product boundary
 
-A separate native Android application (`android/ownerApp`, package `com.paynex.owner`) for the
-owner. It is not a WebView wrapper and it does not replace the LocalProof companion
-(`android/app`, `com.paynex.localproof`), which stays a separate module and app.
+A separate native Android application (`android/ownerApp`, package `com.paynex.owner`) alongside the LocalProof companion (`android/app`, package `com.paynex.localproof`). It is not a WebView wrapper.
 
-## 2. Implemented and verified by CI
+The present implementation is a **merchant-scoped operations client**, not yet a complete owner/admin control plane. A merchant API key must never be treated as an owner credential or grant cross-merchant access. The Worker already exposes Better Auth routes under `/api/auth/*` and secret-key admin login at `POST /api/admin/key-login`; native integration requires a reviewed session/cookie/CSRF and deep-link design, not storing a raw admin secret in the APK.
+
+## 2. Implemented and CI-verified
 
 | Area | State |
 | --- | --- |
-| Module | `android/ownerApp`, `minSdk 26`, `compileSdk/targetSdk 35`, `versionName 0.2.0` (`versionCode 2`) |
-| UI | Native programmatic Views, dark PAYNEX surface, 11 destinations: Overview, Collect, Transactions, Links, API Keys, LocalProof, Refunds, Reconcile, Merchants, Admin, Sign out |
-| Branding | Vector lime-on-dark launcher icon (`ic_owner_launcher`), `Theme.PaynexOwner` whose window background is the splash, so launch has no white flash |
-| Permissions | `INTERNET` only. `allowBackup=false`, `usesCleartextTraffic=false` |
-| Auth material | Merchant API key entered by the owner, encrypted with an Android Keystore AES-GCM key, masked in the UI, never logged, never compiled in |
-| Session | Local 12 hour session window recorded at connect, enforced on every workspace entry, explicit **Sign out** clears the encrypted key |
-| Collect | Direct personal UPI: save receiving UPI, dynamic UPI QR (zxing), UPI Intent, hosted payment-link creation |
-| Overview | Verified collection, transaction counts, payment-link counts, navigation shortcuts |
-| Reads | `/api/v1/summary`, `/api/v1/merchant/upi`, `/api/v1/transactions`, `/api/v1/payment-links`, `/api/v1/api-keys`, `/api/v1/refunds` |
-| Admin boundary | Merchants, Admin and Reconcile refuse to operate on a merchant key and state that a verified owner session is required |
-| Unit tests | `OwnerCoreTest` — 12 JVM tests: money from minor units, paise parsing, UPI ID validation, HTTPS URL validation, UPI intent construction, key masking, session TTL boundaries, error description, payment-link amount bounds, collection eligibility wording |
-| CI | `.github/workflows/native-owner-android.yml` runs `:ownerApp:testDebugUnitTest` then builds both debug APKs and uploads artifacts |
+| Android module | `android/ownerApp`, minSdk 26, compileSdk/targetSdk 35, version 0.2.0 (versionCode 2) |
+| UI | Native Views; Overview, Collect, Transactions, Links, API Keys, LocalProof, Refunds, Reconcile, Merchants, Admin, Sign out |
+| Branding | Lime-on-dark vector launcher icon and native splash theme |
+| Permissions | INTERNET only; allowBackup=false; cleartext disabled |
+| Credential storage | Merchant API key encrypted with Android Keystore AES-GCM |
+| Local session | 12-hour local timeout and explicit sign-out; this is not a server-side owner session |
+| Collection | Personal UPI profile, dynamic QR, UPI intent and hosted payment-link creation |
+| Safety | QR/UPI launch and LocalProof observation never imply payment confirmation or bank verification |
+| API scope | Merchant summary, UPI profile, transactions, payment links, API keys and refunds reads |
+| Admin boundary | Admin, merchants and global reconciliation routes are gated; merchant key cannot elevate privileges |
+| Tests | 12 OwnerCore JVM unit tests, including paise parsing, UPI validation, HTTPS validation, session TTL, amount bounds, eligibility wording and current-entered-UPI regression |
+| CI | `:ownerApp:testDebugUnitTest`, `:ownerApp:assembleDebug`, `:app:assembleDebug` passed in run `48828808698`; Worker tests passed in `48828808789` |
 
-## 3. Install and test instructions
+## 3. Exact CI evidence
 
-1. Open the successful workflow run for the branch:
-   `https://github.com/PDFly-source/PAYNEX/actions/workflows/native-owner-android.yml`
-2. Download the artifact **`paynex-native-owner-debug-apk`** (retained 14 days; the verified
-   artifact from run `48828808698` is id `16546247749`, valid until 2026-12-25).
-3. Unzip it and install `ownerApp-debug.apk` with `adb install -r ownerApp-debug.apk`, or copy
-   it to the device and allow install from that source.
-4. Launch **PAYNEX Owner**, keep the default Worker URL
-   `https://paynex-api.sbn50088.workers.dev`, and paste an active merchant API key.
-5. Expected: Overview loads live summary data. Wrong key -> "Unauthorised" style message, never
-   a fabricated figure. No key -> the app refuses to connect.
-6. Local build: `cd android && ./gradlew :ownerApp:testDebugUnitTest :ownerApp:assembleDebug`
+- Owner Android workflow run: https://github.com/PDFly-source/PAYNEX/actions/runs/48828808698
+- Worker test workflow run: https://github.com/PDFly-source/PAYNEX/actions/runs/48828808789
+- GitHub Pages workflow run `48828808702` was cancelled; do not count it as a pass.
+- Owner debug APK artifact id `16546247749`, retained until 2026-12-25 per the run report. Artifact availability must be checked at download time.
 
-## 4. Known limitations (not claimed as done)
+## 4. Remaining acceptance gates — not complete
 
-- **No physical-device QA.** UPI app chooser, QR scanning by a second device, process
-  recreation, rotation, offline transitions and API error rendering are untested on hardware.
-- **No Android 16 (API 36) run.** The build targets API 35.
-- **No accessibility pass.** Touch targets and contrast are reasonable but not audited with
-  TalkBack.
-- **No owner/admin session inside the app.** Merchant, admin, reconciliation and refund
-  administration still need the web admin session; the app states this rather than faking it.
-  Embedding the Google session in the app is a separate security design task.
-- **No portal parity.** The web portal has richer tables, filters and forms than this app.
-- **Refund and reconciliation screens are read-only** and call endpoints that may require the
-  owner session; nothing is claimed about their backend behaviour.
-- **No signed release APK, no Play distribution.** Debug artifact only.
-- **UPI QR is a payment request.** Launching a UPI app or scanning the QR is never treated as
-  verification, and no screen marks a payment bank-verified.
+1. **Physical-device QA:** install and exercise the APK on the owner's Android device, including QR scan from a second device, UPI chooser, rotation, process death/restart, offline recovery and sign-out. Not executable by a repository-only agent.
+2. **Android 16/API 36:** current module targets API 35. No API 36 build/device result is claimed.
+3. **Accessibility:** TalkBack, focus order, touch targets, contrast, text scaling and landscape testing remain unverified.
+4. **Owner/admin authentication:** design and implement a native-safe Better Auth session flow with secure browser/custom-tab OAuth, verified callback/deep-link handling, secure cookie/session storage, CSRF protections and logout/revocation. No raw admin secret or Google client secret may be embedded in the APK.
+5. **Portal parity:** define and implement owner workflows screen-by-screen against the live portal; current screens are thinner and some are informational/gated.
+6. **Signed release:** no signed release APK or Play distribution is produced. Release signing needs an explicit separate approval and protected signing secrets.
+7. **Owner acceptance:** owner must install the build and confirm the real journeys; unit tests and CI do not substitute for this.
 
-## 5. Release gates before this app can be called finished
+## 5. Safe next sequence
 
-1. Physical-device QA on Android 16 including notification/offline paths. **NOT TESTED.**
-2. Owner/admin session integration designed and reviewed (no raw admin token in the app).
-3. Accessibility and responsive-layout pass.
-4. Owner installs the debug APK and accepts the journeys.
-5. Separate approval for any signed release build.
+1. Complete the native authentication design and backend contract tests before enabling owner-only actions.
+2. Add API 36 build coverage and accessibility checks, then rerun all Android and Worker CI.
+3. Complete owner-device QA and record actual device/model/OS results.
+4. Obtain explicit owner acceptance of the debug APK.
+5. Only then request separate approval for signed release and distribution.
+6. Merge PR #31 only after the above acceptance decision and all required checks are green. Production Worker deployment remains separately gated by the exact release workflow approval.
+
+**No production deployment, D1 write, real-money test, key rotation, signed release or PR merge is claimed by this document.**

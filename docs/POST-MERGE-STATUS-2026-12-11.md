@@ -39,6 +39,6 @@
 
 **PR #65: MERGED.**  
 **Pages, staging API and Worker tests for merge commit: PASS.**  
-**Production: NOT READY / NOT AUTHORIZED.**
+**Production schema migrations 0034–0036: APPLIED + VERIFIED. Production Worker deployment: NOT AUTHORIZED.**
 
-No production dispatch, deployment, D1 write, secret change, merchant permission change, provider activation or real-money test is authorized by this report.
+No production dispatch or Worker deployment, rollback, secret change, merchant permission change, provider activation or real-money test is authorized by this report. The explicitly approved D1 schema changes 0034–0036 were applied and verified. The direct D1 operation did not create a Wrangler migration-history record or pre-change export artifact; document this execution method and do not claim the workflow backup step ran.

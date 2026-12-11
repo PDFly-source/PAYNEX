@@ -5,7 +5,7 @@ verified state lives in `docs/PAYNEX-LATEST-WORK.md`.
 
 ## Current state (11 December 2026)
 
-- `main`: `f34ce91c15` (PR #49). Production release: `3ac39fe5`, run 48608712190, SUCCESS.
+- `main`: `2b0fe9e384` (PRs #51, #52, #50 merged 11 December 2026; CI green). Production release: `3ac39fe5`, run 48608712190, SUCCESS. Verified 11 December 2026.
 - Production Worker `https://paynex-api.sbn50088.workers.dev` serves the `3ac39fe5` build; repository
   changes merged after that commit are on staging, not production.
 - Worker suite 234/234 passing; Android debug build and unit tests green; LocalProof observation-only

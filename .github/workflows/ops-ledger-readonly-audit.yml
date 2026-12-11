@@ -30,7 +30,29 @@ jobs:
       - name: Read-only ledger, order and reconciliation audit (production)
         run: |
           set -euo pipefail
-          q() { echo ""; echo "### $2"; npx wrangler d1 execute paynex-db --remote --command "$1" --json; }
+          # Read-only convention guard: this workflow must never mutate production.
+          # A statement must start with SELECT, must not contain a statement separator,
+          # and must not contain a mutation keyword. WITH is refused because SQLite
+          # accepts "WITH ... DELETE/UPDATE/INSERT", which would slip past a
+          # "starts with SELECT or WITH" check.
+          q() {
+            local sql="$1" label="$2"
+            if ! printf '%s' "$sql" | grep -qiE '^[[:space:]]*select[[:space:]]'; then
+              echo "REFUSED: statement must start with SELECT: $label"
+              exit 1
+            fi
+            if printf '%s' "$sql" | grep -q ';'; then
+              echo "REFUSED: multi-statement SQL is not allowed: $label"
+              exit 1
+            fi
+            if printf '%s' "$sql" | grep -qiE '\b(insert|update|delete|replace|drop|alter|attach|detach|pragma|vacuum|reindex|begin|commit|rollback)\b'; then
+              echo "REFUSED: mutation keyword in statement: $label"
+              exit 1
+            fi
+            echo ""
+            echo "### $label"
+            npx wrangler@4.173.0 d1 execute paynex-db --remote --command "$sql" --json
+          }
           q "SELECT (SELECT COUNT(*) FROM merchants) merchants,(SELECT COUNT(*) FROM transactions) transactions,(SELECT COUNT(*) FROM orders) orders,(SELECT COUNT(*) FROM payment_attempts) payment_attempts,(SELECT COUNT(*) FROM ledger_journals) journals,(SELECT COUNT(*) FROM ledger_entries) entries,(SELECT COUNT(*) FROM merchant_payment_confirmations) attestations,(SELECT COUNT(*) FROM reconciliation_cases) recon_cases,(SELECT COUNT(*) FROM refund_requests) refunds,(SELECT COUNT(*) FROM idempotency_keys) idempotency_keys,(SELECT COUNT(*) FROM audit_logs) audit_rows" "row counts"
           q "SELECT COUNT(*) AS unbalanced_journals FROM (SELECT journal_id,SUM(CASE WHEN side='debit' THEN amount_minor ELSE 0 END) AS d,SUM(CASE WHEN side='credit' THEN amount_minor ELSE 0 END) AS c FROM ledger_entries GROUP BY journal_id HAVING d<>c)" "journals where debits <> credits (must be 0)"
           q "SELECT COUNT(*) AS journal_total_mismatch FROM ledger_journals j JOIN (SELECT journal_id,SUM(CASE WHEN side='debit' THEN amount_minor ELSE 0 END) AS d FROM ledger_entries GROUP BY journal_id) e ON e.journal_id=j.id WHERE e.d<>j.total_minor" "journals whose entries do not match total_minor (must be 0)"

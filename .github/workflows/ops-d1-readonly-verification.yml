@@ -46,11 +46,24 @@ jobs:
             EXTRA=""
           fi
           echo "target=${{ matrix.target }} database=${DB}"
+          # Read-only convention guard: SELECT only, no statement separator, no mutation keyword.
           q() {
+            local sql="$1" label="$2"
+            if ! printf '%s' "$sql" | grep -qiE '^[[:space:]]*select[[:space:]]'; then
+              echo "REFUSED: statement must start with SELECT: $label"
+              exit 1
+            fi
+            if printf '%s' "$sql" | grep -q ';'; then
+              echo "REFUSED: multi-statement SQL is not allowed: $label"
+              exit 1
+            fi
+            if printf '%s' "$sql" | grep -qiE '\b(insert|update|delete|replace|drop|alter|attach|detach|pragma|vacuum|reindex|begin|commit|rollback)\b'; then
+              echo "REFUSED: mutation keyword in statement: $label"
+              exit 1
+            fi
             echo ""
-            echo "### ${2:-query}"
-            echo "\$ ${1}"
-            npx wrangler d1 execute "${DB}" --remote ${EXTRA} --command "${1}" --json
+            echo "### $label"
+            npx wrangler@4.173.0 d1 execute "${DB}" --remote ${EXTRA} --command "$sql" --json
           }
           q "SELECT COUNT(*) AS total_runs, MAX(started_at) AS latest_run_at, MAX(CASE WHEN status='completed' THEN finished_at END) AS latest_completed_at FROM personal_sweep_runs" "sweep runs summary"
           q "SELECT status, COUNT(*) AS n FROM personal_sweep_runs GROUP BY status ORDER BY status" "runs by status"

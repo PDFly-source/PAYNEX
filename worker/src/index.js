@@ -39,7 +39,7 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = (url.pathname === "/api/admin/key-login" || url.pathname === "/api/native/owner/admin-key-login") ? "admin-key-login" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const routeClass = (url.pathname === "/api/admin/key-login" || url.pathname.startsWith("/api/native/owner/")) ? "admin-key-login" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
   const limit = routeClass === "admin-key-login" ? 5 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);

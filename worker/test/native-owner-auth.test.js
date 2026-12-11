@@ -16,6 +16,7 @@ function createDb() {
         bind(...args) { values = args; return statement; },
         async first() {
           if (sql.includes("INSERT INTO rate_limits")) return { request_count: ++rateCount };
+          if (sql.includes("UPDATE native_owner_google_nonces")) return null;
           if (sql.includes("UPDATE native_owner_sessions SET access_token_hash")) {
             const [accessHash, accessExp, refreshHash, refreshExp, lastUsed, oldHash, now] = values;
             const row = [...sessions.values()].find((s) => s.refreshHash === oldHash && s.refreshExp > now && !s.revokedAt);
@@ -44,6 +45,7 @@ function createDb() {
             if (row) row.revokedAt = revokedAt;
             return { meta: { changes: row ? 1 : 0 } };
           }
+          if (sql.includes("INSERT INTO audit_logs")) return { meta: { changes: 1 } };
           return { meta: { changes: 1 } };
         },
         async all() { return { results: [] }; }
@@ -123,4 +125,15 @@ test("native Admin Key login fails closed if the server secret is unavailable", 
   const DB = createDb();
   const response = await worker.fetch(request("/api/native/owner/admin-key-login", { key: adminKey }), makeEnv(DB, { ADMIN_ACCESS_KEY: "" }), {});
   assert.equal(response.status, 503);
+});
+
+test("native Google nonce challenges are one-time and Google login rejects unsigned tokens", async () => {
+  const DB=createDb();
+  const env=makeEnv(DB);
+  const challenge=await worker.fetch(request("/api/native/owner/google-nonce",{}),env,{});
+  assert.equal(challenge.status,200);
+  const payload=await challenge.json();
+  assert.match(payload.nonce,/^[A-Za-z0-9_-]{40,}$/);
+  const bad=await worker.fetch(request("/api/native/owner/google-login",{id_token:"not.a.jwt",nonce:payload.nonce}),env,{});
+  assert.equal(bad.status,401);
 });

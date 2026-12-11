@@ -584,7 +584,7 @@ export default {
     }
     const origin = corsOrigin(request, env);
     if (request.method === "GET" && url.pathname === "/api/config") {
-      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL) }, environment: String(env.APP_ENV || "unknown"), capabilities: getPhaseCapabilitySnapshot() }, 200, "*");
+      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL), nativeGoogle: Boolean(env.NATIVE_GOOGLE_CLIENT_ID) }, native_auth: { google_enabled: Boolean(env.NATIVE_GOOGLE_CLIENT_ID && env.ADMIN_EMAIL), admin_key_enabled: /^[0-9a-f]{64}$/i.test(String(env.ADMIN_ACCESS_KEY || "")) }, native_google_client_id: String(env.NATIVE_GOOGLE_CLIENT_ID || ""), environment: String(env.APP_ENV || "unknown"), capabilities: getPhaseCapabilitySnapshot() }, 200, "*");
     }
     if (request.method === "OPTIONS") {
       return new Response(null, {

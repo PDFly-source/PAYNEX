@@ -32,6 +32,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
  @Volatile private var ownerAuthMethod = ""
  @Volatile private var ownerAccessExpiresAt = 0L
  private var googleClientId = ""
+ private var googleChallengeNonce = ""
  private val bg=Color.rgb(7,15,30); private val panel=Color.rgb(17,31,53); private val fg=Color.rgb(238,245,255); private val muted=Color.rgb(151,170,194); private val lime=Color.rgb(184,244,119)
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);if(ownerSessionStore.refreshToken().isNotBlank())restoreOwnerSession()else login()}
  private fun d(v:Int)=(v*resources.displayMetrics.density).toInt()
@@ -92,7 +93,12 @@ class MainActivity : androidx.activity.ComponentActivity() {
      .setServerClientId(googleClientId)
      .setFilterByAuthorizedAccounts(false)
      .setAutoSelectEnabled(false)
+     .setNonce(googleChallengeNonce)
      .build()
+    val worker=base.text.toString().trim().ifBlank{defaultBase}
+    val challenge=PaynexApi.publicRequest(worker,"/api/native/owner/google-nonce","POST",JSONObject())
+    googleChallengeNonce=challenge.optString("nonce","")
+    if(googleChallengeNonce.isBlank())throw IllegalStateException("Google sign-in challenge unavailable")
     val request=GetCredentialRequest.Builder().addCredentialOption(option).build()
     val result=CredentialManager.create(this@MainActivity).getCredential(this@MainActivity,request)
     val credential=result.credential
@@ -100,7 +106,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
      val token=GoogleIdTokenCredential.createFrom(credential.data).idToken
      thread{
       try{
-       val session=PaynexApi.publicRequest(base.text.toString().trim().ifBlank{defaultBase},"/api/native/owner/google-login","POST",JSONObject().put("id_token",token))
+       val session=PaynexApi.publicRequest(worker,"/api/native/owner/google-login","POST",JSONObject().put("id_token",token).put("nonce",googleChallengeNonce))
        runOnUiThread{acceptOwnerSession(session)}
       }catch(e:Exception){runOnUiThread{toast(e.message?:"Google sign-in exchange failed")}}
      }

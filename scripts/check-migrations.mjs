@@ -92,7 +92,8 @@ const REQUIRED_PRODUCTION_SCHEMA_OBJECTS = [
   { name: "personal_sweep_reminders", migration: "0033_personal_sweep.sql" },
   { name: "idx_rate_limits_window_started_at", migration: "0034_rate_limit_prune.sql" },
   { name: "admin_sessions", migration: "0035_admin_sessions.sql" },
-  { name: "csp_reports", migration: "0036_csp_reports.sql" }
+  { name: "csp_reports", migration: "0036_csp_reports.sql" },
+  { name: "native_owner_sessions", migration: "0037_native_owner_sessions.sql" }
 ];
 
 const FILE_RE = /^(\d{4})_([A-Za-z0-9_.-]+)\.sql$/;

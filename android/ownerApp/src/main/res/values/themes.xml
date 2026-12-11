@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Platform Material theme, because the activity extends Activity and the app
+         deliberately carries no AppCompat/Material dependency. The window background is
+         the splash: the dark PAYNEX surface, so launch has no white flash. -->
+    <style name="Theme.PaynexOwner" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/paynex_bg</item>
+        <item name="android:statusBarColor">@color/paynex_bg</item>
+        <item name="android:navigationBarColor">@color/paynex_bg</item>
+        <item name="android:colorAccent">@color/paynex_lime</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

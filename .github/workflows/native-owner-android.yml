@@ -1,0 +1,57 @@
+name: PAYNEX Native Owner Android
+on:
+  push:
+    branches: [feat/native-owner-android-app]
+    paths: ["android/**", ".github/workflows/native-owner-android.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/native-owner-android.yml"]
+jobs:
+  build-owner-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android 16 SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Run PAYNEX Owner unit tests
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: "8.11.1"
+          build-root-directory: android
+          arguments: --no-daemon :ownerApp:testDebugUnitTest
+      - name: Build both apps and run Android lint
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: "8.11.1"
+          build-root-directory: android
+          arguments: --no-daemon --continue :app:assembleDebug :ownerApp:assembleDebug :app:lintDebug :ownerApp:lintDebug
+      - name: Upload PAYNEX Owner APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: paynex-native-owner-debug-apk-api36
+          path: android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload LocalProof APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: paynex-localproof-debug-apk-api36
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Print Android lint reports for diagnostics
+        if: always()
+        run: |
+          for report in android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt android/ownerApp/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; do
+            if [ -f "$report" ]; then echo "===== $report ====="; cat "$report"; fi
+          done

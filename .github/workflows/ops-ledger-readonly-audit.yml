@@ -1,0 +1,48 @@
+name: Ops - production ledger and reconciliation read-only audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ops/ledger-readonly-audit
+    paths:
+      - .github/workflows/ops-ledger-readonly-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-audit --no-fund
+      - name: Read-only ledger, order and reconciliation audit (production)
+        run: |
+          set -euo pipefail
+          q() { echo ""; echo "### $2"; npx wrangler d1 execute paynex-db --remote --command "$1" --json; }
+          q "SELECT (SELECT COUNT(*) FROM merchants) merchants,(SELECT COUNT(*) FROM transactions) transactions,(SELECT COUNT(*) FROM orders) orders,(SELECT COUNT(*) FROM payment_attempts) payment_attempts,(SELECT COUNT(*) FROM ledger_journals) journals,(SELECT COUNT(*) FROM ledger_entries) entries,(SELECT COUNT(*) FROM merchant_payment_confirmations) attestations,(SELECT COUNT(*) FROM reconciliation_cases) recon_cases,(SELECT COUNT(*) FROM refund_requests) refunds,(SELECT COUNT(*) FROM idempotency_keys) idempotency_keys,(SELECT COUNT(*) FROM audit_logs) audit_rows" "row counts"
+          q "SELECT COUNT(*) AS unbalanced_journals FROM (SELECT journal_id,SUM(CASE WHEN side='debit' THEN amount_minor ELSE 0 END) AS d,SUM(CASE WHEN side='credit' THEN amount_minor ELSE 0 END) AS c FROM ledger_entries GROUP BY journal_id HAVING d<>c)" "journals where debits <> credits (must be 0)"
+          q "SELECT COUNT(*) AS journal_total_mismatch FROM ledger_journals j JOIN (SELECT journal_id,SUM(CASE WHEN side='debit' THEN amount_minor ELSE 0 END) AS d FROM ledger_entries GROUP BY journal_id) e ON e.journal_id=j.id WHERE e.d<>j.total_minor" "journals whose entries do not match total_minor (must be 0)"
+          q "SELECT COUNT(*) AS orphan_entries FROM ledger_entries e LEFT JOIN ledger_journals j ON j.id=e.journal_id WHERE j.id IS NULL" "ledger entries without a journal (must be 0)"
+          q "SELECT COUNT(*) AS verified_without_journal FROM transactions t LEFT JOIN ledger_journals j ON j.transaction_id=t.id WHERE t.status='verified' AND j.id IS NULL" "verified transactions without a ledger journal (must be 0)"
+          q "SELECT COUNT(*) AS duplicate_provider_refs FROM (SELECT merchant_id,provider_reference FROM transactions WHERE provider_reference IS NOT NULL AND provider_reference<>'' GROUP BY merchant_id,provider_reference HAVING COUNT(*)>1)" "duplicate provider references per merchant (must be 0)"
+          q "SELECT verification_source,status,COUNT(*) AS n FROM transactions GROUP BY verification_source,status ORDER BY n DESC" "transaction verification sources"
+          q "SELECT status,COUNT(*) AS n FROM orders GROUP BY status ORDER BY n DESC" "orders by status"
+          q "SELECT status,COUNT(*) AS n FROM reconciliation_cases GROUP BY status ORDER BY n DESC" "reconciliation cases by status"
+          q "SELECT reason_code,status,COUNT(*) AS n FROM reconciliation_cases GROUP BY reason_code,status ORDER BY n DESC" "reconciliation reasons"
+          q "SELECT status,COUNT(*) AS n FROM refund_requests GROUP BY status" "refunds by status"
+          q "SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE '%wallet%' OR name LIKE '%escrow%' OR name LIKE '%pooled%' OR name LIKE '%payout%' OR name LIKE '%settlement%')" "custody / pooled / payout tables (expected empty)"
+          q "SELECT action,COUNT(*) AS n FROM audit_logs GROUP BY action ORDER BY n DESC LIMIT 12" "audit actions"
+          q "SELECT status,COUNT(*) AS n FROM payment_attempts GROUP BY status ORDER BY n DESC" "payment attempts by status"
+          q "SELECT COUNT(*) AS orders_awaiting_payment FROM orders WHERE status IN ('created','awaiting_payment')" "orders awaiting payment (informational)"

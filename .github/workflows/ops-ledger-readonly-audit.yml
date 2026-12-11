@@ -31,15 +31,22 @@ jobs:
         run: |
           set -euo pipefail
           # Read-only convention guard: this workflow must never mutate production.
-          # Every statement must be a single SELECT/WITH with no statement separator.
+          # A statement must start with SELECT, must not contain a statement separator,
+          # and must not contain a mutation keyword. WITH is refused because SQLite
+          # accepts "WITH ... DELETE/UPDATE/INSERT", which would slip past a
+          # "starts with SELECT or WITH" check.
           q() {
             local sql="$1" label="$2"
-            if ! printf '%s' "$sql" | grep -qiE '^[[:space:]]*(select|with)[[:space:]]'; then
-              echo "REFUSED: statement is not a SELECT/WITH: $label"
+            if ! printf '%s' "$sql" | grep -qiE '^[[:space:]]*select[[:space:]]'; then
+              echo "REFUSED: statement must start with SELECT: $label"
               exit 1
             fi
             if printf '%s' "$sql" | grep -q ';'; then
               echo "REFUSED: multi-statement SQL is not allowed: $label"
+              exit 1
+            fi
+            if printf '%s' "$sql" | grep -qiE '\b(insert|update|delete|replace|drop|alter|attach|detach|pragma|vacuum|reindex|begin|commit|rollback)\b'; then
+              echo "REFUSED: mutation keyword in statement: $label"
               exit 1
             fi
             echo ""

@@ -1,54 +1,65 @@
 # PAYNEX read-only D1 audit workflows
 
-Two operational workflows inspect D1 without changing it:
+Three operational workflows inspect D1 without changing it:
 
 | Workflow | Target | Statements |
 | --- | --- | --- |
-| `.github/workflows/ops-d1-readonly-verification.yml` | `paynex-db` (production) and `paynex-v2-staging` | `SELECT` only |
-| `.github/workflows/ops-ledger-readonly-audit.yml` | `paynex-db` (production) | `SELECT` only, guarded |
+| `.github/workflows/ops-d1-readonly-verification.yml` | `paynex-db` (production) and `paynex-v2-staging` | `SELECT` only, guarded, pinned |
+| `.github/workflows/ops-ledger-readonly-audit.yml` | `paynex-db` (production) | `SELECT` only, guarded, pinned |
+| `.github/workflows/ops-staging-sweep-e2e.yml` | `paynex-v2-staging` only | writes staging fixtures, always cleans up |
 
-Both are manual (`workflow_dispatch`) on `main`, run on the default runner, use the repository secret
-`CLOUDFLARE_API_TOKEN` (never printed), and emit aggregates only: counts, statuses, reason codes and action
-names. No customer name, email, UPI ID, token, hash or key material is selected.
+The two audit workflows are manual (`workflow_dispatch`) on `main`, run on the default runner, use the
+repository secret `CLOUDFLARE_API_TOKEN` (masked in logs, never printed), and emit aggregates only: counts,
+statuses, reason codes and action names. No customer name, email, UPI ID, session token, hash or key material
+is selected.
 
 ## The residual risk, stated plainly
 
 `wrangler d1 execute --remote --command` is not a read-only tool. It runs whatever SQL it is given, including
 `INSERT`, `UPDATE`, `DELETE`, `DROP` and multi-statement scripts. "Read-only" here is a convention enforced by
-review, not a capability boundary:
+review and by the `q()` guard, not a capability boundary:
 
-1. The Cloudflare API token in the repository secret can write to `paynex-db`. Any workflow that receives it
-   can mutate production.
+1. The Cloudflare API credential in the repository secret can write to `paynex-db`. Any workflow that receives
+   it can mutate production.
 2. `wrangler d1 execute` accepts several statements in one `--command` string.
 3. A future edit to these workflows could add a mutation and CI would not catch it: the worker test suite does
    not lint workflow SQL.
 
-## Mitigations now in place
+## The guard
 
-`ops-ledger-readonly-audit.yml` wraps every statement in a `q()` helper that refuses to run unless the
-statement:
+Every statement goes through `q()`, which refuses to run unless all three hold:
 
-- starts with `SELECT` or `WITH`, and
-- contains no `;` (so a second statement cannot be smuggled in).
+1. the statement starts with `SELECT` (leading whitespace allowed);
+2. it contains no `;` (so a second statement cannot be smuggled in);
+3. it contains no mutation keyword (`insert`, `update`, `delete`, `replace`, `drop`, `alter`, `attach`,
+   `detach`, `pragma`, `vacuum`, `reindex`, `begin`, `commit`, `rollback`).
 
-Any refusal exits the job non-zero, so a mutation attempt fails loudly instead of running quietly.
+A refusal exits non-zero, so the job fails loudly instead of continuing with the rest of the audit.
 
-`wrangler` is pinned to `4.173.0` in that workflow, so a new CLI release cannot silently change `d1 execute`
-behaviour on a production target.
+### Why `WITH` is refused
 
-## Recommended follow-ups (not yet implemented)
+An earlier version of this guard accepted statements starting with `SELECT` **or** `WITH`. Review found that
+SQLite accepts `WITH x AS (SELECT 1) DELETE FROM merchants`, so a CTE prefix slipped past the check and would
+have been executed. No audit query needs a CTE, so the guard now requires `SELECT` and rejects `WITH`. This is
+recorded here so nobody "helpfully" relaxes the guard later.
 
-1. Apply the same `q()` guard to `ops-d1-readonly-verification.yml` (it currently issues plain `SELECT`
-   commands without a guard).
-2. Pin `wrangler` in `ops-d1-readonly-verification.yml` as well.
-3. Prefer a dedicated Cloudflare API token scoped to **D1 Read** for these workflows, so even a bad edit cannot
-   write. This requires a new repository secret and owner action in Cloudflare.
-4. If a stronger boundary is wanted, move the audit to a Worker route guarded by an admin session that only
-   issues `SELECT` through the D1 prepared-statement API, removing `wrangler` from the loop entirely.
+Known limitation: a `;` inside a string literal would be refused as a false positive. That is deliberate. Write
+the query without the literal or split it, rather than weakening the guard.
 
-## Manual procedure
+## Version pin
 
-1. Actions → the audit workflow → **Run workflow** on `main`.
-2. Read the log; every section is prefixed `### <label>`.
-3. Treat any `REFUSED:` line as a defect in the workflow, not as a query failure.
-4. Production writes are never part of this procedure. Restores follow `docs/RESTORE-RUNBOOK.md`.
+Both audit workflows call `npx wrangler@4.173.0`. The dependency is otherwise `wrangler: ^4.0.0`, so a future
+major or minor release cannot silently change `d1 execute` behaviour under a production-facing workflow. Bump
+the pin deliberately, with a staging run first.
+
+## Follow-ups, in priority order
+
+1. Give the audit workflows their own Cloudflare credential limited to D1 read on `paynex-db`, instead of the
+   deploy credential. This is the only mitigation that removes the ability to write.
+2. Move audit reads behind a Worker route that only issues prepared `SELECT` statements, so no workflow holds
+   D1 credentials at all.
+3. Add a CI check that fails when a workflow in this repository contains `wrangler d1 execute` with a statement
+   that is not a guarded `SELECT`.
+
+Until (1) or (2) exists, treat these workflows as production-write-capable and review any change to them the
+same way as a release change.

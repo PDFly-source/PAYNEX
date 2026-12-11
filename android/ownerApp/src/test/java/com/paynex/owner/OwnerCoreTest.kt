@@ -79,6 +79,13 @@ class OwnerCoreTest {
     }
 
     @Test
+    fun `collect intent uses the currently entered UPI instead of any stale profile value`() {
+        val intent = OwnerCore.collectUpiIntent("new-owner@okaxis", "OxigenDev", 50000, "Invoice")
+        assertTrue(intent!!.contains("pa=new-owner%40okaxis"))
+        assertFalse(intent.contains("kr69%40ptyes"))
+    }
+
+    @Test
     fun `upi intent refuses an invalid payee or amount`() {
         assertNull(OwnerCore.upiIntent("kr69", "OxigenDev", 150000, "x"))
         assertNull(OwnerCore.upiIntent("kr69@ptyes", "OxigenDev", 0, "x"))

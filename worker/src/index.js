@@ -15,6 +15,8 @@ import { handlePersonalLaneRequest } from "./personal-lane.js";
 import { handlePublicCheckoutRequest } from "./personal-checkout.js";
 import { handlePersonalSweepRequest, runPersonalSweep } from "./personal-sweep.js";
 import { getPhaseCapabilitySnapshot } from "./phase-gates.js";
+import { applySecurityHeaders } from "./security-headers.js";
+import { pruneRateLimits } from "./rate-limits.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -555,6 +557,9 @@ function corsOrigin(request, env) {
 }
 export default {
   async fetch(request, env) {
+    return applySecurityHeaders(await this.handleFetch(request, env));
+  },
+  async handleFetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/auth/")) {
       try {
@@ -2348,7 +2353,7 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env),runLedgerRepair(env),runPersonalSweep(env)];
+    const jobs=[deliverWebhookBatch(env),runVerificationMonitor(env),runLedgerRepair(env),runPersonalSweep(env),pruneRateLimits(env)];
     if(controller.cron==="0 2 1 * *"){
       const now=new Date();
       const firstThisMonth=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));

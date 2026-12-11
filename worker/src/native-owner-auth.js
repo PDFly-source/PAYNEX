@@ -62,6 +62,18 @@ async function issueSession(env, request, email, authMethod) {
     await sha256Hex(refreshToken), now + REFRESH_TTL_SECONDS, now, now,
     String(request.headers.get("x-paynex-device") || "android").slice(0, 80)
   ).run();
+  try {
+    await env.DB.prepare(
+      "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,NULL,?,?,?, ?,?)"
+    ).bind(
+      crypto.randomUUID(), email, "native_owner.session.created", "native_owner_session", sessionId,
+      JSON.stringify({ auth_method: authMethod, device_label: String(request.headers.get("x-paynex-device") || "android").slice(0, 80) })
+    ).run();
+  } catch (error) {
+    await env.DB.prepare("UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='audit_write_failed' WHERE id=?")
+      .bind(now, sessionId).run().catch(() => {});
+    throw error;
+  }
   return {
     authenticated: true,
     auth_method: authMethod,
@@ -93,7 +105,8 @@ async function verifyGoogleIdToken(token, env) {
     if (!audience || !allowedEmail) return null;
     const now = Math.floor(Date.now() / 1000);
     if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) return null;
-    if (claims.aud !== audience || (claims.azp && claims.azp !== audience)) return null;
+    const allowedAzp = new Set([audience, String(env.NATIVE_GOOGLE_ANDROID_CLIENT_ID || "").trim()].filter(Boolean));
+    if (claims.aud !== audience || (claims.azp && !allowedAzp.has(claims.azp))) return null;
     if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3600) return null;
     if (!Number.isSafeInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) return null;
     if (typeof claims.sub !== "string" || claims.sub.length < 5 || claims.email_verified !== true) return null;
@@ -210,9 +223,14 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
     if (!token) return response({ error: "Refresh token required" }, 400, origin);
     try {
       const result = await env.DB.prepare(
-        "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE refresh_token_hash=? AND revoked_at IS NULL"
-      ).bind(Math.floor(Date.now() / 1000), await sha256Hex(token)).run();
-      return response({ revoked: Number(result.meta?.changes || 0) > 0 }, 200, origin);
+        "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE refresh_token_hash=? AND revoked_at IS NULL RETURNING id,owner_email"
+      ).bind(Math.floor(Date.now() / 1000), await sha256Hex(token)).all();
+      for (const row of result.results || []) {
+        await env.DB.prepare(
+          "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,NULL,?,'native_owner.session.revoked','native_owner_session',?,?)"
+        ).bind(crypto.randomUUID(), row.owner_email, row.id, JSON.stringify({ reason: "owner_logout" })).run();
+      }
+      return response({ revoked: (result.results || []).length > 0 }, 200, origin);
     } catch {
       return response({ error: "Session revocation is unavailable" }, 503, origin);
     }

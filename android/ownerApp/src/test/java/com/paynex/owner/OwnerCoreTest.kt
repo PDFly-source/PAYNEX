@@ -73,10 +73,22 @@ class OwnerCoreTest {
 
     @Test
     fun `session state covers missing active and expired sessions`() {
-        val now = 1_000_000L
+        // A realistic wall clock, because the default TTL is 12 hours and a small
+        // synthetic clock would push `now - ttl` below zero and mean "never signed in".
+        val now = 1_760_000_000_000L
         assertEquals(SessionState.NONE, OwnerCore.sessionState(0L, now))
+        assertEquals(SessionState.NONE, OwnerCore.sessionState(-1L, now))
         assertEquals(SessionState.ACTIVE, OwnerCore.sessionState(now - 1000L, now))
-        assertEquals(SessionState.EXPIRED, OwnerCore.sessionState(now - OwnerCore.DEFAULT_SESSION_TTL_MS - 1L, now))
+        assertEquals(
+            SessionState.ACTIVE,
+            OwnerCore.sessionState(now - OwnerCore.DEFAULT_SESSION_TTL_MS, now),
+            "a session exactly at its TTL is still valid",
+        )
+        assertEquals(
+            SessionState.EXPIRED,
+            OwnerCore.sessionState(now - OwnerCore.DEFAULT_SESSION_TTL_MS - 1L, now),
+            "one millisecond past the TTL expires the session",
+        )
         assertEquals(SessionState.EXPIRED, OwnerCore.sessionState(now - 5000L, now, ttlMs = 1000L))
     }
 

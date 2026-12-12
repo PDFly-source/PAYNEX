@@ -226,6 +226,10 @@ jobs:
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0036_csp_reports.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply native Owner session migration (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0037_native_owner_sessions.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
@@ -242,8 +246,14 @@ jobs:
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_collection_checkout_links','personal_collection_public_orders') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='csp_reports'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_sessions'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_google_nonces'" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='admin_sessions'" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_rate_limits_window_started_at'" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_sessions'" --json > /tmp/native_owner_sessions.json
+          grep -q '"native_owner_sessions"' /tmp/native_owner_sessions.json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_google_nonces'" --json > /tmp/native_owner_google_nonces.json
+          grep -q '"native_owner_google_nonces"' /tmp/native_owner_google_nonces.json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy production Worker and dashboard assets

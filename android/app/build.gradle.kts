@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "com.paynex.localproof"
+    namespace = "com.paynex.owner"
     compileSdk = 36
     defaultConfig {
         applicationId = "com.paynex.localproof"

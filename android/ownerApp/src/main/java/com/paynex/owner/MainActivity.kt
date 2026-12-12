@@ -42,7 +42,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
  private fun login(){
   val cardBg=Color.rgb(17,28,52); val fieldBg=Color.rgb(10,18,35); val lineC=Color.rgb(38,52,78)
   val okC=Color.rgb(91,227,154); val errC=Color.rgb(255,122,122); val inkC=Color.rgb(11,26,2)
-  val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false}
+  val scroll=ScrollView(this).apply{
+   isFillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false
+   // Android 15/16 enforces edge-to-edge for targetSdk 35+. Keep login content
+   // clear of the status and navigation bars on tall and cutout displays.
+   setOnApplyWindowInsetsListener{v,insets->
+    v.setPadding(v.paddingLeft,insets.systemWindowInsetTop,v.paddingRight,insets.systemWindowInsetBottom)
+    insets
+   }
+  }
   root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(20),d(20),d(20),d(28));setBackgroundColor(bg)}
   fun round(color:Int,radius:Int=d(18),stroke:Int=0)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=radius.toFloat();if(stroke!=0)setStroke(d(1),stroke)}
   fun section(title:String,subtitle:String):LinearLayout{
@@ -255,7 +263,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
    toast("Local merchant session expired. Reconnect to continue.")
    login();return
   }
-  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
+  root=LinearLayout(this).apply{
+   orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)
+   setOnApplyWindowInsetsListener{v,insets->
+    v.setPadding(v.paddingLeft,insets.systemWindowInsetTop,v.paddingRight,insets.systemWindowInsetBottom)
+    insets
+   }
+  }
   val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(18),d(18),d(18),d(10))}
   head.addView(txt("PAYNEX  /  ALL-IN-ONE",20f,lime,true));head.addView(txt("Your payment operations",12f,muted));root.addView(head)
   val nav=HorizontalScrollView(this);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}

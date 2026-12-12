@@ -163,7 +163,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
   OwnerCore.validateHttpsBase(b)?.let{toast(it);return}
   if(k.isBlank()){toast("An active API key is required");return}
   prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k)).putString("upi_id",upi.text.toString().trim()).apply()
-  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
+  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;current="Merchant";prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
  }
  private fun workspace(){
   if(ownerAccessToken.isBlank() && OwnerCore.sessionState(prefs.getLong("auth_at",0L),System.currentTimeMillis())!=SessionState.ACTIVE){
@@ -194,7 +194,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
    "Reconcile"->{if(ownerAccessToken.isBlank()){card("OWNER SESSION REQUIRED","Sign in with native Google Auth or Admin Key Auth.");action("Sign in",""){login()}}else{card("RECONCILIATION","Global reconciliation requires server-authorized Owner scope. UTR or screenshot alone is not bank confirmation.");action("Verify Owner session","Check current native session"){loadOwner("/api/admin/session")}}}
    "Sign out"->{card("SIGN OUT","Revokes the PAYNEX Owner session and clears this device's encrypted refresh token.");action("Sign out of this device","Revoke session and clear local credentials"){signOut()}}
    "Merchants","Admin"->{if(ownerAccessToken.isBlank()){card("OWNER SESSION REQUIRED","Merchant API keys cannot access global administration.");action("Sign in",""){login()}}else{card("OWNER CONTROL CENTER",ownerEmail+" • "+ownerAuthMethod);action("Verify server session","Bearer session check"){loadOwner("/api/admin/session")};action("Open active admin sessions","Review and revoke sessions"){loadOwner("/api/admin/sessions")};action("Merchant administration","Global access is server-scoped"){loadOwner("/api/admin/merchants")}}}
-   "Merchant"->{card("MERCHANT WORKSPACE","Merchant API key is isolated from Owner/Admin access.");action("Connect merchant tools","Use the merchant connection form"){login()}}
+   "Merchant"->{card("MERCHANT WORKSPACE","Merchant-scoped access only • "+OwnerCore.maskKey(apiKey()));card("TRANSACTIONS",summary.optJSONObject("transactions")?.optInt("total",0)?.toString()?: "—");action("Payment collection","UPI QR, intent and hosted links"){current="Collect";render()};action("API Keys","Merchant key management"){current="API Keys";render()};action("Reconnect merchant workspace","Replace the merchant-scoped API key"){login()}}
   }
  }
  private fun openLocalProof(){

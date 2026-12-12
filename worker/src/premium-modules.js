@@ -420,6 +420,7 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
     }
     if (method === "POST") {
       if (String(env.UPI_MANDATE_PROVIDER_ADAPTER || "") !== "configured") {
+        await audit(env, { merchantId: null, actor, action: "premium.mandate.refused", resourceType: "upi_mandate", resourceId: null, metadata: { reason: "provider_not_configured" } });
         return json({
           error: "UPI mandate creation is unavailable: no mandate provider adapter is configured",
           reason: "provider_not_configured",

@@ -176,6 +176,20 @@ test("UPI mandate creation is refused while no provider adapter is configured", 
   assert.equal(db.log.filter((e) => e.sql.includes("INSERT INTO upi_mandates")).length, 0);
 });
 
+test("a refused mandate creation is still audited for the security trail", async () => {
+  const db = createDb();
+  const cookie = await sessionCookie(db);
+  const res = await call(db, "/api/admin/premium/mandates", {
+    method: "POST",
+    cookie,
+    body: { merchant_id: merchantId, customer_ref: "CUST-1", amount_minor: 50000, frequency: "monthly" }
+  });
+  assert.equal(res.status, 503);
+  const refused = db.log.filter((entry) => entry.sql.includes("INSERT INTO audit_logs") && JSON.stringify(entry.args).includes("premium.mandate.refused"));
+  assert.equal(refused.length, 1, "a refused privileged action must leave an audit row");
+  assert.equal(db.log.filter((entry) => /INSERT INTO upi_mandates/i.test(entry.sql)).length, 0);
+});
+
 test("loyalty adjustments cannot push a balance negative and never create stored value", async () => {
   const db = createDb({
     "FROM merchants WHERE id=?": { id: merchantId },

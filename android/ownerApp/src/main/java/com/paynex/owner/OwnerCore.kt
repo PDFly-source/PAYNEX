@@ -123,6 +123,47 @@ object OwnerCore {
         else -> SessionState.ACTIVE
     }
 
+    /** What the sign-in screen can honestly offer, derived from the Worker /api/config body. */
+    enum class GoogleAvailability { NOT_DEPLOYED, NO_CLIENT_ID, NO_OWNER_EMAIL, READY }
+
+    fun googleAvailability(
+        hasNativeAuth: Boolean,
+        clientSource: String,
+        enabled: Boolean,
+        clientId: String,
+    ): GoogleAvailability = when {
+        !hasNativeAuth -> GoogleAvailability.NOT_DEPLOYED
+        clientId.isBlank() || clientSource == "missing" -> GoogleAvailability.NO_CLIENT_ID
+        !enabled -> GoogleAvailability.NO_OWNER_EMAIL
+        else -> GoogleAvailability.READY
+    }
+
+    fun describeGoogleAvailability(state: GoogleAvailability): String = when (state) {
+        GoogleAvailability.NOT_DEPLOYED ->
+            "This Worker does not expose native sign-in yet. Use the Admin Key, or release the native auth build."
+        GoogleAvailability.NO_CLIENT_ID ->
+            "Worker has no Google client ID configured. Owner action: set the native client ID secret."
+        GoogleAvailability.NO_OWNER_EMAIL ->
+            "Worker has a Google client ID but no ADMIN_EMAIL, so no account can be authorised."
+        GoogleAvailability.READY -> "Google sign-in is configured on this Worker."
+    }
+
+    /**
+     * Sign-in failures must name the real cause. A 404 here is never "wrong key": it means the
+     * native auth routes are not on the Worker that answered.
+     */
+    fun describeSignInError(code: Int, body: String): String {
+        val safe = body.take(200).replace(Regex("[\\r\\n]+"), " ").trim()
+        return when {
+            code == 404 -> "Native sign-in is not available on this Worker (404). The native auth routes are not deployed here yet."
+            code == 401 -> "Admin Key not recognised (401). Check the 64-character key."
+            code == 403 -> "This account is not authorised for the Owner app (403)."
+            code == 429 -> "Too many attempts (429). Wait a minute and try again."
+            code in 500..599 -> "PAYNEX is unavailable right now ($code). Try again shortly."
+            else -> "Sign-in failed ($code)" + if (safe.isBlank()) "" else ": " + safe
+        }
+    }
+
     /** A 401 must never be presented as a generic failure: it means wrong credential scope. */
     fun describeApiError(code: Int, body: String): String {
         val safe = body.take(200).replace(Regex("[\\r\\n]+"), " ").trim()

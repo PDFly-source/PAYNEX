@@ -608,7 +608,7 @@ td.wrap{white-space:normal;max-width:340px}
     var search = el("input"); search.type = "search"; search.placeholder = "Filter these rows…"; search.setAttribute("aria-label", "Filter rows");
     search.addEventListener("input", function () { t.q = search.value; t.page = 1; paint(); });
     tb.appendChild(search);
-    var viewsSel = el("select"); viewsSel.setAttribute("aria-label", "Saved views");
+    var viewsSel = el("select"); viewsSel.setAttribute("aria-label", "Saved views (stored in this browser)");
     var paintViews = function () {
       viewsSel.textContent = "";
       var o0 = el("option", null, "Saved views"); o0.value = ""; viewsSel.appendChild(o0);
@@ -625,7 +625,7 @@ td.wrap{white-space:normal;max-width:340px}
       toast("Applied view: " + picked);
     });
     tb.appendChild(viewsSel);
-    tb.appendChild(btn("Save view", "btn-sm", function () {
+    tb.appendChild(btn("Save view (this browser)", "btn-sm", function () {
       var name = window.prompt("Name this view. Filters, sort and page size are stored in this browser.", t.q ? t.q.slice(0, 24) : "All rows");
       if (!name) return;
       VIEWS.save(m.id, { name: String(name).slice(0, 40), q: t.q, sort: t.sort, dir: t.dir, size: t.size });

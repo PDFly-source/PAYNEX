@@ -15,7 +15,10 @@ The release gate matched the approval phrase inside a 64-line squash commit body
 quoted the gate's own documentation, and the `production` environment has no required
 reviewers. Full record: `docs/INCIDENT-2026-12-11-PRODUCTION-GATE.md`.
 
-Current state: production runs `7f24c814af` (behind `main`), public checkout and the CSP
+Current state (12 December 2026, 17:38Z): production runs `a8dd0ec026aa48f727c036db35d166afd5851099`
+(Worker `3a89cd1d-6aa3-47b1-ab15-7f0883d28e62`, released through run 49004243343 with the
+exact `DEPLOY-PRODUCTION` confirmation and environment approval). Migration `0038` is
+applied and verified. Earlier incident text below is kept as history. Public checkout and the CSP
 collector route are live, migrations `0034`-`0036` were not applied because the
 production workflow did not reference them. Corrective change: dispatch-only gate, CI
 guard script with nine regression tests, and production migration coverage extended to
@@ -414,7 +417,7 @@ skips or reorders one, when a staging workflow points at production, or when the
 
 **Last verified commit:** `d627c816748f05008a25bea24734164a62ca4b0f` on
 `fix/production-gate-dispatch-only` (PR #65, open, unmerged). `main` is `b32ab2ab69`.
-Production is `7f24c814af`.
+Production is `a8dd0ec026aa48f727c036db35d166afd5851099`.
 
 **Where to read first:** `docs/CURRENT-SCOPE.md` (what is in scope, what is deferred),
 `docs/OWNER-BLOCKER-FINAL-2026-12-11.md` (what you must do, and the verdict),
@@ -440,6 +443,6 @@ reconciled from the pipeline's own D1 export artifact - 71 tables, 70 indexes, 9
 absent and classified DEFERRED future scope (no migration will be added for it). The gap that
 remains is human: the `production` environment has no required reviewers and no branch
 policy, `main` has no protection or ruleset, the repository has one collaborator, and no
-release approval exists. Production runs `7f24c814af` (Worker
+release approval exists. Production runs `a8dd0ec026aa48f727c036db35d166afd5851099` (Worker
 `f20ebc20-834b-4230-8b1d-c1501e1815ec`), three commits behind `main`, and its Pages site
 serves `b32ab2ab6`.

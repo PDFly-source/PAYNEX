@@ -95,7 +95,22 @@ const REQUIRED_PRODUCTION_SCHEMA_OBJECTS = [
   { name: "native_owner_sessions", migration: "0037_native_owner_sessions.sql" },
   { name: "native_owner_google_nonces", migration: "0037_native_owner_sessions.sql" },
 
-  { name: "csp_reports", migration: "0036_csp_reports.sql" }
+  { name: "csp_reports", migration: "0036_csp_reports.sql" },
+  { name: "merchant_customers", migration: "0038_premium_modules.sql" },
+  { name: "merchant_discounts", migration: "0038_premium_modules.sql" },
+  { name: "support_tickets", migration: "0038_premium_modules.sql" },
+  { name: "support_messages", migration: "0038_premium_modules.sql" },
+  { name: "merchant_branding", migration: "0038_premium_modules.sql" },
+  { name: "merchant_integrations", migration: "0038_premium_modules.sql" },
+  { name: "upi_mandates", migration: "0038_premium_modules.sql" },
+  { name: "loyalty_accounts", migration: "0038_premium_modules.sql" },
+  { name: "loyalty_points_ledger", migration: "0038_premium_modules.sql" },
+  { name: "idx_customers_merchant", migration: "0038_premium_modules.sql" },
+  { name: "idx_discounts_merchant", migration: "0038_premium_modules.sql" },
+  { name: "idx_tickets_merchant", migration: "0038_premium_modules.sql" },
+  { name: "idx_messages_ticket", migration: "0038_premium_modules.sql" },
+  { name: "idx_integrations_merchant", migration: "0038_premium_modules.sql" },
+  { name: "idx_loyalty_ledger_merchant", migration: "0038_premium_modules.sql" }
 ];
 
 const FILE_RE = /^(\d{4})_([A-Za-z0-9_.-]+)\.sql$/;

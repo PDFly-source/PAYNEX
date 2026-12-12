@@ -54,7 +54,7 @@ test("the real tree passes migration tracking", () => {
   const { status, output } = check(root);
   assert.equal(status, 0, output);
   assert.match(output, /Migration tracking OK/);
-  assert.match(output, /deploy-production\.yml applies all 4 migrations from 0033 upwards once, in order/);
+  assert.match(output, /deploy-production\.yml applies all 5 migrations from 0033 upwards once, in order/);
 });
 
 test("production must apply 0033_personal_sweep.sql", () => {

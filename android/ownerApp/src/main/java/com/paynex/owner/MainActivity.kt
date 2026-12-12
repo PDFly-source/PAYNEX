@@ -70,7 +70,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
   val merchant=section("MERCHANT WORKSPACE","Separate merchant-scoped access for collections, transactions and LocalProof. This key cannot grant platform-wide access.")
   key=input("Merchant API key",SecureStore.decrypt(prefs.getString("key_enc","")),true);upi=input("Receiving UPI ID",prefs.getString("upi_id","")!!)
   field(merchant,key);field(merchant,upi);styledButton("Connect Merchant Workspace",merchant){connect()}
-  val note=txt("Security: Admin keys are never stored on this device. Refresh credentials are encrypted with Android Keystore.",11f,muted);note.setPadding(d(2),d(2),d(2,d(12));root.addView(note)
+  val note=txt("Security: Admin keys are never stored on this device. Refresh credentials are encrypted with Android Keystore.",11f,muted);note.setPadding(d(2),d(2),d(2),d(12));root.addView(note)
   root.addView(txt("PAYNEX  •  PRIVATE BY DESIGN",10f,muted,true).apply{gravity=Gravity.CENTER})
   scroll.addView(root);setContentView(scroll)
   val configBase=base.text.toString().trim().ifBlank{defaultBase}

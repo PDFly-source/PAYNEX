@@ -137,6 +137,14 @@ td.wrap{white-space:normal;max-width:340px}
 /* ---------- modal / toast / drawer ---------- */
 .scrim{position:fixed;inset:0;background:#040a14b8;backdrop-filter:blur(3px);z-index:40}
 .scrim[hidden]{display:none}
+.modal.sheet{max-width:520px;max-height:86vh;overflow:auto;padding:18px}
+.sheet-title{margin:0 0 12px;font-size:15px;font-weight:750}
+.fld{display:block;margin:0 0 11px;font-size:11px;color:var(--muted);font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.fld input,.fld select,.fld textarea{width:100%;margin-top:5px;padding:10px 11px;border-radius:10px;border:1px solid var(--line);background:#0c1526;color:var(--text);font-size:13px;text-transform:none;letter-spacing:0}
+.fld textarea{resize:vertical;min-height:70px}
+.fld .hint{display:block;margin-top:4px;font-size:10px;color:#7d8fa8;text-transform:none;letter-spacing:0;font-weight:500}
+.sheet-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.crud-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .modal{position:fixed;left:50%;top:12vh;transform:translateX(-50%);width:min(640px,calc(100vw - 32px));max-height:70vh;overflow:auto;background:#101e34;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);z-index:41;padding:8px}
 .modal h3{margin:10px 12px 8px;font-size:14px}
 .cmd{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;cursor:pointer;font-size:13.5px}
@@ -234,6 +242,10 @@ td.wrap{white-space:normal;max-width:340px}
     <div class="row"><div><div class="nm">Refresh data</div><div class="sub">Reload the current module</div></div><div class="rt"><span class="pill">R</span></div></div>
   </div>
 </div>
+<div class="modal sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+  <h2 id="sheetTitle" class="sheet-title"></h2>
+  <div id="sheetBody"></div>
+</div>
 <div id="toasts" aria-live="polite" aria-atomic="false"></div>
 
 <script>
@@ -252,18 +264,18 @@ td.wrap{white-space:normal;max-width:340px}
     ["merchant-overview","Merchant Overview","◔","Merchant","Per-merchant snapshot of keys, access and state.","merchants"],
     ["merchant-profile","Merchant Profile","◈","Merchant","Business identity, status and UPI ownership state.","merchants"],
     ["merchant-payment-methods","Merchant Payment Methods","₹","Merchant","UPI configuration and payment method readiness.","external","/personal"],
-    ["products-services","Products & Services","▦","Merchant","Catalogue of offers and sellable items.","unavailable","No catalogue API is exposed on this Worker yet. Offers exist in schema (offer_catalog) but only merchant-key endpoints can read them."],
-    ["customers","Customers","☺","Merchant","Customer references and entitlements.","unavailable","Customer records are derived per merchant; the admin surface does not expose a customer list."],
-    ["discounts","Discounts & Coupons","％","Merchant","Promotional pricing and coupon rules.","unavailable","No discount or coupon tables exist in the current schema."],
+    ["products-services","Products & Services","▦","Merchant","Catalogue of offers and sellable items.","crud","Wired to /api/admin/premium."],
+    ["customers","Customers","☺","Merchant","Customer references and entitlements.","crud","Wired to /api/admin/premium."],
+    ["discounts","Discounts & Coupons","％","Merchant","Promotional pricing and coupon rules.","crud","Wired to /api/admin/premium."],
     ["checkout-studio","Checkout Studio","⌸","Merchant","Design and preview hosted checkout.","external","/checkout"],
     ["team-access","Team & Access","⚇","Merchant","Roles, limited access and invitations.","merchants"],
     ["bank-reconciliation","Bank Reconciliation","⇄","Merchant","Statement import and match review.","table","/api/admin/reconciliation"],
-    ["issues-support","Issues & Support","✉","Merchant","Support threads and issue tracking.","unavailable","Support threads are not modelled in the Worker; the audit log is the only record."],
+    ["issues-support","Issues & Support","✉","Merchant","Support threads and issue tracking.","crud","Wired to /api/admin/premium."],
     ["receipts-tax","Receipts & Tax Details","⌸","Merchant","Receipts, invoice references and tax fields.","table","/api/admin/billing/invoices"],
-    ["merchant-integrations","Merchant Integrations","⛓","Merchant","Provider and webhook connections.","unavailable","Provider connections are merchant-key scoped; no admin listing endpoint exists."],
+    ["merchant-integrations","Merchant Integrations","⛓","Merchant","Provider and webhook connections.","crud","Wired to /api/admin/premium."],
     ["merchant-onboarding","Merchant Onboarding & Readiness","◉","Merchant","Mode A/B/C onboarding state per merchant.","table","/api/admin/mode-onboarding"],
-    ["support-inbox","Customer Support Inbox","▤","Merchant","Inbound support conversations.","unavailable","No support inbox backend exists yet."],
-    ["storefront-branding","Storefront & Checkout Branding","◐","Merchant","Brand assets and checkout appearance.","unavailable","Branding fields are not stored; checkout uses the shared template."],
+    ["support-inbox","Customer Support Inbox","▤","Merchant","Inbound support conversations.","crud","Wired to /api/admin/premium."],
+    ["storefront-branding","Storefront & Checkout Branding","◐","Merchant","Brand assets and checkout appearance.","crud","Wired to /api/admin/premium."],
     ["upi-collection","UPI Collection","₹","Collect","Create UPI requests, QR codes and payment intents.","external","/personal"],
     ["payment-links","Payment Links","⚯","Collect","Mint, list and disable fixed-amount links.","external","/v2-payments"],
     ["invoices","Invoices","▧","Collect","Invoice history and payment state.","table","/api/admin/billing/invoices"],
@@ -274,14 +286,14 @@ td.wrap{white-space:normal;max-width:340px}
     ["refund-workflows","Refund Workflows","↩","Payments","Refund queue and provider-confirmed reversals.","table","/api/admin/refunds"],
     ["api-management","API Management","⌘","Developer","Merchant API keys and scopes.","merchants"],
     ["developer-workspace","Developer Workspace","⌗","Developer","Keys, sandbox and integration guides.","external","/docs/"],
-    ["webhook-management","Webhook Management","⛓","Developer","Endpoint registration and secrets.","unavailable","Webhook endpoints are merchant-key scoped; the admin surface has no listing."],
-    ["webhook-delivery","Webhook Delivery Center","⇢","Developer","Delivery attempts, retries and failures.","unavailable","Delivery rows are merchant-key scoped."],
+    ["webhook-management","Webhook Management","⛓","Developer","Endpoint registration and secrets.","crud","Wired to /api/admin/premium."],
+    ["webhook-delivery","Webhook Delivery Center","⇢","Developer","Delivery attempts, retries and failures.","crud","Wired to /api/admin/premium."],
     ["api-logs","API Logs & Diagnostics","⌁","Developer","Rate limits, errors and request traces.","activity"],
     ["localproof","LocalProof","◎","Trust & Verification","Signed Android observation pipeline.","table","/api/admin/verification-attempts"],
     ["reconciliation","Reconciliation","⇄","Trust & Verification","Open cases and confirmation timeouts.","table","/api/admin/reconciliation"],
     ["payment-verification","Payment Verification","✓","Trust & Verification","Provider status and evidence checks.","table","/api/admin/verification-attempts"],
-    ["disputes-evidence","Payment Disputes & Evidence","⚖","Trust & Verification","Dispute records and evidence trail.","unavailable","No dispute table exists; refunds are the supported reversal path."],
-    ["device-fleet","Device Fleet & LocalProof Health","▤","Trust & Verification","Enrolled devices, revocation and health.","unavailable","Device inventory is merchant-key scoped (/api/v1/localproof/devices)."],
+    ["disputes-evidence","Payment Disputes & Evidence","⚖","Trust & Verification","Dispute records and evidence trail.","crud","Wired to /api/admin/premium."],
+    ["device-fleet","Device Fleet & LocalProof Health","▤","Trust & Verification","Enrolled devices, revocation and health.","crud","Wired to /api/admin/premium."],
     ["security-audit","Security & Audit","♢","Security","Immutable audit trail across the platform.","table","/api/admin/audit"],
     ["session-management","Session Management","⚿","Security","Active admin sessions and revocation.","table","/api/admin/sessions"],
     ["device-security","Device & Security Controls","▣","Security","Devices, keys and access posture.","merchants"],
@@ -298,12 +310,12 @@ td.wrap{white-space:normal;max-width:340px}
     ["pricing-plan-builder","Pricing & Plan Builder","％","Business","Commercial settings and plan preview.","kv","/api/admin/commercial-settings"],
     // ---- new modules requested for this integration ----
     ["settlement-payouts","Settlement & Payout Tracker","⇄","Payments","Where each payment settles, and what still needs confirmation.","composite","settlement"],
-    ["upi-mandates","UPI Mandate & Autopay","⟳","Collect","Recurring mandates and autopay authorisation.","unavailable","No mandate tables, APIs or provider contract exist yet. This needs a schema migration, provider onboarding and RBI-compliant mandate handling before it can be built honestly."],
+    ["upi-mandates","UPI Mandate & Autopay","⟳","Collect","Recurring mandates and autopay authorisation.","crud","Wired to /api/admin/premium."],
     ["payment-recovery","Payment Recovery & Reminders","⏰","Collect","Sweep-driven reminders and recovery queue.","composite","recovery"],
     ["fraud-queue","Fraud Review Queue","⚠","Security","Risk flags awaiting a human decision.","table","/api/admin/risk-flags"],
     ["kyc-vault","Compliance & KYC Vault","🗄","Security","Encrypted KYC document references and review state.","table","/api/admin/kyc-documents"],
     ["multi-store","Multi-Store & Branch Manager","▦","Merchant","All merchant and store records in one view.","merchants"],
-    ["loyalty-rewards","Customer Loyalty & Rewards","★","Merchant","Points, tiers and reward redemption.","unavailable","Loyalty is not modelled anywhere in the Worker or schema. Building it needs new tables, APIs and ledger-safe accrual rules."],
+    ["loyalty-rewards","Customer Loyalty & Rewards","★","Merchant","Points, tiers and reward redemption.","crud","Wired to /api/admin/premium."],
     ["tax-insights","Tax & Financial Insights","％","Insights","Invoice, commission and journal signals.","composite","tax"]
   ].map(function (r) {
     return { id: r[0], title: r[1], icon: r[2], cat: r[3], desc: r[4], kind: r[5], arg: r[6] || "" };
@@ -318,6 +330,7 @@ td.wrap{white-space:normal;max-width:340px}
     set: function (k, v) { try { localStorage.setItem("paynex.ws." + k, JSON.stringify(v)); } catch (e) {} }
   };
   var state = {
+    crudMerchant: localStorage.getItem("paynex.crudMerchant") || "",
     authed: false,
     current: null,
     favourites: LS.get("fav", ["overview", "transactions", "reconciliation", "risk-fraud-rules"]),
@@ -1070,6 +1083,398 @@ td.wrap{white-space:normal;max-width:340px}
   }
 
   // ---------------------------------------------------------------- router dispatch
+
+  // ---- premium module CRUD (admin-authenticated, audited server-side) ----
+  var CRUD = {
+    "customers": {
+      list: "/api/admin/premium/customers", rowsKey: "customers",
+      columns: ["customer_ref", "display_name", "email", "phone", "status", "created_at"],
+      create: { path: "/api/admin/premium/customers", label: "Add customer", fields: [
+        { k: "merchant_id", label: "Merchant ID", required: true, hint: "OxigenDev active merchant id" },
+        { k: "customer_ref", label: "Customer reference", required: true },
+        { k: "display_name", label: "Display name" },
+        { k: "email", label: "Email", type: "email" },
+        { k: "phone", label: "Phone" },
+        { k: "notes", label: "Notes", type: "textarea" }
+      ] },
+      actions: [
+        { label: "Block", body: { status: "blocked" }, confirm: "Block this customer record?" },
+        { label: "Activate", body: { status: "active" } }
+      ],
+      note: "Customer records are merchant-scoped bookkeeping. Creating one never touches payment state."
+    },
+    "products-services": {
+      list: "/api/admin/premium/products", rowsKey: "products",
+      columns: ["title", "kind", "amount_minor", "duration_days", "status", "created_at"],
+      create: { path: "/api/admin/premium/products", label: "Add product", fields: [
+        { k: "merchant_id", label: "Merchant ID", required: true },
+        { k: "kind", label: "Kind", type: "select", options: ["product", "digital_product", "subscription", "membership", "booking", "invoice", "donation", "custom"] },
+        { k: "title", label: "Title", required: true },
+        { k: "amount_minor", label: "Amount (paise)", type: "number", required: true },
+        { k: "duration_days", label: "Duration days (subscriptions only)", type: "number" }
+      ] },
+      actions: [
+        { label: "Disable", body: { status: "disabled" }, confirm: "Disable this offer?" },
+        { label: "Enable", body: { status: "active" } }
+      ],
+      note: "Backed by offer_catalog. Amounts are in paise and never interpreted as a bank balance."
+    },
+    "discounts": {
+      list: "/api/admin/premium/discounts", rowsKey: "discounts",
+      columns: ["code", "kind", "value", "min_amount_minor", "redemptions", "status"],
+      create: { path: "/api/admin/premium/discounts", label: "Create discount", fields: [
+        { k: "merchant_id", label: "Merchant ID", required: true },
+        { k: "code", label: "Code", required: true, hint: "A-Z, 0-9, _ or -" },
+        { k: "kind", label: "Kind", type: "select", options: ["percent", "fixed"] },
+        { k: "value", label: "Value (percent or paise)", type: "number", required: true },
+        { k: "min_amount_minor", label: "Minimum amount (paise)", type: "number" },
+        { k: "max_redemptions", label: "Max redemptions (0 = unlimited)", type: "number" }
+      ] },
+      actions: [
+        { label: "Disable", body: { status: "disabled" }, confirm: "Disable this code?" },
+        { label: "Enable", body: { status: "active" } }
+      ],
+      note: "Discounts are catalog metadata. Redemption is applied by merchant checkout, not by this console."
+    },
+    "issues-support": {
+      list: "/api/admin/premium/support/tickets", rowsKey: "tickets",
+      columns: ["subject", "priority", "status", "channel", "message_count", "created_at"],
+      create: { path: "/api/admin/premium/support/tickets", label: "Open ticket", fields: [
+        { k: "merchant_id", label: "Merchant ID", required: true },
+        { k: "subject", label: "Subject", required: true },
+        { k: "priority", label: "Priority", type: "select", options: ["low", "normal", "high", "urgent"] },
+        { k: "requester_ref", label: "Requester reference" },
+        { k: "message", label: "Opening message", type: "textarea", required: true }
+      ] },
+      actions: [
+        { label: "Resolve", body: { status: "resolved" } },
+        { label: "Close", body: { status: "closed" }, confirm: "Close this ticket?" }
+      ],
+      note: "Support threads are owner-visible records. Nothing here messages a customer automatically."
+    },
+    "support-inbox": {
+      list: "/api/admin/premium/support/tickets", rowsKey: "tickets",
+      columns: ["subject", "priority", "status", "channel", "message_count", "updated_at"],
+      create: { path: "/api/admin/premium/support/tickets", label: "New conversation", fields: [
+        { k: "merchant_id", label: "Merchant ID", required: true },
+        { k: "subject", label: "Subject", required: true },
+        { k: "channel", label: "Channel", type: "select", options: ["workspace", "email", "whatsapp", "phone", "merchant_portal"] },
+        { k: "message", label: "First message", type: "textarea", required: true }
+      ] },
+      actions: [
+        { label: "Reopen", body: { status: "open" } },
+        { label: "Resolve", body: { status: "resolved" } }
+      ],
+      note: "Inbound channels are recorded when a merchant or owner adds a message. No external mail is sent from this console."
+    },
+    "disputes-evidence": {
+      list: "/api/admin/premium/disputes", rowsKey: "disputes",
+      columns: ["transaction_id", "reason_code", "status", "response_due_at", "created_at"],
+      rowForm: { label: "Add evidence", fields: [
+        { k: "summary", label: "Evidence summary", type: "textarea", required: true },
+        { k: "reference", label: "Reference (UTR, document id)" }
+      ], submit: function (row, payload) {
+        return api("/api/admin/premium/disputes/" + row.id + "/evidence", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+      } },
+      note: "Evidence is appended to the dispute record. It never changes payment state or marks a payment verified."
+    },
+    "webhook-management": {
+      list: "/api/admin/premium/webhooks", rowsKey: "endpoints",
+      columns: ["url", "merchant_id", "enabled", "deliveries", "failed", "created_at"],
+      actions: [
+        { label: "Disable", body: { enabled: false }, confirm: "Disable this endpoint? Deliveries will stop." },
+        { label: "Enable", body: { enabled: true } }
+      ],
+      note: "Endpoint secrets are never returned by the API. Toggling is audited."
+    },
+    "webhook-delivery": {
+      list: "/api/admin/premium/webhooks", rowsKey: "endpoints",
+      columns: ["url", "deliveries", "failed", "enabled", "created_at"],
+      note: "Delivery counters come from webhook_deliveries. Per-attempt payloads stay merchant-scoped."
+    },
+    "device-fleet": {
+      list: "/api/admin/premium/devices", rowsKey: "devices",
+      columns: ["label", "merchant_id", "status", "last_seen_at", "created_at"],
+      typedConfirm: { label: "Revoke", word: "REVOKE", submit: function (row) {
+        return api("/api/admin/premium/devices/" + row.id + "/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: "REVOKE" }) });
+      } },
+      note: "LocalProof is observation-only. Revoking a device stops observations; it never changes a payment."
+    },
+    "merchant-integrations": {
+      list: "/api/admin/premium/integrations", rowsKey: "integrations",
+      columns: ["label", "kind", "endpoint_hint", "status", "created_at"],
+      create: { path: "/api/admin/premium/integrations", label: "Add integration", fields: [
+        { k: "merchant_id", label: "Merchant ID", required: true },
+        { k: "kind", label: "Kind", type: "select", options: ["webhook", "erp", "accounting", "crm", "analytics", "messaging", "custom"] },
+        { k: "label", label: "Label", required: true },
+        { k: "endpoint_hint", label: "Endpoint (https)", type: "url" }
+      ] },
+      actions: [
+        { label: "Activate", body: { status: "active" } },
+        { label: "Revoke", body: { status: "revoked" }, confirm: "Revoke this integration?" }
+      ],
+      note: "Credentials are rejected by the API; use the secret store instead of config fields."
+    },
+    "upi-mandates": {
+      list: "/api/admin/premium/mandates", rowsKey: "mandates",
+      columns: ["customer_ref", "amount_minor", "frequency", "provider_code", "status", "created_at"],
+      providerGate: true,
+      note: "Creation is refused with provider_not_configured until a mandate/autopay provider adapter is onboarded. No mandate row can exist without one."
+    },
+    "loyalty-rewards": {
+      list: "/api/admin/premium/loyalty", rowsKey: "accounts", merchantScoped: true,
+      columns: ["customer_ref", "points_balance", "lifetime_earned", "updated_at"],
+      rowForm: { label: "Adjust points", fields: [
+        { k: "delta_points", label: "Points delta (negative to redeem)", type: "number", required: true },
+        { k: "reason", label: "Reason", required: true }
+      ], submit: function (row, payload) {
+        payload.merchant_id = state.crudMerchant;
+        payload.customer_ref = row.customer_ref;
+        return api("/api/admin/premium/loyalty", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+      } },
+      note: "Points only. This is not stored value, not a wallet, and never a PAYNEX-held balance."
+    },
+    "storefront-branding": {
+      singleton: true, list: "/api/admin/premium/branding", merchantScoped: true,
+      fields: [
+        { k: "display_name", label: "Display name" },
+        { k: "headline", label: "Checkout headline" },
+        { k: "accent_color", label: "Accent colour", hint: "#rrggbb" },
+        { k: "receipt_note", label: "Receipt note", type: "textarea" },
+        { k: "support_email", label: "Support email", type: "email" }
+      ],
+      note: "Branding affects presentation only. It cannot change amounts, fees or payment states."
+    }
+  };
+
+  function closeSheet() {
+    var sheet = $("sheet");
+    if (!sheet) return;
+    sheet.hidden = true;
+    if ($("palette").hidden && $("shortcuts").hidden) $("scrim").hidden = true;
+  }
+
+  function openSheet(title, fields, submitLabel, onSubmit, prefill) {
+    var sheet = $("sheet");
+    $("sheetTitle").textContent = title;
+    var body = $("sheetBody");
+    body.textContent = "";
+    var form = el("form", "sheet-form");
+    var inputs = {};
+    fields.forEach(function (f) {
+      var label = el("label", "fld");
+      label.appendChild(el("span", null, f.label + (f.required ? " *" : "")));
+      var input;
+      if (f.type === "select") {
+        input = el("select");
+        (f.options || []).forEach(function (o) { var op = el("option", null, o); op.value = o; input.appendChild(op); });
+      } else if (f.type === "textarea") {
+        input = el("textarea"); input.rows = 3;
+      } else {
+        input = el("input"); input.type = f.type || "text";
+      }
+      if (prefill && prefill[f.k] !== undefined && prefill[f.k] !== null) input.value = prefill[f.k];
+      if (f.hint) label.appendChild(el("small", "hint", f.hint));
+      inputs[f.k] = input;
+      label.appendChild(input);
+      form.appendChild(label);
+    });
+    var actions = el("div", "sheet-actions");
+    actions.appendChild(btn("Cancel", "btn-ghost", function () { closeSheet(); }));
+    var submit = el("button", "btn", submitLabel || "Save");
+    submit.type = "submit";
+    actions.appendChild(submit);
+    form.appendChild(actions);
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      submit.disabled = true;
+      var payload = {};
+      Object.keys(inputs).forEach(function (k) {
+        var raw = inputs[k].value.trim();
+        if (raw === "") return;
+        payload[k] = inputs[k].type === "number" ? Number(raw) : raw;
+      });
+      try { await onSubmit(payload); closeSheet(); } catch (e) { toast(e.message, "danger"); }
+      submit.disabled = false;
+    });
+    body.appendChild(form);
+    sheet.hidden = false;
+    $("scrim").hidden = false;
+    var first = form.querySelector("input,select,textarea");
+    if (first) first.focus();
+  }
+
+  async function renderCrud(m, host) {
+    var cfg = CRUD[m.id] || {};
+    host.appendChild(skeleton(4));
+    var data = null, err = null;
+    var merchant = state.crudMerchant || "";
+    var path = cfg.list;
+    if (cfg.merchantScoped && merchant) path += "?merchant_id=" + encodeURIComponent(merchant);
+    try { data = await api(path); } catch (e) { err = e; }
+    host.textContent = "";
+    if (err) {
+      host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+      host.appendChild(errorPanel(err, function () { render(m); }));
+      return;
+    }
+
+    var rows = (data && cfg.rowsKey && Array.isArray(data[cfg.rowsKey])) ? data[cfg.rowsKey] : rowsOf(data);
+
+    var actions = [refreshBtn(function () { render(m); })];
+    if (cfg.create) {
+      actions.unshift(btn("+ " + cfg.create.label, "btn", function () {
+        openSheet(cfg.create.label, cfg.create.fields, "Create", async function (payload) {
+          if (!payload.merchant_id) payload.merchant_id = merchant;
+          await api(cfg.create.path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+          toast("Created and audited", "ok");
+          render(m);
+        }, { merchant_id: merchant });
+      }));
+    }
+    if (rows.length) {
+      actions.push(btn("⤓ Export CSV", "btn-sm", function () {
+        download("paynex-" + m.id + ".csv", toCsv(rows, cfg.columns || columnsOf(rows)));
+      }));
+    }
+    host.appendChild(pageHead(m, actions));
+
+    if (cfg.note) {
+      var notice = el("div", "notice");
+      notice.appendChild(el("div", null, "ℹ"));
+      var nt = el("div");
+      nt.appendChild(el("div", "t", "How this module behaves"));
+      nt.appendChild(el("div", null, cfg.note));
+      notice.appendChild(nt);
+      host.appendChild(notice);
+    }
+    if (cfg.providerGate && data && data.provider_configured === false) {
+      var gate = el("div", "notice danger");
+      gate.appendChild(el("div", null, "⚠"));
+      var gb = el("div");
+      gb.appendChild(el("div", "t", "Provider not configured"));
+      gb.appendChild(el("div", null, "Mandate creation is refused server-side (503 provider_not_configured). No row can be written until a mandate/autopay provider is onboarded."));
+      gate.appendChild(gb);
+      host.appendChild(gate);
+    }
+
+    var bar = el("div", "crud-bar");
+    if (cfg.merchantScoped || (cfg.create && cfg.create.fields.some(function (f) { return f.k === "merchant_id"; }))) {
+      var mid = el("input");
+      mid.type = "text"; mid.placeholder = "Merchant ID filter"; mid.value = merchant;
+      mid.setAttribute("aria-label", "Merchant id");
+      mid.style.cssText = "max-width:320px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:#0c1526;color:var(--text);font-size:12px";
+      var apply = btn("Filter", "btn-sm", function () { state.crudMerchant = mid.value.trim(); render(m); });
+      bar.appendChild(mid); bar.appendChild(apply);
+    }
+    var q = el("input");
+    q.type = "search"; q.placeholder = "Filter rows…"; q.setAttribute("aria-label", "Filter rows");
+    q.style.cssText = "max-width:240px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:#0c1526;color:var(--text);font-size:12px";
+    bar.appendChild(q);
+    host.appendChild(bar);
+
+    if (cfg.singleton) {
+      var current = (data && data.branding) || {};
+      var formHost = el("div", "panel");
+      var form = el("form", "sheet-form");
+      var inputs = {};
+      cfg.fields.forEach(function (f) {
+        var label = el("label", "fld");
+        label.appendChild(el("span", null, f.label));
+        var input = f.type === "textarea" ? el("textarea") : el("input");
+        if (input.tagName === "INPUT") input.type = f.type || "text";
+        input.value = current[f.k] || (f.k === "accent_color" ? "#b9f477" : "");
+        if (f.hint) label.appendChild(el("small", "hint", f.hint));
+        inputs[f.k] = input;
+        label.appendChild(input);
+        form.appendChild(label);
+      });
+      var saveRow = el("div", "sheet-actions");
+      var save = el("button", "btn", "Save branding"); save.type = "submit";
+      saveRow.appendChild(save); form.appendChild(saveRow);
+      form.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        if (!state.crudMerchant) { toast("Set a merchant id first", "warn"); return; }
+        var payload = { merchant_id: state.crudMerchant };
+        Object.keys(inputs).forEach(function (k) { var v = inputs[k].value.trim(); if (v) payload[k] = v; });
+        try {
+          await api("/api/admin/premium/branding", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+          toast("Branding saved and audited", "ok");
+          render(m);
+        } catch (e) { toast(e.message, "danger"); }
+      });
+      formHost.appendChild(form);
+      host.appendChild(formHost);
+      return;
+    }
+
+    if (!rows.length) {
+      host.appendChild(emptyPanel("Nothing here yet", "The API answered successfully with an empty set. Create the first record with the button above, or widen the merchant filter."));
+      return;
+    }
+
+    var cols = (cfg.columns || columnsOf(rows)).filter(function (c) { return rows.some(function (r) { return r[c] !== undefined; }); });
+    var wrap = el("div", "table-wrap");
+    var table = el("table", "table");
+    var thead = el("thead"), tr = el("tr");
+    cols.forEach(function (c) { tr.appendChild(el("th", null, c.replace(/_/g, " "))); });
+    if (cfg.actions || cfg.rowForm || cfg.typedConfirm) tr.appendChild(el("th", null, "actions"));
+    thead.appendChild(tr); table.appendChild(thead);
+    var tbody = el("tbody");
+    function paint(list) {
+      tbody.textContent = "";
+      list.forEach(function (row) {
+        var r = el("tr");
+        cols.forEach(function (c) {
+          var v = row[c];
+          var text = v === null || v === undefined ? "—" : String(v);
+          if (/_minor$/.test(c) && v !== null && v !== undefined && !isNaN(Number(v))) text = "₹" + (Number(v) / 100).toFixed(2);
+          var td = el("td", null, text);
+          if (c === "status" || c === "enabled") td.className = "mono";
+          r.appendChild(td);
+        });
+        if (cfg.actions || cfg.rowForm || cfg.typedConfirm) {
+          var td = el("td", "actions");
+          (cfg.actions || []).forEach(function (a) {
+            td.appendChild(btn(a.label, "btn-sm", async function () {
+              if (a.confirm && !window.confirm(a.confirm)) return;
+              try {
+                await api(cfg.list + "/" + row.id, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(a.body) });
+                toast(a.label + " applied", "ok"); render(m);
+              } catch (e) { toast(e.message, "danger"); }
+            }));
+          });
+          if (cfg.rowForm) {
+            td.appendChild(btn(cfg.rowForm.label, "btn-sm", function () {
+              openSheet(cfg.rowForm.label, cfg.rowForm.fields, "Submit", async function (payload) {
+                await cfg.rowForm.submit(row, payload);
+                toast("Saved and audited", "ok"); render(m);
+              });
+            }));
+          }
+          if (cfg.typedConfirm) {
+            td.appendChild(btn(cfg.typedConfirm.label, "btn-sm danger", function () {
+              var typed = window.prompt('Type "' + cfg.typedConfirm.word + '" to confirm');
+              if (typed !== cfg.typedConfirm.word) { toast("Not confirmed", "warn"); return; }
+              cfg.typedConfirm.submit(row).then(function () { toast("Revoked and audited", "ok"); render(m); }).catch(function (e) { toast(e.message, "danger"); });
+            }));
+          }
+          r.appendChild(td);
+        }
+        tbody.appendChild(r);
+      });
+    }
+    paint(rows);
+    q.addEventListener("input", function () {
+      var term = q.value.trim().toLowerCase();
+      if (!term) { paint(rows); return; }
+      paint(rows.filter(function (row) { return cols.some(function (c) { return String(row[c] === null || row[c] === undefined ? "" : row[c]).toLowerCase().indexOf(term) >= 0; }); }));
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    host.appendChild(wrap);
+  }
+
   async function render(m) {
     state.current = m;
     if (state.recents[0] !== m.id) {
@@ -1087,6 +1492,7 @@ td.wrap{white-space:normal;max-width:340px}
       if (m.kind === "overview") return await renderOverview(m, host);
       if (m.kind === "merchants") return await renderMerchants(m, host);
       if (m.kind === "table") return await renderTable(m, host);
+      if (m.kind === "crud") return await renderCrud(m, host);
       if (m.kind === "composite") return await renderComposite(m, host);
       if (m.kind === "kv") return await renderKv(m, host);
       if (m.kind === "activity") return await renderActivity(m, host);

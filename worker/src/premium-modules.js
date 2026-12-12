@@ -231,7 +231,7 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
       if (!(await merchantExists(env, merchantId))) return bad("A valid merchant_id is required");
       const subject = txt(body.subject, 160);
       if (subject.length < 3) return bad("subject must be at least 3 characters");
-      const message = txt(body.message, 4000);
+      const message = txt(body.message !== undefined ? body.message : body.body, 4000);
       if (message.length < 1) return bad("An opening message is required");
       const priority = oneOf(txt(body.priority, 12), ["low", "normal", "high", "urgent"], "normal");
       const channel = oneOf(txt(body.channel, 20), ["workspace", "email", "whatsapp", "phone", "merchant_portal"], "workspace");
@@ -256,7 +256,7 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
       if (!UUID_RE.test(verb)) return bad("Invalid ticket id");
       const ticket = await env.DB.prepare("SELECT id,merchant_id,status FROM support_tickets WHERE id=?").bind(verb).first();
       if (!ticket) return bad("Ticket not found", 404);
-      const message = txt(body.message, 4000);
+      const message = txt(body.message !== undefined ? body.message : body.body, 4000);
       if (message.length < 1) return bad("A message body is required");
       const messageId = makeId();
       await env.DB.prepare(
@@ -290,6 +290,15 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
       sql += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
       params.push(limit, offset);
       return json({ disputes: rows(await env.DB.prepare(sql).bind(...params).all()) }, 200, origin);
+    }
+    if (method === "GET" && key && !verb) {
+      if (!UUID_RE.test(key)) return bad("Invalid dispute id");
+      const dispute = await env.DB.prepare("SELECT id,merchant_id,transaction_id,provider_code,reason_code,status,response_due_at,evidence_json,created_at,updated_at FROM payment_disputes WHERE id=?").bind(key).first();
+      if (!dispute) return bad("Dispute not found", 404);
+      let evidence = [];
+      try { evidence = Array.isArray(JSON.parse(dispute.evidence_json || "{}").entries) ? JSON.parse(dispute.evidence_json || "{}").entries : []; } catch { evidence = []; }
+      const { evidence_json: _omit, ...rest } = dispute;
+      return json({ dispute: rest, evidence, payment_state_unchanged: true }, 200, origin);
     }
     if (method === "POST" && key && verb === "evidence") {
       if (!UUID_RE.test(key)) return bad("Invalid dispute id");

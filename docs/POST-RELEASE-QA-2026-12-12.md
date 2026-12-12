@@ -208,3 +208,40 @@ so there are no sanitised log examples to show; inventing them would be fabricat
   its id, or run `wrangler tail` from a machine with Node 22 or newer.
 - Consider narrowing the token to Workers Observability: Read and Account Analytics: Read if
   the Workers Scripts list and zone list grants were not intended.
+
+## Observability token verification, corrected (13 December 2026, 01:00Z)
+
+**Retraction of the earlier finding.** The previous entry said the token could list Workers
+scripts and zones. That was wrong: both calls return HTTP 200 with an **empty result set**,
+which is not a permission grant. Re-tested with response bodies:
+
+| Call | Status | Body |
+|---|---|---|
+| `GET /zones?per_page=5` | 200 | `result: []` (0 zones) |
+| `GET /accounts/{id}/workers/scripts` | 200 | `result: []` (0 scripts) |
+| `GET /accounts/{id}/workers/scripts/paynex-api` | 403 | "No access to the specified resource" |
+| `GET /accounts/{id}/workers/scripts/paynex-api/settings` | 403 | "No access to the specified resource" |
+| `POST /accounts/{id}/d1/database/paynex-db/query` | 403 | denied |
+| `GET /accounts/{id}/workers/scripts/paynex-api/secrets` | 403 | denied |
+| `GET /accounts/{id}/tokens` | 403 | denied |
+| `POST /graphql` (analytics) | 200 | allowed |
+| `POST /workers/observability/telemetry/query` | 200 | allowed |
+
+The token therefore holds exactly the two policies configured in the dashboard
+(Workers Observability: Read, Account Analytics: Read). No replacement is required for
+least privilege.
+
+**Why per-request logs are still empty.** The telemetry query API works with an inline
+query, so no saved query id is needed. It returns `count: 0` for the window
+2026-12-12T17:38:00Z to 2026-12-13T00:58:00Z for every dataset tried
+(`cloudflare-workers`, `workers-logs`, `cloudflare-workers-logs`, `cloudflare_workers`).
+The cause is configuration, not the token: `worker/wrangler.toml` contains **no
+`[observability]` block**, so Workers Logs is not enabled and no request logs are ingested.
+
+Enabling it needs an `[observability]` section plus a Worker deploy. That is a production
+configuration change and was **not** performed.
+
+**Local tooling limit.** The sandbox runs Node 20.20.2; `wrangler@4.173.0` requires
+22.19.0 or newer, so `wrangler tail paynex-api` exits before connecting.
+
+Production remains `a8dd0ec`; no deployment, no production write, no migration `0039`.

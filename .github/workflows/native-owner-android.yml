@@ -1,7 +1,8 @@
 name: PAYNEX Native Owner Android
 on:
+  workflow_dispatch:
   push:
-    branches: [feat/native-owner-android-app]
+    branches: [feat/native-owner-android-app, fix/native-google-config-premium-login]
     paths: ["android/**", ".github/workflows/native-owner-android.yml"]
   pull_request:
     branches: [main, feat/native-owner-android-app]

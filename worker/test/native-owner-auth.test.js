@@ -134,6 +134,37 @@ test("native Admin Key login fails closed if the server secret is unavailable", 
   assert.equal(response.status, 503);
 });
 
+test("native Google config falls back to the shared Web OAuth client ID", async () => {
+  const DB = createDb();
+  const env = makeEnv(DB, {
+    GOOGLE_CLIENT_ID: "paynex-web-client.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET: "server-only-secret",
+    NATIVE_GOOGLE_CLIENT_ID: "",
+    ADMIN_EMAIL: "owner@example.com"
+  });
+  const response = await worker.fetch(new Request(origin + "/api/config"), env, {});
+  assert.equal(response.status, 200);
+  const config = await response.json();
+  assert.equal(config.native_google_client_id, "paynex-web-client.apps.googleusercontent.com");
+  assert.equal(config.native_auth.google_enabled, true);
+  assert.equal(config.native_auth.google_client_source, "shared_google_web_client_id");
+  assert.equal(JSON.stringify(config).includes("server-only-secret"), false);
+});
+
+test("native Google config remains disabled when the Owner email is missing", async () => {
+  const DB = createDb();
+  const env = makeEnv(DB, {
+    GOOGLE_CLIENT_ID: "paynex-web-client.apps.googleusercontent.com",
+    NATIVE_GOOGLE_CLIENT_ID: "",
+    ADMIN_EMAIL: ""
+  });
+  const response = await worker.fetch(new Request(origin + "/api/config"), env, {});
+  assert.equal(response.status, 200);
+  const config = await response.json();
+  assert.equal(config.native_google_client_id, "paynex-web-client.apps.googleusercontent.com");
+  assert.equal(config.native_auth.google_enabled, false);
+});
+
 test("native Google nonce challenges are one-time and Google login rejects unsigned tokens", async () => {
   const DB=createDb();
   const env=makeEnv(DB);

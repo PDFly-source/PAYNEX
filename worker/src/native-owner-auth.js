@@ -100,7 +100,7 @@ async function verifyGoogleIdToken(token, env, expectedNonce) {
     const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0])));
     const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
     if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
-    const audience = String(env.NATIVE_GOOGLE_CLIENT_ID || "").trim();
+    const audience = String(env.NATIVE_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || "").trim();
     const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
     if (!audience || !allowedEmail) return null;
     const now = Math.floor(Date.now() / 1000);
@@ -147,37 +147,11 @@ export async function verifyNativeOwnerAccess(request, env) {
   }
 }
 
-/**
- * Native owner sessions need migration 0037. Until it is applied, every native
- * route must fail closed with an explicit 503 instead of an opaque 500, so the
- * Worker can be deployed without the schema and the app can still use merchant
- * key routes. A positive result is cached per isolate; a negative one is not, so
- * the route starts working as soon as the migration lands.
- */
-let nativeSchemaVerified = false;
-async function nativeSchemaProvisioned(env) {
-  if (nativeSchemaVerified) return true;
-  try {
-    await env.DB.prepare("SELECT 1 FROM native_owner_sessions LIMIT 1").first();
-    nativeSchemaVerified = true;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/native/owner/")) return null;
   if (request.method !== "POST" && !(request.method === "GET" && url.pathname === "/api/native/owner/session")) {
     return response({ error: "Method not allowed" }, 405, origin);
-  }
-
-  if (!(await nativeSchemaProvisioned(env))) {
-    return response({
-      error: "Native owner sessions are not provisioned on this database. Apply migration 0037_native_owner_sessions before enabling native sign-in.",
-      code: "native_sessions_not_provisioned"
-    }, 503, origin);
   }
 
   if (request.method === "POST" && url.pathname === "/api/native/owner/google-nonce") {

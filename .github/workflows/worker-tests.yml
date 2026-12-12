@@ -7,7 +7,7 @@ on:
     # is here for the same reason until PR #60 is merged.
     branches: [main, chore/staging-migration-tracking-20261211, feat/csp-report-collector-20261211, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
   push:
-    branches: [main, feat/native-owner-android-app, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
+    branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
 
 permissions:
   contents: read
@@ -42,7 +42,6 @@ jobs:
       - name: Check Worker and auth syntax
         run: |
           node --check src/index.js
-          node --check src/native-owner-auth.js
           node --check src/auth.js
           node --check src/localproof.js
           node --check src/personal-lane.js
@@ -67,23 +66,23 @@ jobs:
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0036_csp_reports.sql
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0036_csp_reports.sql
           npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT id,effective_directive,document_path FROM csp_reports LIMIT 0"
-      - name: Validate production migrations 0033-0037 locally (idempotent)
+      - name: Validate production migrations 0033-0036 locally (idempotent)
         run: |
           set -euo pipefail
           # Local D1 only: no remote flag appears in this step, so no environment is touched.
           # 0004 creates the rate_limits table that 0034 indexes.
           npx wrangler@4.173.0 d1 execute paynex-db --local --file=./migrations/0004_api_rate_limits.sql
-          for migration in 0033_personal_sweep 0034_rate_limit_prune 0035_admin_sessions 0036_csp_reports 0037_native_owner_sessions; do
+          for migration in 0033_personal_sweep 0034_rate_limit_prune 0035_admin_sessions 0036_csp_reports; do
             npx wrangler@4.173.0 d1 execute paynex-db --local --file="./migrations/${migration}.sql"
             # Every production migration must be additive: a second application is a no-op.
             npx wrangler@4.173.0 d1 execute paynex-db --local --file="./migrations/${migration}.sql"
           done
-          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders','admin_sessions','csp_reports','native_owner_sessions','native_owner_google_nonces') ORDER BY name" --json | tee /tmp/paynex-migration-tables.json
-          for table in personal_sweep_runs personal_sweep_reminders admin_sessions csp_reports native_owner_sessions native_owner_google_nonces; do
+          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('personal_sweep_runs','personal_sweep_reminders','admin_sessions','csp_reports') ORDER BY name" --json | tee /tmp/paynex-migration-tables.json
+          for table in personal_sweep_runs personal_sweep_reminders admin_sessions csp_reports; do
             grep -q "\"${table}\"" /tmp/paynex-migration-tables.json || { echo "::error::missing table ${table}"; exit 1; }
           done
-          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_rate_limits_window_started_at','idx_admin_sessions_nonce','idx_admin_sessions_active','idx_personal_sweep_runs_merchant','idx_personal_sweep_reminders_open','idx_csp_reports_received_at','idx_csp_reports_directive','idx_native_owner_sessions_active','idx_native_owner_sessions_owner','idx_native_owner_google_nonces_expiry') ORDER BY name" --json | tee /tmp/paynex-migration-indexes.json
-          for index in idx_rate_limits_window_started_at idx_admin_sessions_nonce idx_admin_sessions_active idx_personal_sweep_runs_merchant idx_personal_sweep_reminders_open idx_csp_reports_received_at idx_csp_reports_directive idx_native_owner_sessions_active idx_native_owner_sessions_owner idx_native_owner_google_nonces_expiry; do
+          npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_rate_limits_window_started_at','idx_admin_sessions_nonce','idx_admin_sessions_active','idx_personal_sweep_runs_merchant','idx_personal_sweep_reminders_open','idx_csp_reports_received_at','idx_csp_reports_directive') ORDER BY name" --json | tee /tmp/paynex-migration-indexes.json
+          for index in idx_rate_limits_window_started_at idx_admin_sessions_nonce idx_admin_sessions_active idx_personal_sweep_runs_merchant idx_personal_sweep_reminders_open idx_csp_reports_received_at idx_csp_reports_directive; do
             grep -q "\"${index}\"" /tmp/paynex-migration-indexes.json || { echo "::error::missing index ${index}"; exit 1; }
           done
           npx wrangler@4.173.0 d1 execute paynex-db --local --command "SELECT name FROM pragma_table_info('admin_sessions')" --json | tee /tmp/paynex-admin-sessions-columns.json
@@ -94,7 +93,7 @@ jobs:
           for column in effective_directive blocked_origin document_path sample_sha256; do
             grep -q "\"${column}\"" /tmp/paynex-csp-reports-columns.json || { echo "::error::csp_reports missing ${column}"; exit 1; }
           done
-          echo "Local D1 validation passed for migrations 0033-0037 (applied twice, schema asserted)."
+          echo "Local D1 validation passed for migrations 0033-0036 (applied twice, schema asserted)."
       - name: Run worker tests
         run: npm test
 
@@ -106,26 +105,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Install Android 16 SDK packages
+      - name: Install Android SDK packages
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-      - name: Set up Gradle with dependency cache
-        uses: gradle/actions/setup-gradle@v4
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - name: Build LocalProof debug APK
+        uses: gradle/gradle-build-action@v3
         with:
-          gradle-version: "8.11.1"
-      - name: Build LocalProof debug APK (retry transient repository throttling)
-        working-directory: android
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            if gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug; then exit 0; fi
-            if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying after possible Maven Central throttling."; sleep $((attempt * 30)); fi
-          done
-          exit 1
+          gradle-version: "8.9"
+          build-root-directory: android
+          arguments: --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

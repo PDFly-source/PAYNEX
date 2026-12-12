@@ -75,3 +75,6 @@ At the latest audit:
 - PR #70 had no workflow runs attached to its head at this check.
 
 These are parent PR #31 checks, not PR #70 checks. Physical device QA and real Google sign-in remain pending.
+
+
+CI trigger: PR #70 received a documentation-only refresh to create a new pull_request event after its base-branch workflow filters were corrected. This is intended to start the PR #70 Android and Worker checks; verify actual run records before treating them as started or passed.

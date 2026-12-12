@@ -49,7 +49,27 @@ class MainActivity : androidx.activity.ComponentActivity() {
    if(!subtitle.isNullOrBlank()){val sub=txt(subtitle,12f,muted);sub.setPadding(0,d(5),0,d(12));box.addView(sub)}
    val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=d(14);root.addView(box,lp);return box
   }
-  fun field(parent:LinearLayout,view:EditText){view.background=rounded(Color.rgb(9,20,37),Color.rgb(54,72,96));view.setPadding(d(14),d(14),d(14),d(14));view.textSize=14f;val lp=LinearLayout.LayoutParams(-1,d(54));lp.bottomMargin=d(10);parent.addView(view,lp)}
+  fun field(parent:LinearLayout,view:EditText){
+   view.setPadding(d(14),d(14),d(14),d(14));view.textSize=14f
+   val lp=LinearLayout.LayoutParams(-1,d(54));lp.bottomMargin=d(10)
+   val secretField=(view.inputType and android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)!=0
+   if(!secretField){view.background=rounded(Color.rgb(9,20,37),Color.rgb(54,72,96));parent.addView(view,lp);return}
+   val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;background=rounded(Color.rgb(9,20,37),Color.rgb(54,72,96))}
+   view.background=null
+   row.addView(view,LinearLayout.LayoutParams(0,d(54),1f))
+   val toggle=txt("SHOW",11f,lime,true).apply{
+    setPadding(d(8),0,d(14),0);isClickable=true
+    setOnClickListener{
+     val revealed=(view.inputType and android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)!=0
+     view.inputType=if(revealed) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    else android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+     view.setSelection(view.text.length)
+     text=if(revealed) "SHOW" else "HIDE"
+    }
+   }
+   row.addView(toggle)
+   parent.addView(row,lp)
+  }
   fun styledButton(label:String,parent:LinearLayout,run:()->Unit){val button=btn(label,run).apply{minHeight=d(54);textSize=14f;typeface=android.graphics.Typeface.DEFAULT_BOLD};val lp=LinearLayout.LayoutParams(-1,d(54));lp.bottomMargin=d(10);parent.addView(button,lp)}
   val brand=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(2),d(5),d(2),d(25))}
   brand.addView(txt("PAYNEX",34f,lime,true));brand.addView(txt("ALL-IN-ONE  /  OWNER CONTROL CENTER",10f,muted,true));root.addView(brand)
@@ -74,10 +94,27 @@ class MainActivity : androidx.activity.ComponentActivity() {
   root.addView(txt("PAYNEX  •  PRIVATE BY DESIGN",10f,muted,true).apply{gravity=Gravity.CENTER})
   scroll.addView(root);setContentView(scroll)
   val configBase=base.text.toString().trim().ifBlank{defaultBase}
+  thread{try{
+   val config=PaynexApi.publicRequest(configBase,"/api/config")
+   val nativeAuth=config.optJSONObject("native_auth")
+   googleClientId=config.optString("native_google_client_id","")
+   val enabled=nativeAuth?.optBoolean("google_enabled",false)?:false
+   val source=nativeAuth?.optString("google_client_source","missing")?:"missing"
+   runOnUiThread{
+    google.isEnabled=enabled&&googleClientId.isNotBlank()
+    googleStatus.text=when{
+     nativeAuth==null->"This Worker build does not expose native Google sign-in yet. Admin Key sign-in works now."
+     source=="missing"->"Worker has no Google client ID configured."
+     !enabled->"Worker has a Google client ID but no Owner email (ADMIN_EMAIL) configured."
+     else->"Google sign-in is configured on this Worker."
+    }
+    googleStatus.setTextColor(if(google.isEnabled)lime else muted)
+   }
+  }catch(e:Exception){runOnUiThread{google.isEnabled=false;googleStatus.text="Could not reach Worker configuration. Check the HTTPS endpoint and network.";googleStatus.setTextColor(muted)}}}
   thread{try{val config=PaynexApi.publicRequest(configBase,"/api/config");googleClientId=config.optString("native_google_client_id","");val enabled=config.optJSONObject("native_auth")?.optBoolean("google_enabled",googleClientId.isNotBlank())?:googleClientId.isNotBlank();runOnUiThread{google.isEnabled=enabled&&googleClientId.isNotBlank();googleStatus.text=if(google.isEnabled)"Google sign-in is configured on this Worker." else "Google sign-in needs Worker client ID + Owner email configuration.";googleStatus.setTextColor(if(google.isEnabled)lime else muted)}}catch(e:Exception){runOnUiThread{google.isEnabled=false;googleStatus.text="Could not reach Worker configuration. Check the HTTPS endpoint and network."}}}
  }
  private fun nativeGoogleSignIn(){
-  if(googleClientId.isBlank()){toast("Native Google Auth is not configured");return}
+  if(googleClientId.isBlank()){toast("Google sign-in is not available on this Worker build. Use Admin Key sign-in.");return}
   lifecycleScope.launch{
    try{
     val worker=base.text.toString().trim().ifBlank{defaultBase}

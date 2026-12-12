@@ -256,6 +256,8 @@ jobs:
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_rate_limits_window_started_at'" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_sessions'" --json > /tmp/native_owner_sessions.json
           grep -q '"native_owner_sessions"' /tmp/native_owner_sessions.json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('merchant_customers,merchant_discounts,support_tickets,support_messages,merchant_branding,merchant_integrations,upi_mandates,loyalty_accounts,loyalty_points_ledger') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_customers_merchant,idx_discounts_merchant,idx_tickets_merchant,idx_messages_ticket,idx_integrations_merchant,idx_loyalty_ledger_merchant') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_google_nonces'" --json > /tmp/native_owner_google_nonces.json
           grep -q '"native_owner_google_nonces"' /tmp/native_owner_google_nonces.json
         env:

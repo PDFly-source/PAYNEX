@@ -1,0 +1,99 @@
+# Post-release QA and hardening, 12 December 2026
+
+**Production release:** `a8dd0ec026aa48f727c036db35d166afd5851099`
+**Worker version:** `3a89cd1d-6aa3-47b1-ab15-7f0883d28e62`
+**Release run:** https://github.com/PDFly-source/PAYNEX/actions/runs/49004243343 (workflow_dispatch, success)
+**Branch under test:** `feat/post-release-qa`
+
+## 1. Schema verification coverage
+
+The release workflow now verifies every object created by migration `0038` before it rolls
+the Worker: `merchant_customers`, `merchant_discounts`, `support_tickets`,
+`support_messages`, `merchant_branding`, `merchant_integrations`, `upi_mandates`,
+`loyalty_accounts`, `loyalty_points_ledger` and the six supporting indexes.
+`scripts/check-migrations.mjs` fails CI if any of those 15 objects loses its executable
+read-only query, taking the enforced list from 7 to 22 objects.
+
+## 2. Production schema, read-only verification
+
+Queried through the Cloudflare D1 API with a `SELECT` on `sqlite_master` only, no writes:
+
+| Database | 0038 objects present |
+| --- | --- |
+| `paynex-db` (production) | 15 of 15 |
+| `paynex-v2-staging` | 15 of 15 |
+
+## 3. Backup integrity and restore procedure
+
+Artifact `16609523393` from the release run: 20,499-byte zip, 100,304-byte SQL dump,
+sha256 `e7fdfa98…`, 73 tables, 66 indexes, 124 inserts, `PRAGMA defer_foreign_keys` header.
+
+Restore test procedure (run only in a scratch database, never over production):
+
+1. Download the artifact and unzip it: `unzip paynex-production-d1-backup-<run>.zip`.
+2. Create a scratch database: `wrangler d1 create paynex-restore-test`.
+3. Apply the dump: `wrangler d1 execute paynex-restore-test --remote --file=paynex-db-before-release.sql`.
+4. Apply every migration from the release path in order, `0009` to `0038`.
+5. Verify: table count equals the dump plus the migration objects, and
+   `SELECT COUNT(*) FROM merchants` matches the dump.
+6. Drop the scratch database. Never restore into `paynex-db` without a separate owner
+   approval and a fresh export of the current state.
+
+## 4. Google OAuth redirect registration
+
+Checked against Google, not assumed. The authorize endpoint accepted
+`https://paynex-api.sbn50088.workers.dev/api/auth/callback/google` and
+`https://paynex-api-v2-staging.sbn50088.workers.dev/api/auth/callback/google` with the
+configured client id: no `redirect_uri_mismatch` for either. Public config reports
+`auth.google=true` and `native_auth.google_client_source=shared_google_web_client_id`.
+
+## 5. Authenticated staging tests
+
+Admin secret-key session on `paynex-api-v2-staging`:
+
+| Test | Result |
+| --- | --- |
+| Admin key login | 200, session cookie issued |
+| Premium summary | 200 with customer, product, discount, ticket, dispute and webhook counts |
+| Ticket create | 201 |
+| Ticket reply | 201 |
+| Thread detail | 200, two messages in order |
+| Merchant filter | 200, one row, all rows match the requested merchant |
+| Cross-merchant isolation | 200, zero rows for a foreign merchant id |
+| Bulk status change (2 tickets) | 200 twice, both `resolved` |
+| Merchant API key against admin premium | 401 |
+| Dispute list | 200 |
+| Dispute detail and evidence on unknown id | 404 `Dispute not found` |
+| Audit rows | `premium.support.ticket_opened` x3, `premium.support.ticket_status_changed` x2, `premium.support.message_added` x1 |
+
+QA data was removed afterwards: zero tickets remain with a `QA ` subject.
+
+**Not executed:** the dispute evidence happy path. `payment_disputes.transaction_id` is
+`NOT NULL` with a foreign key, staging holds no transactions, and creating one would write
+payment data, which is prohibited. The owner can run it with a real dispute id, or a
+dedicated fixture may be approved for a future staging seed.
+
+## 6. Production smoke tests
+
+Admin secret-key session on `paynex-api.sbn50088.workers.dev`: login 200, premium summary
+200, tickets 200, disputes 200, merchants 200, admin health 200, merchant API key against
+admin premium 401. No production writes were performed.
+
+## 7. Payment safety, from live public config
+
+`trusted_live_bank_feed=false`, `customer_screenshot_as_proof=false`,
+`customer_entered_utr_as_proof=false`, `automatic_paid_without_trusted_evidence=false`,
+Phase C `locked`, and the funds policy states customer funds flow directly to the merchant
+relationship with no custody or pooling by PAYNEX.
+
+## 8. Worker logs
+
+No error inspection was performed: the available Cloudflare token is not scoped to the
+Workers observability query API for this account. Health, endpoint and audit evidence stand
+in place of log review.
+
+## 9. Saved views
+
+Saved views are explicitly labelled as stored in this browser, in the toolbar control, the
+option label and the naming prompt. Account-level persistence would need a new migration
+and is deliberately deferred.

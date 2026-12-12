@@ -58,7 +58,7 @@ jobs:
           curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/paynex-api/secrets" \
             > /tmp/paynex-production-secrets.json
-          for secret in BETTER_AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAIL WEBHOOK_ENCRYPTION_KEY; do
+          for secret in BETTER_AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAIL ADMIN_ACCESS_KEY NATIVE_GOOGLE_CLIENT_ID NATIVE_GOOGLE_ANDROID_CLIENT_ID WEBHOOK_ENCRYPTION_KEY; do
             if ! jq -e --arg name "$secret" '.result[]? | select(.name == $name)' /tmp/paynex-production-secrets.json >/dev/null; then
               echo "::error::Missing required production Worker secret: $secret"
               exit 1

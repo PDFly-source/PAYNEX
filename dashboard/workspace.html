@@ -144,6 +144,10 @@ td.wrap{white-space:normal;max-width:340px}
 .fld textarea{resize:vertical;min-height:70px}
 .fld .hint{display:block;margin-top:4px;font-size:10px;color:#7d8fa8;text-transform:none;letter-spacing:0;font-weight:500}
 .sheet-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.thread{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto;margin:10px 0}
+.bubble{padding:9px 11px;border-radius:12px;border:1px solid var(--line);background:#0c1526;font-size:12.5px;line-height:1.5}
+.bubble.owner{border-color:#b9f47755;background:#b9f4770f}
+.bubble .meta{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:#7d8fa8;margin-bottom:4px}
 .crud-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .modal{position:fixed;left:50%;top:12vh;transform:translateX(-50%);width:min(640px,calc(100vw - 32px));max-height:70vh;overflow:auto;background:#101e34;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);z-index:41;padding:8px}
 .modal h3{margin:10px 12px 8px;font-size:14px}
@@ -214,6 +218,9 @@ td.wrap{white-space:normal;max-width:340px}
       <button class="btn btn-sm menu-btn" id="menuBtn" aria-label="Open navigation" aria-expanded="false">☰</button>
       <div class="crumb"><span id="crumbCat">Owner</span> <span aria-hidden="true">/</span> <b id="crumbTitle">Overview</b></div>
       <div class="top-actions">
+        <label class="quick" for="merchantPick"><span aria-hidden="true">◎</span>
+          <select id="merchantPick" aria-label="Merchant context"><option value="">All merchants</option></select>
+        </label>
         <label class="quick" for="quickSwitch"><span aria-hidden="true">⚡</span>
           <select id="quickSwitch" aria-label="Quick switch module"><option value="">Quick switch…</option></select>
         </label>
@@ -299,7 +306,7 @@ td.wrap{white-space:normal;max-width:340px}
     ["device-security","Device & Security Controls","▣","Security","Devices, keys and access posture.","merchants"],
     ["activity-history","Activity & Audit History","◷","Security","Chronological platform activity.","table","/api/admin/audit"],
     ["risk-fraud-rules","Risk & Fraud Rules","⚠","Security","Open risk flags and rule outcomes.","table","/api/admin/risk-flags"],
-    ["reports","Reports","▥","Insights","Operational and financial reporting.","composite","reports"],
+    ["reports","Reports","▥","Insights","Operational and financial reporting.","chart","reports"],
     ["data-export","Data Export","⤓","Insights","Export the data you can already read.","composite","export"],
     ["settings","Settings","⚙","Platform","Workspace preferences and safety gates.","kv","/api/admin/commercial-settings"],
     ["notifications","Notifications","🔔","Platform","Platform alerts and delivery state.","activity"],
@@ -1137,6 +1144,7 @@ td.wrap{white-space:normal;max-width:340px}
       note: "Discounts are catalog metadata. Redemption is applied by merchant checkout, not by this console."
     },
     "issues-support": {
+      thread: true,
       list: "/api/admin/premium/support/tickets", rowsKey: "tickets",
       columns: ["subject", "priority", "status", "channel", "message_count", "created_at"],
       create: { path: "/api/admin/premium/support/tickets", label: "Open ticket", fields: [
@@ -1153,6 +1161,7 @@ td.wrap{white-space:normal;max-width:340px}
       note: "Support threads are owner-visible records. Nothing here messages a customer automatically."
     },
     "support-inbox": {
+      thread: true,
       list: "/api/admin/premium/support/tickets", rowsKey: "tickets",
       columns: ["subject", "priority", "status", "channel", "message_count", "updated_at"],
       create: { path: "/api/admin/premium/support/tickets", label: "New conversation", fields: [
@@ -1168,6 +1177,7 @@ td.wrap{white-space:normal;max-width:340px}
       note: "Inbound channels are recorded when a merchant or owner adds a message. No external mail is sent from this console."
     },
     "disputes-evidence": {
+      evidence: true,
       list: "/api/admin/premium/disputes", rowsKey: "disputes",
       columns: ["transaction_id", "reason_code", "status", "response_due_at", "created_at"],
       rowForm: { label: "Add evidence", fields: [
@@ -1252,6 +1262,15 @@ td.wrap{white-space:normal;max-width:340px}
     if (!sheet) return;
     sheet.hidden = true;
     if ($("palette").hidden && $("shortcuts").hidden) $("scrim").hidden = true;
+  }
+
+  function openSheetShell(title) {
+    $("sheetTitle").textContent = title;
+    $("sheetBody").textContent = "";
+    $("sheet").hidden = false;
+    $("scrim").hidden = false;
+    var first = $("sheet").querySelector("textarea,input,select,button");
+    if (first) first.focus();
   }
 
   function openSheet(title, fields, submitLabel, onSubmit, prefill) {
@@ -1418,7 +1437,7 @@ td.wrap{white-space:normal;max-width:340px}
     var table = el("table", "table");
     var thead = el("thead"), tr = el("tr");
     cols.forEach(function (c) { tr.appendChild(el("th", null, c.replace(/_/g, " "))); });
-    if (cfg.actions || cfg.rowForm || cfg.typedConfirm) tr.appendChild(el("th", null, "actions"));
+    if (cfg.actions || cfg.rowForm || cfg.typedConfirm || cfg.thread || cfg.evidence) tr.appendChild(el("th", null, "actions"));
     thead.appendChild(tr); table.appendChild(thead);
     var tbody = el("tbody");
     function paint(list) {
@@ -1433,7 +1452,7 @@ td.wrap{white-space:normal;max-width:340px}
           if (c === "status" || c === "enabled") td.className = "mono";
           r.appendChild(td);
         });
-        if (cfg.actions || cfg.rowForm || cfg.typedConfirm) {
+        if (cfg.actions || cfg.rowForm || cfg.typedConfirm || cfg.thread || cfg.evidence) {
           var td = el("td", "actions");
           (cfg.actions || []).forEach(function (a) {
             td.appendChild(btn(a.label, "btn-sm", async function () {
@@ -1444,6 +1463,12 @@ td.wrap{white-space:normal;max-width:340px}
               } catch (e) { toast(e.message, "danger"); }
             }));
           });
+          if (cfg.thread) {
+            td.appendChild(btn("Thread", "btn-sm", function () { threadSheet(row); }));
+          }
+          if (cfg.evidence) {
+            td.appendChild(btn("Evidence", "btn-sm", function () { evidenceSheet(row); }));
+          }
           if (cfg.rowForm) {
             td.appendChild(btn(cfg.rowForm.label, "btn-sm", function () {
               openSheet(cfg.rowForm.label, cfg.rowForm.fields, "Submit", async function (payload) {
@@ -1475,6 +1500,268 @@ td.wrap{white-space:normal;max-width:340px}
     host.appendChild(wrap);
   }
 
+  async function loadMerchants() {
+    var sel = $("merchantPick");
+    if (!sel) return;
+    var seen = {}, list = [];
+    for (var i = 0; i < ["active", "pending", "suspended"].length; i++) {
+      var status = ["active", "pending", "suspended"][i];
+      try {
+        var data = await api("/api/admin/merchants?status=" + status);
+        (data.merchants || []).forEach(function (m) {
+          if (seen[m.id]) return;
+          seen[m.id] = 1;
+          list.push(m);
+        });
+      } catch (e) { /* a status with no rows is not an error */ }
+    }
+    sel.textContent = "";
+    var all = el("option", null, "All merchants (" + list.length + ")");
+    all.value = "";
+    sel.appendChild(all);
+    list.forEach(function (m) {
+      var op = el("option", null, m.business_name + " \u00b7 " + m.status);
+      op.value = m.id;
+      sel.appendChild(op);
+    });
+    sel.value = state.crudMerchant || "";
+    sel.onchange = function () {
+      state.crudMerchant = sel.value;
+      LS.set("crudMerchant", sel.value);
+      if (state.current && state.current.kind === "crud") render(state.current);
+      else toast(sel.value ? "Merchant context set for this console" : "Merchant context cleared", "ok");
+    };
+  }
+
+  function threadSheet(row) {
+    var host = $("sheetBody");
+    host.textContent = "";
+    var loading = el("div", "sub", "Loading thread\u2026");
+    host.appendChild(loading);
+    openSheetShell("Ticket thread");
+    api("/api/admin/premium/support/tickets/" + row.id).then(function (data) {
+      host.textContent = "";
+      var meta = el("div", "notice");
+      var mb = el("div");
+      mb.appendChild(el("div", "t", (data.ticket && data.ticket.subject) || row.subject || "Ticket"));
+      mb.appendChild(el("div", null, "Priority " + ((data.ticket && data.ticket.priority) || "\u2014") + " \u00b7 status " + ((data.ticket && data.ticket.status) || "\u2014")));
+      meta.appendChild(el("div", null, "\u2709"));
+      meta.appendChild(mb);
+      host.appendChild(meta);
+      var list = el("div", "thread");
+      (data.messages || []).forEach(function (msg) {
+        var bubble = el("div", "bubble " + (msg.author_role === "owner" ? "owner" : "customer"));
+        bubble.appendChild(el("div", "meta", (msg.author_role || "customer") + " \u00b7 " + (msg.created_at || "")));
+        bubble.appendChild(el("div", null, msg.body || ""));
+        list.appendChild(bubble);
+      });
+      if (!(data.messages || []).length) list.appendChild(el("div", "sub", "No messages yet."));
+      host.appendChild(list);
+      var form = el("form", "sheet-form");
+      var label = el("label", "fld");
+      label.appendChild(el("span", null, "Reply as owner"));
+      var area = el("textarea");
+      area.rows = 3;
+      area.placeholder = "Type a reply\u2026";
+      label.appendChild(area);
+      form.appendChild(label);
+      var row2 = el("div", "sheet-actions");
+      var send = el("button", "btn", "Send reply");
+      send.type = "submit";
+      row2.appendChild(send);
+      form.appendChild(row2);
+      form.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var text = area.value.trim();
+        if (text.length < 1) { toast("Write a reply first", "warn"); return; }
+        send.disabled = true;
+        try {
+          await api("/api/admin/premium/support/tickets/" + row.id + "/messages", {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text })
+          });
+          toast("Reply sent and audited", "ok");
+          threadSheet(row);
+        } catch (e) { toast(e.message, "danger"); send.disabled = false; }
+      });
+      host.appendChild(form);
+    }).catch(function (e) {
+      host.textContent = "";
+      host.appendChild(errorPanel(e, function () { threadSheet(row); }));
+    });
+  }
+
+  function evidenceSheet(row) {
+    var host = $("sheetBody");
+    host.textContent = "";
+    host.appendChild(el("div", "sub", "Loading evidence\u2026"));
+    openSheetShell("Dispute evidence");
+    api("/api/admin/premium/disputes/" + row.id).then(function (data) {
+      host.textContent = "";
+      var meta = el("div", "notice");
+      var mb = el("div");
+      mb.appendChild(el("div", "t", "Dispute " + String(row.id).slice(0, 8)));
+      mb.appendChild(el("div", null, "Status " + ((data.dispute && data.dispute.status) || "\u2014") + " \u00b7 payment state unchanged by evidence"));
+      meta.appendChild(el("div", null, "\u2696"));
+      meta.appendChild(mb);
+      host.appendChild(meta);
+      var list = el("div", "thread");
+      (data.evidence || []).slice().reverse().forEach(function (item) {
+        var bubble = el("div", "bubble owner");
+        bubble.appendChild(el("div", "meta", (item.submitted_by || "owner") + " \u00b7 " + (item.submitted_at || "")));
+        bubble.appendChild(el("div", null, item.summary || ""));
+        if (item.reference) bubble.appendChild(el("div", "sub", "ref: " + item.reference));
+        list.appendChild(bubble);
+      });
+      if (!(data.evidence || []).length) list.appendChild(el("div", "sub", "No evidence recorded yet."));
+      host.appendChild(list);
+      var form = el("form", "sheet-form");
+      var l1 = el("label", "fld");
+      l1.appendChild(el("span", null, "Evidence summary *"));
+      var summary = el("textarea");
+      summary.rows = 3;
+      l1.appendChild(summary);
+      form.appendChild(l1);
+      var l2 = el("label", "fld");
+      l2.appendChild(el("span", null, "Reference"));
+      var ref = el("input");
+      ref.type = "text";
+      ref.placeholder = "UTR, ticket or document reference";
+      l2.appendChild(ref);
+      form.appendChild(l2);
+      var actions = el("div", "sheet-actions");
+      var submit = el("button", "btn", "Record evidence");
+      submit.type = "submit";
+      actions.appendChild(submit);
+      form.appendChild(actions);
+      form.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        if (summary.value.trim().length < 5) { toast("At least 5 characters", "warn"); return; }
+        submit.disabled = true;
+        try {
+          await api("/api/admin/premium/disputes/" + row.id + "/evidence", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ summary: summary.value.trim(), reference: ref.value.trim() || undefined })
+          });
+          toast("Evidence recorded and audited", "ok");
+          evidenceSheet(row);
+        } catch (e) { toast(e.message, "danger"); submit.disabled = false; }
+      });
+      host.appendChild(form);
+    }).catch(function (e) {
+      host.textContent = "";
+      host.appendChild(errorPanel(e, function () { evidenceSheet(row); }));
+    });
+  }
+
+  async function renderChart(m, host) {
+    host.appendChild(skeleton(3));
+    var overview = null, recon = null, audit = null, err = null;
+    try {
+      overview = await api("/api/admin/overview");
+      recon = await api("/api/admin/reconciliation");
+      audit = await api("/api/admin/audit");
+    } catch (e) { err = e; }
+    host.textContent = "";
+    if (err) {
+      host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+      host.appendChild(errorPanel(err, function () { render(m); }));
+      return;
+    }
+    host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+
+    var counts = (overview && overview.counts) || {};
+    var series = [
+      { label: "Transactions", value: Number(counts.transactions_total || 0) },
+      { label: "Merchants", value: Number(counts.merchants_active || 0) + Number(counts.merchants_pending || 0) },
+      { label: "Recon open", value: Number(counts.reconciliation_open || 0) },
+      { label: "Risk flags", value: Number(counts.risk_flags_open || 0) },
+      { label: "Refunds", value: Number(counts.refunds_pending || 0) },
+      { label: "API keys", value: Number(counts.active_api_keys || 0) }
+    ];
+    var peak = Math.max.apply(null, series.map(function (d) { return d.value; }).concat([1]));
+    var card = el("div", "panel");
+    card.appendChild(el("div", "panel-title", "Platform volumes (live counts)"));
+    var svgNS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 520 200");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Bar chart of platform counts");
+    svg.style.width = "100%";
+    svg.style.height = "auto";
+    var bw = 520 / series.length;
+    series.forEach(function (d, i) {
+      var h = Math.max(4, Math.round((d.value / peak) * 140));
+      var rect = document.createElementNS(svgNS, "rect");
+      rect.setAttribute("x", String(Math.round(i * bw + bw * 0.22)));
+      rect.setAttribute("y", String(170 - h));
+      rect.setAttribute("width", String(Math.round(bw * 0.56)));
+      rect.setAttribute("height", String(h));
+      rect.setAttribute("rx", "5");
+      rect.setAttribute("fill", i === 0 ? "#b9f477" : "#6d9cff");
+      rect.setAttribute("opacity", i === 0 ? "1" : "0.75");
+      svg.appendChild(rect);
+      var val = document.createElementNS(svgNS, "text");
+      val.setAttribute("x", String(Math.round(i * bw + bw / 2)));
+      val.setAttribute("y", String(164 - h));
+      val.setAttribute("text-anchor", "middle");
+      val.setAttribute("fill", "#edf4ff");
+      val.setAttribute("font-size", "11");
+      val.textContent = String(d.value);
+      svg.appendChild(val);
+      var lab = document.createElementNS(svgNS, "text");
+      lab.setAttribute("x", String(Math.round(i * bw + bw / 2)));
+      lab.setAttribute("y", "188");
+      lab.setAttribute("text-anchor", "middle");
+      lab.setAttribute("fill", "#91a2ba");
+      lab.setAttribute("font-size", "10");
+      lab.textContent = d.label;
+      svg.appendChild(lab);
+    });
+    card.appendChild(svg);
+    host.appendChild(card);
+
+    var reconRows = (recon && (recon.cases || recon.reconciliation)) || rowsOf(recon);
+    var card2 = el("div", "panel");
+    card2.appendChild(el("div", "panel-title", "Reconciliation by reason"));
+    if (!reconRows || !reconRows.length) card2.appendChild(el("div", "sub", "No open reconciliation cases."));
+    else {
+      var wrap = el("div", "table-wrap"), table = el("table", "table"), thead = el("thead"), tr = el("tr");
+      ["reason_code", "status", "amount_minor", "created_at"].forEach(function (c) { tr.appendChild(el("th", null, c.replace(/_/g, " "))); });
+      thead.appendChild(tr); table.appendChild(thead);
+      var tb = el("tbody");
+      reconRows.slice(0, 8).forEach(function (r2) {
+        var row = el("tr");
+        ["reason_code", "status", "amount_minor", "created_at"].forEach(function (c) {
+          var v = r2[c];
+          row.appendChild(el("td", null, c === "amount_minor" && v != null ? "\u20b9" + (Number(v) / 100).toFixed(2) : String(v == null ? "\u2014" : v)));
+        });
+        tb.appendChild(row);
+      });
+      table.appendChild(tb); wrap.appendChild(table); card2.appendChild(wrap);
+    }
+    host.appendChild(card2);
+
+    var events = (audit && audit.events) || [];
+    var card3 = el("div", "panel");
+    card3.appendChild(el("div", "panel-title", "Latest audited activity (" + events.length + ")"));
+    events.slice(0, 6).forEach(function (e) {
+      var line = el("div", "row");
+      line.appendChild(el("div", "nm", e.action || "event"));
+      line.appendChild(el("div", "sub", (e.actor || "system") + " \u00b7 " + (e.created_at || "")));
+      card3.appendChild(line);
+    });
+    if (!events.length) card3.appendChild(el("div", "sub", "No audit events yet."));
+    host.appendChild(card3);
+
+    var policy = el("div", "notice");
+    var pb = el("div");
+    pb.appendChild(el("div", "t", "Reporting boundaries"));
+    pb.appendChild(el("div", null, "These are PAYNEX ledger and platform counts, not bank balances. Nothing here is a bank verification: a payment stays pending until an authorised provider confirmation exists."));
+    policy.appendChild(el("div", null, "\u26a0"));
+    policy.appendChild(pb);
+    host.appendChild(policy);
+  }
+
   async function render(m) {
     state.current = m;
     if (state.recents[0] !== m.id) {
@@ -1494,6 +1781,7 @@ td.wrap{white-space:normal;max-width:340px}
       if (m.kind === "table") return await renderTable(m, host);
       if (m.kind === "crud") return await renderCrud(m, host);
       if (m.kind === "composite") return await renderComposite(m, host);
+      if (m.kind === "chart") return await renderChart(m, host);
       if (m.kind === "kv") return await renderKv(m, host);
       if (m.kind === "activity") return await renderActivity(m, host);
       if (m.kind === "external") return renderExternal(m, host);
@@ -1508,7 +1796,7 @@ td.wrap{white-space:normal;max-width:340px}
   // ---------------------------------------------------------------- overlays
   function openDrawer() { document.body.classList.add("drawer-open"); $("scrim").hidden = false; $("menuBtn").setAttribute("aria-expanded", "true"); }
   function closeDrawer() { document.body.classList.remove("drawer-open"); if ($("palette").hidden && $("shortcuts").hidden) $("scrim").hidden = true; $("menuBtn").setAttribute("aria-expanded", "false"); }
-  function closeOverlays() { $("palette").hidden = true; $("shortcuts").hidden = true; $("scrim").hidden = true; closeDrawer(); }
+  function closeOverlays() { $("palette").hidden = true; $("shortcuts").hidden = true; $("sheet").hidden = true; $("scrim").hidden = true; closeDrawer(); }
 
   var paletteIndex = 0, paletteItems = [];
   function paintPalette(q) {
@@ -1555,6 +1843,7 @@ td.wrap{white-space:normal;max-width:340px}
     $("sessionLabel").textContent = (d && d.auth_method ? d.auth_method.replace(/_/g, " ") : "admin") + " session";
     if (!location.hash) history.replaceState(null, "", "#/overview");
     route();
+    loadMerchants().catch(function () { /* selector stays at "All merchants" */ });
   }
   $("lockForm").addEventListener("submit", async function (ev) {
     ev.preventDefault();

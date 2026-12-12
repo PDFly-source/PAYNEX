@@ -176,6 +176,31 @@ test("UPI mandate creation is refused while no provider adapter is configured", 
   assert.equal(db.log.filter((e) => e.sql.includes("INSERT INTO upi_mandates")).length, 0);
 });
 
+test("ticket replies accept both the message and body field names", async () => {
+  const db = createDb({ "FROM support_tickets WHERE id": { id: "t1", merchant_id: merchantId, status: "open" } });
+  const cookie = await sessionCookie(db);
+  const res = await call(db, "/api/admin/premium/support/tickets/11111111-2222-3333-4444-555555555555/messages", {
+    method: "POST", cookie, body: { body: "reply through the alias" }
+  });
+  assert.equal(res.status, 201);
+  const inserted = db.log.filter((entry) => entry.sql.includes("INSERT INTO support_messages"));
+  assert.equal(inserted.length, 1);
+  assert.ok(JSON.stringify(inserted[0].args).includes("reply through the alias"));
+});
+
+test("dispute detail exposes the evidence history without touching payment state", async () => {
+  const evidence = JSON.stringify({ entries: [{ summary: "first", reference: null, submitted_by: "admin", submitted_at: "2026-12-12T00:00:00Z" }] });
+  const db = createDb({ "FROM payment_disputes WHERE id": { id: disputeId, merchant_id: merchantId, status: "submitted", evidence_json: evidence } });
+  const cookie = await sessionCookie(db);
+  const res = await call(db, "/api/admin/premium/disputes/" + disputeId, { cookie });
+  assert.equal(res.status, 200);
+  const payload = await res.json();
+  assert.equal(payload.evidence.length, 1);
+  assert.equal(payload.evidence[0].summary, "first");
+  assert.equal(payload.payment_state_unchanged, true);
+  assert.equal(writes(db).length, 0, "reading a dispute must not write");
+});
+
 test("a refused mandate creation is still audited for the security trail", async () => {
   const db = createDb();
   const cookie = await sessionCookie(db);

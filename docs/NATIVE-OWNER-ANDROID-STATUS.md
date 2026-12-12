@@ -81,3 +81,16 @@ The additional premium modules are scoped in PR #31 and remain planned, not comp
 - [ ] Owner acceptance and separate signed-release approval.
 
 **Current verdict:** source consolidation is now build-verified by GitHub Actions and a single debug APK artifact exists. It is not yet physical-device verified or release-ready. Native Owner authentication and the premium application experience remain incomplete. Keep PR #31 draft; do not merge, deploy to production, or distribute as a production release until the remaining gates pass.
+
+
+## 2026-12-12 continuation — native owner auth and CI hardening
+
+- Added/extended the native Owner session API with Admin Key exchange, Google ID-token verification, one-time nonce challenges, hashed refresh-token rotation, logout revocation, and session audit writes.
+- Native Android uses Credential Manager, requests a server nonce before building the Google credential option, stores the refresh token in the Owner session store, and refreshes short-lived access tokens before Owner API requests.
+- Rate-limit classification covers Admin Key, Google nonce/login, refresh, and Owner session routes separately.
+- Migration 0037 creates native Owner sessions and Google nonce storage. Worker tests and local migration CI include these objects.
+- Production deploy workflow now verifies native_owner_google_nonces with a read-only D1 query before Worker rollout; staging workflow now also verifies the nonce table.
+- Android unified debug build previously passed as run 48858222228 and published paynex-all-in-one-debug-apk-api36. A later Android build was still in progress at the last status check.
+- Worker CI previously failed because the production schema gate omitted the executable nonce-table verification. That gap has been patched; a fresh green Worker CI run is still required.
+- Google sign-in is not production-ready until the Android and Web OAuth client IDs are configured in Worker secrets/vars, package/SHA-1 credentials are registered in Google Cloud, and a real device sign-in is verified.
+- No PR merge, production deployment, or release signing was performed.

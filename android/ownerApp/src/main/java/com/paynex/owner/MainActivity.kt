@@ -40,54 +40,109 @@ class MainActivity : androidx.activity.ComponentActivity() {
  private fun btn(s:String,run:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setTextColor(bg);backgroundTintList=android.content.res.ColorStateList.valueOf(lime);setOnClickListener{run()}}
  private fun input(h:String,v:String="",secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);setSingleLine(true);setTextColor(fg);setHintTextColor(muted);setPadding(d(13),d(12),d(13),d(12));if(secret)inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
  private fun login(){
-  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(24),d(30),d(24),d(24));setBackgroundColor(bg)}
-  root.addView(txt("PAYNEX",32f,lime,true))
-  root.addView(txt("ALL-IN-ONE • OWNER CONTROL CENTER",11f,muted,true))
-  root.addView(Space(this).apply{minimumHeight=d(24)})
-  root.addView(txt("Secure Owner sign-in",24f,fg,true))
-  root.addView(txt("Choose native Google Auth or Admin Key Auth. Merchant API keys are separate and cannot unlock Owner or Admin controls.",13f,muted))
-  base=input("PAYNEX Worker HTTPS URL",prefs.getString("base",defaultBase)!!)
-  val adminKey=input("PAYNEX Admin Key (64 hexadecimal characters)",secret=true)
-  root.addView(base)
-  root.addView(adminKey)
-  root.addView(btn("Sign in with Admin Key"){
-   val candidate=adminKey.text.toString().trim()
-   if(!candidate.matches(Regex("^[0-9a-fA-F]{64}$"))){toast("Enter the provisioned 64-character Admin Key");return@btn}
-   val worker=base.text.toString().trim()
-   OwnerCore.validateHttpsBase(worker)?.let{toast(it);return@btn}
-   thread{
-    try{
-     val result=PaynexApi.publicRequest(worker,"/api/native/owner/admin-key-login","POST",JSONObject().put("key",candidate))
-     runOnUiThread{adminKey.text.clear();prefs.edit().putString("base",worker).apply();acceptOwnerSession(result)}
-    }catch(e:Exception){runOnUiThread{adminKey.text.clear();toast(e.message?:"Admin Key sign-in failed")}}
-   }
-  })
-  val google=btn("Continue with Google"){nativeGoogleSignIn()}
-  google.isEnabled=false
-  root.addView(google)
-  val configBase=base.text.toString().trim().ifBlank{defaultBase}
-  thread{
-   try{
-    val config=PaynexApi.publicRequest(configBase,"/api/config")
-    googleClientId=config.optString("native_google_client_id","")
-    runOnUiThread{
-     google.isEnabled=googleClientId.isNotBlank()
-     if(!google.isEnabled)google.text="Google Auth not configured on Worker"
-    }
-   }catch(_:Exception){runOnUiThread{google.text="Google Auth configuration unavailable"}}
+  val cardBg=Color.rgb(17,28,52); val fieldBg=Color.rgb(10,18,35); val lineC=Color.rgb(38,52,78)
+  val okC=Color.rgb(91,227,154); val errC=Color.rgb(255,122,122); val inkC=Color.rgb(11,26,2)
+  val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false}
+  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(20),d(20),d(20),d(28));setBackgroundColor(bg)}
+  fun round(color:Int,radius:Int=d(18),stroke:Int=0)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=radius.toFloat();if(stroke!=0)setStroke(d(1),stroke)}
+  fun section(title:String,subtitle:String):LinearLayout{
+   val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(16),d(16),d(16),d(16));background=round(cardBg,d(20),lineC)}
+   box.addView(txt(title,11f,lime,true))
+   val sub=txt(subtitle,12f,muted);sub.setPadding(0,d(6),0,d(14));box.addView(sub)
+   val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=d(14);root.addView(box,lp);return box
   }
-  root.addView(Space(this).apply{minimumHeight=d(18)})
-  root.addView(txt("MERCHANT WORKSPACE",12f,lime,true))
-  root.addView(txt("Connect a merchant-scoped API key only for your merchant tools and LocalProof. It never grants global Owner access.",12f,muted))
+  fun field(parent:LinearLayout,view:EditText){
+   view.setPadding(d(14),0,d(14),0);view.textSize=14f;view.minHeight=d(52)
+   val lp=LinearLayout.LayoutParams(-1,d(52));lp.bottomMargin=d(10)
+   val secret=(view.inputType and android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)!=0
+   if(!secret){view.background=round(fieldBg,d(14),lineC);parent.addView(view,lp);return}
+   val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;background=round(fieldBg,d(14),lineC)}
+   view.background=null
+   row.addView(view,LinearLayout.LayoutParams(0,d(52),1f))
+   val toggle=txt("Show",11f,lime,true).apply{setPadding(d(8),0,d(14),0);isClickable=true;setOnClickListener{
+    val revealed=(view.inputType and android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)!=0
+    view.inputType=if(revealed) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+    view.setSelection(view.text.length);text=if(revealed)"Show" else "Hide"}}
+   row.addView(toggle);parent.addView(row,lp)
+  }
+  fun primary(label:String,parent:LinearLayout,run:()->Unit){
+   val b=Button(this).apply{text=label;isAllCaps=false;textSize=14f;setTextColor(inkC);typeface=android.graphics.Typeface.DEFAULT_BOLD;backgroundTintList=android.content.res.ColorStateList.valueOf(lime);minHeight=d(52)}
+   val lp=LinearLayout.LayoutParams(-1,d(52));lp.bottomMargin=d(9);parent.addView(b,lp);b.setOnClickListener{run()}
+  }
+  fun ghost(label:String,parent:LinearLayout,run:()->Unit){
+   val b=Button(this).apply{text=label;isAllCaps=false;textSize=14f;setTextColor(fg);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(14,24,44));minHeight=d(50)}
+   val lp=LinearLayout.LayoutParams(-1,d(50));lp.bottomMargin=d(8);parent.addView(b,lp);b.setOnClickListener{run()}
+  }
+  val brand=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(2),d(6),d(2),d(16))}
+  val word=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+  val mark=TextView(this).apply{text="P";textSize=17f;setTextColor(inkC);typeface=android.graphics.Typeface.DEFAULT_BOLD;gravity=Gravity.CENTER;background=round(lime,d(12))}
+  word.addView(mark,LinearLayout.LayoutParams(d(34),d(34)))
+  word.addView(txt("Paynex",26f,fg,true).apply{setPadding(d(10),0,0,0)})
+  brand.addView(word)
+  brand.addView(txt("Payments, simplified",12f,muted).apply{setPadding(d(2),d(5),0,0)})
+  root.addView(brand)
+  val statusRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(d(2),0,0,d(14))}
+  val dot=txt("●",10f,muted);statusRow.addView(dot)
+  val serverText=txt("Checking server…",11f,muted).apply{setPadding(d(6),0,0,0)}
+  statusRow.addView(serverText);root.addView(statusRow)
+  root.addView(txt("Welcome back.",24f,fg,true).apply{setPadding(d(2),0,0,d(4))})
+  root.addView(txt("Sign in as the platform owner or connect a merchant workspace.",13f,muted).apply{setPadding(d(2),0,0,d(16))})
+  val owner=section("OWNER","Admin key or Google. Merchant keys never unlock Owner controls.")
+  base=input("Worker HTTPS endpoint",prefs.getString("base",defaultBase)!!);field(owner,base)
+  val adminKey=input("Admin key",secret=true);field(owner,adminKey)
+  val remember=CheckBox(this).apply{text="Remember this device";textSize=12f;setTextColor(muted);isChecked=prefs.getBoolean("remember_device",true)}
+  owner.addView(remember)
+  primary("Unlock with Admin Key",owner){
+   val candidate=adminKey.text.toString().trim()
+   if(!candidate.matches(Regex("^[0-9a-fA-F]{64}$"))){toast("Enter the provisioned 64-character Admin Key");return@primary}
+   val worker=base.text.toString().trim().ifBlank{defaultBase}
+   OwnerCore.validateHttpsBase(worker)?.let{toast(it);return@primary}
+   thread{try{
+    val result=PaynexApi.publicRequest(worker,"/api/native/owner/admin-key-login","POST",JSONObject().put("key",candidate))
+    runOnUiThread{adminKey.text.clear();prefs.edit().putString("base",worker).putBoolean("remember_device",remember.isChecked).apply();acceptOwnerSession(result)}
+   }catch(e:Exception){
+    val msg=if(e is PaynexHttpException) OwnerCore.describeSignInError(e.statusCode,e.message?:"") else "Could not reach the Worker. Check the HTTPS endpoint and network."
+    runOnUiThread{adminKey.text.clear();toast(msg)}
+   }}
+  }
+  val google=Button(this).apply{text="Continue with Google";isAllCaps=false;textSize=14f;setTextColor(fg);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(14,24,44));minHeight=d(50);isEnabled=false;setOnClickListener{nativeGoogleSignIn()}}
+  val googleLp=LinearLayout.LayoutParams(-1,d(50));googleLp.bottomMargin=d(8);owner.addView(google,googleLp)
+  val googleStatus=txt("Checking Google sign-in configuration…",11f,muted);owner.addView(googleStatus)
+  val merchant=section("MERCHANT","Merchant-scoped access for collections, transactions and LocalProof.")
   key=input("Merchant API key",SecureStore.decrypt(prefs.getString("key_enc","")),true)
   upi=input("Receiving UPI ID",prefs.getString("upi_id","")!!)
-  root.addView(key);root.addView(upi)
-  root.addView(btn("Connect Merchant Workspace"){connect()})
-  root.addView(txt("Admin keys are never saved in the APK or local preferences. Session refresh credentials are encrypted using Android Keystore.",11f,muted))
-  setContentView(root)
+  field(merchant,key);field(merchant,upi)
+  primary("Connect merchant workspace",merchant){connect()}
+  val note=txt("Admin keys are never stored on this device. Refresh credentials are encrypted with the Android Keystore.",11f,muted)
+  note.setPadding(d(2),d(2),d(2),d(12));root.addView(note)
+  root.addView(txt("PAYNEX · v0.6.0 · Private by design",10f,muted,true).apply{gravity=Gravity.CENTER})
+  scroll.addView(root);setContentView(scroll)
+  val configBase=base.text.toString().trim().ifBlank{defaultBase}
+  thread{
+   var online=false
+   try{PaynexApi.publicRequest(configBase,"/health");online=true}catch(_:Exception){}
+   var hasNativeAuth=false; var clientId=""; var source="missing"; var enabled=false
+   try{
+    val cfg=PaynexApi.publicRequest(configBase,"/api/config")
+    val nativeAuth=cfg.optJSONObject("native_auth")
+    hasNativeAuth=nativeAuth!=null
+    clientId=cfg.optString("native_google_client_id","")
+    source=nativeAuth?.optString("google_client_source","missing")?:"missing"
+    enabled=nativeAuth?.optBoolean("google_enabled",false)?:false
+   }catch(_:Exception){}
+   googleClientId=clientId
+   val state=OwnerCore.googleAvailability(hasNativeAuth,source,enabled,clientId)
+   runOnUiThread{
+    dot.setTextColor(if(online)okC else errC)
+    serverText.text=if(online)"Server online" else "Server unreachable"
+    google.isEnabled=state==OwnerCore.GoogleAvailability.READY
+    googleStatus.text=OwnerCore.describeGoogleAvailability(state)
+    googleStatus.setTextColor(if(state==OwnerCore.GoogleAvailability.READY)okC else muted)
+   }
+  }
  }
  private fun nativeGoogleSignIn(){
-  if(googleClientId.isBlank()){toast("Native Google Auth is not configured");return}
+  if(googleClientId.isBlank()){toast("Google sign-in is not available on this Worker build. Use Admin Key sign-in.");return}
   lifecycleScope.launch{
    try{
     val worker=base.text.toString().trim().ifBlank{defaultBase}

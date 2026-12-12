@@ -135,4 +135,24 @@ class OwnerCoreTest {
         assertTrue(OwnerCore.describeApiError(422, "bad\namount").contains("422"))
         assertFalse(OwnerCore.describeApiError(422, "bad\namount").contains("\n"))
     }
+
+    @Test
+    fun signInErrorsNameTheRealCause() {
+        assertTrue(OwnerCore.describeSignInError(404, "{\"error\":\"Not found\"}").contains("not deployed"))
+        assertTrue(OwnerCore.describeSignInError(401, "Unauthorised").contains("not recognised"))
+        assertTrue(OwnerCore.describeSignInError(403, "Forbidden").contains("not authorised"))
+        assertTrue(OwnerCore.describeSignInError(429, "slow down").contains("Too many"))
+        assertTrue(OwnerCore.describeSignInError(503, "down").contains("unavailable"))
+        assertFalse(OwnerCore.describeSignInError(404, "Not found").contains("wrong key"))
+    }
+
+    @Test
+    fun googleAvailabilityTracksWorkerConfiguration() {
+        assertEquals(OwnerCore.GoogleAvailability.NOT_DEPLOYED, OwnerCore.googleAvailability(false, "missing", false, ""))
+        assertEquals(OwnerCore.GoogleAvailability.NO_CLIENT_ID, OwnerCore.googleAvailability(true, "missing", true, ""))
+        assertEquals(OwnerCore.GoogleAvailability.NO_OWNER_EMAIL, OwnerCore.googleAvailability(true, "native", false, "client.apps.googleusercontent.com"))
+        assertEquals(OwnerCore.GoogleAvailability.READY, OwnerCore.googleAvailability(true, "native", true, "client.apps.googleusercontent.com"))
+        assertTrue(OwnerCore.describeGoogleAvailability(OwnerCore.GoogleAvailability.NOT_DEPLOYED).contains("does not expose native sign-in"))
+        assertTrue(OwnerCore.describeGoogleAvailability(OwnerCore.GoogleAvailability.NO_OWNER_EMAIL).contains("ADMIN_EMAIL"))
+    }
 }

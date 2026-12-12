@@ -40,7 +40,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
  private fun btn(s:String,run:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setTextColor(bg);backgroundTintList=android.content.res.ColorStateList.valueOf(lime);setOnClickListener{run()}}
  private fun input(h:String,v:String="",secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);setSingleLine(true);setTextColor(fg);setHintTextColor(muted);setPadding(d(13),d(12),d(13),d(12));if(secret)inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
  private fun login(){
-  val scroll=ScrollView(this).apply{fillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false}
+  val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false}
   root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(22),d(22),d(22),d(30));setBackgroundColor(bg)}
   fun rounded(color:Int,stroke:Int=0)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=d(20).toFloat();if(stroke!=0)setStroke(d(1),stroke)}
   fun section(title:String,subtitle:String?=null):LinearLayout{

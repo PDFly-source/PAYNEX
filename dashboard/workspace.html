@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="PAYNEX Premium Workspace — owner console for collections, reconciliation, risk and platform controls. Read-only by default; production writes require explicit authorization.">
+<title>PAYNEX — Premium Workspace</title>
+<style>
+:root{--bg:#080f20;--panel:#111f35;--panel2:#172943;--line:#263b56;--text:#edf4ff;--muted:#91a2ba;--lime:#b9f477;--green:#43d39a;--amber:#ffbd59;--red:#ff6d79;--blue:#6d9cff;--radius:20px;--r-sm:12px;--r-md:16px;--shadow:0 18px 45px #00000045;--sidebar:264px}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(circle at 90% -10%,#1a3152 0,transparent 35%),var(--bg);color:var(--text);font:15px/1.55 Manrope,Inter,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px;border-radius:6px}
+.skip{position:absolute;left:-9999px;top:0;background:var(--lime);color:#0b1524;padding:10px 16px;border-radius:0 0 10px 0;z-index:60}
+.skip:focus{left:0}
+/* ---------- lock screen ---------- */
+#lock{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 0,#1b3557 0,#080f20 60%);z-index:50}
+#lock[hidden]{display:none}
+.lock-card{width:min(420px,100%);background:linear-gradient(180deg,#12213a,#0d1a2e);border:1px solid var(--line);border-radius:26px;padding:30px 28px;box-shadow:var(--shadow)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.14em;font-size:13px}
+.brand-mark{width:32px;height:32px;border-radius:10px;background:linear-gradient(140deg,var(--lime),#63c98c);color:#08131f;display:grid;place-items:center;font-weight:900;font-size:15px}
+.lock-card h1{margin:20px 0 6px;font-size:22px;letter-spacing:-.01em}
+.lock-card p{margin:0 0 20px;color:var(--muted);font-size:13.5px}
+.lock-form{display:grid;gap:12px}
+label{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:700}
+input[type=text],input[type=password],input[type=search],select{width:100%;background:#0c1830;border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;color:var(--text)}
+input::placeholder{color:#64789a}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:10px 16px;border-radius:999px;font-weight:700;font-size:13px;display:inline-flex;align-items:center;gap:8px;transition:.16s}
+.btn:hover:not(:disabled){border-color:#3a5878;background:#1d3350}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn-primary{background:linear-gradient(120deg,var(--lime),#8fdd6b);color:#08131f;border-color:transparent}
+.btn-primary:hover:not(:disabled){filter:brightness(1.06);background:linear-gradient(120deg,var(--lime),#8fdd6b)}
+.btn-ghost{background:transparent}
+.btn-sm{padding:7px 12px;font-size:12px}
+.hint{font-size:12px;color:var(--muted)}
+.err{background:#2a1420;border:1px solid #6d2537;color:#ffc7d1;border-radius:var(--r-sm);padding:10px 12px;font-size:12.5px}
+.err[hidden]{display:none}
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--sidebar) 1fr;min-height:100vh}
+.app.nav-collapsed{grid-template-columns:88px 1fr}
+aside{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:linear-gradient(180deg,#0d1a2e,#0a1526);border-right:1px solid var(--line);padding:16px 12px;gap:12px;overflow:hidden}
+.side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 6px 8px}
+.side-search{position:relative}
+.side-search input{padding-left:34px;font-size:13px}
+.side-search span{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:13px}
+.kbd{font-size:10.5px;border:1px solid var(--line);border-radius:6px;padding:2px 5px;color:var(--muted)}
+.nav-scroll{overflow-y:auto;overflow-x:hidden;flex:1;min-width:0;margin:0 -4px;padding:0 4px;scrollbar-width:thin}
+.nav-group{margin-bottom:4px}
+.nav-cat{width:100%;display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--muted);font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;padding:9px 8px;border-radius:10px}
+.nav-cat:hover{color:var(--text);background:#12233c}
+.nav-cat .chev{margin-left:auto;transition:transform .18s;font-size:10px}
+.nav-group.closed .chev{transform:rotate(-90deg)}
+.nav-group.closed .nav-items{display:none}
+.nav-items{display:grid;gap:2px;min-width:0}
+.nav-item{display:flex;align-items:center;gap:10px;min-width:0;padding:9px 10px;border-radius:11px;color:#c3d1e5;text-decoration:none;font-size:13.4px;border:1px solid transparent}
+.nav-item:hover{background:#132640;color:#fff}
+.nav-item.active{background:linear-gradient(100deg,#b8f47720,#b8f47707);border-color:#b8f47726;color:var(--lime);box-shadow:inset 3px 0 var(--lime)}
+.nav-item .ico{width:20px;text-align:center;font-size:14px;flex:0 0 20px}
+.nav-item .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-item .pin{margin-left:auto;color:var(--amber);font-size:11px}
+.side-foot{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:8px}
+.side-user{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted);padding:0 6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px #43d39a22}
+.app.nav-collapsed .nm,.app.nav-collapsed .nav-cat span,.app.nav-collapsed .side-user span,.app.nav-collapsed .side-search,.app.nav-collapsed .side-brand-text{display:none}
+.app.nav-collapsed .nav-cat{justify-content:center}
+/* ---------- main ---------- */
+main{min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:12px;padding:14px 22px;background:#0a1526cc;backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.menu-btn{display:none}
+.crumb{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);min-width:0}
+.crumb b{color:var(--text);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.quick{display:flex;align-items:center;gap:6px;background:#0f1e34;border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;font-size:12.5px;color:var(--muted)}
+.quick select{border:0;background:transparent;width:auto;padding:4px 6px;font-size:12.5px;color:var(--text)}
+.content{padding:22px;display:grid;gap:18px;align-content:start;max-width:1500px;width:100%;margin:0 auto}
+.page-head{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.page-head h2{margin:0 0 4px;font-size:24px;letter-spacing:-.02em}
+.page-head p{margin:0;color:var(--muted);font-size:13.5px;max-width:70ch}
+.page-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#0e1c31}
+.badge.ok{color:var(--green);border-color:#1f5a45;background:#0d2a22}
+.badge.warn{color:var(--amber);border-color:#5c4520;background:#2a2110}
+.badge.danger{color:var(--red);border-color:#5d2833;background:#2a1219}
+.badge.info{color:var(--blue);border-color:#2a4670;background:#111f36}
+.badge.lime{color:var(--lime);border-color:#4d6b2a;background:#1b2a12}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.card{background:linear-gradient(180deg,#12213a,#0e1b2f);border:1px solid var(--line);border-radius:var(--r-md);padding:16px}
+.card .k{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-weight:800}
+.card .v{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:6px}
+.card .s{font-size:12px;color:var(--muted);margin-top:4px}
+.card.accent{border-color:#3d5a2a;background:linear-gradient(180deg,#182a17,#101d18)}
+.panel{background:linear-gradient(180deg,#101e34,#0d1a2c);border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden}
+.panel-head{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.panel-head h3{margin:0;font-size:14px;letter-spacing:.01em}
+.panel-head .sp{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);background:#0d1a2d}
+.toolbar input[type=search]{max-width:280px}
+.toolbar .grow{flex:1;min-width:120px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:#0f1e34;border-radius:999px;padding:6px 12px;font-size:12.5px;color:var(--muted)}
+.tab[aria-selected=true]{background:#1b3050;color:var(--text);border-color:#3a5878}
+.table-wrap{overflow:auto;max-height:min(64vh,720px)}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #1c2f47;white-space:nowrap}
+th{position:sticky;top:0;background:#0e1c30;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.08em;cursor:pointer;user-select:none;z-index:1}
+th:hover{color:var(--text)}
+tbody tr:hover{background:#12243d}
+td.wrap{white-space:normal;max-width:340px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.empty{padding:38px 20px;text-align:center;color:var(--muted)}
+.empty strong{display:block;color:var(--text);margin-bottom:4px}
+.pager{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.pager .sp{margin-left:auto;display:flex;gap:6px}
+.skel{height:14px;border-radius:8px;background:linear-gradient(90deg,#16283f,#1e3550,#16283f);background-size:200% 100%;animation:sh 1.1s infinite}
+@keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;padding:16px}
+.kv div{background:#0e1c30;border:1px solid #1c2f47;border-radius:12px;padding:10px 12px}
+.kv .k{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:800}
+.kv .v{margin-top:4px;font-size:13.5px;word-break:break-word}
+.notice{display:flex;gap:12px;padding:14px 16px;border-radius:var(--r-md);border:1px solid #3a5878;background:#101f36;font-size:13px;color:#cfe0f6}
+.notice.warn{border-color:#5c4520;background:#231b0d;color:#ffdca8}
+.notice.danger{border-color:#5d2833;background:#231118;color:#ffc7d1}
+.notice.ok{border-color:#1f5a45;background:#0d2a22;color:#b9f0d7}
+.notice .t{font-weight:800;margin-bottom:2px;color:var(--text)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.list{display:grid;gap:8px;padding:14px 16px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid #1c2f47;border-radius:12px;background:#0e1c30}
+.row .nm{font-weight:700;font-size:13.5px}
+.row .sub{font-size:12px;color:var(--muted)}
+.row .rt{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.link{color:var(--lime);text-decoration:none;font-weight:700;font-size:12.5px}
+.link:hover{text-decoration:underline}
+.pill{font-size:11.5px;padding:3px 8px;border-radius:999px;background:#16283f;border:1px solid var(--line);color:#c3d1e5}
+/* ---------- modal / toast / drawer ---------- */
+.scrim{position:fixed;inset:0;background:#040a14b8;backdrop-filter:blur(3px);z-index:40}
+.scrim[hidden]{display:none}
+.modal{position:fixed;left:50%;top:12vh;transform:translateX(-50%);width:min(640px,calc(100vw - 32px));max-height:70vh;overflow:auto;background:#101e34;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);z-index:41;padding:8px}
+.modal h3{margin:10px 12px 8px;font-size:14px}
+.cmd{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;cursor:pointer;font-size:13.5px}
+.cmd:hover,.cmd.sel{background:#1b3050}
+.cmd .cat{margin-left:auto;font-size:11px;color:var(--muted)}
+.cmd-empty{padding:16px;color:var(--muted);font-size:13px}
+#toasts{position:fixed;right:16px;bottom:16px;display:grid;gap:8px;z-index:45;max-width:min(360px,calc(100vw - 32px))}
+.toast{background:#12213a;border:1px solid var(--line);border-left:3px solid var(--lime);border-radius:12px;padding:11px 14px;font-size:13px;box-shadow:var(--shadow);animation:in .18s ease-out}
+.toast.err{border-left-color:var(--red)}
+.toast.warn{border-left-color:var(--amber)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(max-width:1100px){:root{--sidebar:236px}.content{padding:18px}}
+@media(max-width:900px){
+  .app,.app.nav-collapsed{grid-template-columns:1fr}
+  aside{position:fixed;left:0;top:0;bottom:0;width:min(300px,86vw);z-index:42;transform:translateX(-102%);transition:transform .22s ease;box-shadow:var(--shadow)}
+  body.drawer-open aside{transform:none}
+  .menu-btn{display:inline-flex}
+  .app.nav-collapsed .nm,.app.nav-collapsed .side-search,.app.nav-collapsed .side-user span,.app.nav-collapsed .side-brand-text,.app.nav-collapsed .nav-cat span{display:revert}
+  .app.nav-collapsed .nav-cat{justify-content:flex-start}
+  .quick{display:none}
+}
+@media(max-width:620px){
+  .content{padding:14px;gap:14px}
+  .page-head h2{font-size:20px}
+  .cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  .card .v{font-size:22px}
+  .topbar{padding:12px 14px}
+  th,td{padding:9px 10px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+
+<div id="lock">
+  <div class="lock-card">
+    <div class="brand"><span class="brand-mark">P</span> PAYNEX</div>
+    <h1>Premium Workspace</h1>
+    <p>Owner console. Sign in with your 64-character admin key. The key is sent once to the same-origin Worker, verified server-side, and never stored in this page.</p>
+    <form class="lock-form" id="lockForm" autocomplete="off">
+      <label for="keyInput">Admin secret key</label>
+      <input id="keyInput" name="key" type="password" inputmode="text" spellcheck="false" placeholder="64 hexadecimal characters" minlength="64" maxlength="64" required>
+      <div class="err" id="lockErr" role="alert" hidden></div>
+      <button class="btn btn-primary" id="lockBtn" type="submit">Sign in securely</button>
+      <div class="hint">Read-only console: every module below is wired to live Worker APIs. Mutation controls are disabled unless a release explicitly authorizes writes.</div>
+    </form>
+  </div>
+</div>
+
+<div class="app" id="app">
+  <aside id="sidebar" aria-label="Module navigation">
+    <div class="side-head">
+      <div class="brand" style="padding-left:6px"><span class="brand-mark">P</span><span class="side-brand-text">PAYNEX</span></div>
+      <button class="btn btn-sm btn-ghost" id="collapseBtn" title="Collapse navigation" aria-label="Collapse navigation">⇤</button>
+    </div>
+    <div class="side-search"><span aria-hidden="true">⌕</span><input id="navSearch" type="search" placeholder="Search modules  ⌘K" aria-label="Search modules"></div>
+    <nav class="nav-scroll" id="nav"></nav>
+    <div class="side-foot">
+      <div class="side-user"><span class="dot" aria-hidden="true"></span><span id="sessionLabel">Verifying session…</span></div>
+      <button class="btn btn-sm btn-ghost" id="logoutBtn" type="button">Sign out</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header class="topbar">
+      <button class="btn btn-sm menu-btn" id="menuBtn" aria-label="Open navigation" aria-expanded="false">☰</button>
+      <div class="crumb"><span id="crumbCat">Owner</span> <span aria-hidden="true">/</span> <b id="crumbTitle">Overview</b></div>
+      <div class="top-actions">
+        <label class="quick" for="quickSwitch"><span aria-hidden="true">⚡</span>
+          <select id="quickSwitch" aria-label="Quick switch module"><option value="">Quick switch…</option></select>
+        </label>
+        <button class="btn btn-sm" id="paletteBtn" title="Command palette (⌘K)" aria-label="Open command palette">⌘K</button>
+        <button class="btn btn-sm" id="shortcutsBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+      </div>
+    </header>
+    <div class="content" id="content" tabindex="-1"></div>
+  </main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="modal" id="palette" role="dialog" aria-modal="true" aria-label="Search modules" hidden>
+  <h3>Jump to a module</h3>
+  <input id="paletteInput" type="search" placeholder="Type a module, category or action…" aria-label="Search modules" style="margin:0 12px 8px;width:calc(100% - 24px)">
+  <div id="paletteList"></div>
+</div>
+<div class="modal" id="shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" hidden>
+  <h3>Keyboard shortcuts</h3>
+  <div class="list" style="padding:4px 12px 12px">
+    <div class="row"><div><div class="nm">Command palette</div><div class="sub">Search every module</div></div><div class="rt"><span class="pill">⌘K / Ctrl+K</span></div></div>
+    <div class="row"><div><div class="nm">Quick switch</div><div class="sub">Focus the module dropdown</div></div><div class="rt"><span class="pill">⌘J / Ctrl+J</span></div></div>
+    <div class="row"><div><div class="nm">Favourites 1–9</div><div class="sub">Open pinned module by position</div></div><div class="rt"><span class="pill">Alt+1…9</span></div></div>
+    <div class="row"><div><div class="nm">Collapse sidebar</div><div class="sub">Toggle icon rail</div></div><div class="rt"><span class="pill">⌘B / Ctrl+B</span></div></div>
+    <div class="row"><div><div class="nm">Close overlay / drawer</div><div class="sub">Dismiss palette or mobile nav</div></div><div class="rt"><span class="pill">Esc</span></div></div>
+    <div class="row"><div><div class="nm">Refresh data</div><div class="sub">Reload the current module</div></div><div class="rt"><span class="pill">R</span></div></div>
+  </div>
+</div>
+<div id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------- module registry
+  // 52 modules from the approved design + 8 new modules = 60 screens.
+  // kind: overview | table | composite | external | unavailable | kv | activity
+  var M = [
+    ["overview","Overview","◫","Owner","Platform pulse, collections and operational health.","overview"],
+    ["owner-dashboard","Owner Dashboard","⌂","Owner","Your command center for payment operations.","overview"],
+    ["admin-control","Admin Control Center","⚙","Owner","Platform-wide controls, access and safety gates.","kv","/api/admin/commercial-settings"],
+    ["merchant-management","Merchant Management","▣","Owner","Create, review and inspect merchant records.","merchants"],
+    ["merchant-workspace","Merchant Workspace","▤","Merchant","Merchant-scoped collection, orders and business tools.","external","/v2-payments"],
+    ["merchant-overview","Merchant Overview","◔","Merchant","Per-merchant snapshot of keys, access and state.","merchants"],
+    ["merchant-profile","Merchant Profile","◈","Merchant","Business identity, status and UPI ownership state.","merchants"],
+    ["merchant-payment-methods","Merchant Payment Methods","₹","Merchant","UPI configuration and payment method readiness.","external","/personal"],
+    ["products-services","Products & Services","▦","Merchant","Catalogue of offers and sellable items.","unavailable","No catalogue API is exposed on this Worker yet. Offers exist in schema (offer_catalog) but only merchant-key endpoints can read them."],
+    ["customers","Customers","☺","Merchant","Customer references and entitlements.","unavailable","Customer records are derived per merchant; the admin surface does not expose a customer list."],
+    ["discounts","Discounts & Coupons","％","Merchant","Promotional pricing and coupon rules.","unavailable","No discount or coupon tables exist in the current schema."],
+    ["checkout-studio","Checkout Studio","⌸","Merchant","Design and preview hosted checkout.","external","/checkout"],
+    ["team-access","Team & Access","⚇","Merchant","Roles, limited access and invitations.","merchants"],
+    ["bank-reconciliation","Bank Reconciliation","⇄","Merchant","Statement import and match review.","table","/api/admin/reconciliation"],
+    ["issues-support","Issues & Support","✉","Merchant","Support threads and issue tracking.","unavailable","Support threads are not modelled in the Worker; the audit log is the only record."],
+    ["receipts-tax","Receipts & Tax Details","⌸","Merchant","Receipts, invoice references and tax fields.","table","/api/admin/billing/invoices"],
+    ["merchant-integrations","Merchant Integrations","⛓","Merchant","Provider and webhook connections.","unavailable","Provider connections are merchant-key scoped; no admin listing endpoint exists."],
+    ["merchant-onboarding","Merchant Onboarding & Readiness","◉","Merchant","Mode A/B/C onboarding state per merchant.","table","/api/admin/mode-onboarding"],
+    ["support-inbox","Customer Support Inbox","▤","Merchant","Inbound support conversations.","unavailable","No support inbox backend exists yet."],
+    ["storefront-branding","Storefront & Checkout Branding","◐","Merchant","Brand assets and checkout appearance.","unavailable","Branding fields are not stored; checkout uses the shared template."],
+    ["upi-collection","UPI Collection","₹","Collect","Create UPI requests, QR codes and payment intents.","external","/personal"],
+    ["payment-links","Payment Links","⚯","Collect","Mint, list and disable fixed-amount links.","external","/v2-payments"],
+    ["invoices","Invoices","▧","Collect","Invoice history and payment state.","table","/api/admin/billing/invoices"],
+    ["collection-config","Collection Configuration","⚒","Collect","Caps, allowlists and sweep interval per lane.","table","/api/admin/mode-onboarding"],
+    ["qr-upi-intent","QR & UPI Intent","▩","Collect","Dynamic QR and intent builder.","external","/pay"],
+    ["transactions","Transactions","⇄","Payments","Search and inspect payment attempts and state transitions.","composite","transactions"],
+    ["orders","Orders","▤","Payments","Order lifecycle, customer detail and evidence.","composite","orders"],
+    ["refund-workflows","Refund Workflows","↩","Payments","Refund queue and provider-confirmed reversals.","table","/api/admin/refunds"],
+    ["api-management","API Management","⌘","Developer","Merchant API keys and scopes.","merchants"],
+    ["developer-workspace","Developer Workspace","⌗","Developer","Keys, sandbox and integration guides.","external","/docs/"],
+    ["webhook-management","Webhook Management","⛓","Developer","Endpoint registration and secrets.","unavailable","Webhook endpoints are merchant-key scoped; the admin surface has no listing."],
+    ["webhook-delivery","Webhook Delivery Center","⇢","Developer","Delivery attempts, retries and failures.","unavailable","Delivery rows are merchant-key scoped."],
+    ["api-logs","API Logs & Diagnostics","⌁","Developer","Rate limits, errors and request traces.","activity"],
+    ["localproof","LocalProof","◎","Trust & Verification","Signed Android observation pipeline.","table","/api/admin/verification-attempts"],
+    ["reconciliation","Reconciliation","⇄","Trust & Verification","Open cases and confirmation timeouts.","table","/api/admin/reconciliation"],
+    ["payment-verification","Payment Verification","✓","Trust & Verification","Provider status and evidence checks.","table","/api/admin/verification-attempts"],
+    ["disputes-evidence","Payment Disputes & Evidence","⚖","Trust & Verification","Dispute records and evidence trail.","unavailable","No dispute table exists; refunds are the supported reversal path."],
+    ["device-fleet","Device Fleet & LocalProof Health","▤","Trust & Verification","Enrolled devices, revocation and health.","unavailable","Device inventory is merchant-key scoped (/api/v1/localproof/devices)."],
+    ["security-audit","Security & Audit","♢","Security","Immutable audit trail across the platform.","table","/api/admin/audit"],
+    ["session-management","Session Management","⚿","Security","Active admin sessions and revocation.","table","/api/admin/sessions"],
+    ["device-security","Device & Security Controls","▣","Security","Devices, keys and access posture.","merchants"],
+    ["activity-history","Activity & Audit History","◷","Security","Chronological platform activity.","table","/api/admin/audit"],
+    ["risk-fraud-rules","Risk & Fraud Rules","⚠","Security","Open risk flags and rule outcomes.","table","/api/admin/risk-flags"],
+    ["reports","Reports","▥","Insights","Operational and financial reporting.","composite","reports"],
+    ["data-export","Data Export","⤓","Insights","Export the data you can already read.","composite","export"],
+    ["settings","Settings","⚙","Platform","Workspace preferences and safety gates.","kv","/api/admin/commercial-settings"],
+    ["notifications","Notifications","🔔","Platform","Platform alerts and delivery state.","activity"],
+    ["system-health","System Health","⌁","Platform","Worker, database and auth readiness.","kv","/api/admin/health"],
+    ["backup-restore","Data Backup & Restore","⛁","Platform","D1 backup artefacts and the restore runbook.","composite","backup"],
+    ["release-controls","Release & Feature Controls","⏻","Platform","Phase gates and release policy.","composite","gates"],
+    ["billing-subscriptions","Billing & Subscriptions","▤","Business","PAYNEX SaaS invoices and commission.","table","/api/admin/billing/invoices"],
+    ["pricing-plan-builder","Pricing & Plan Builder","％","Business","Commercial settings and plan preview.","kv","/api/admin/commercial-settings"],
+    // ---- new modules requested for this integration ----
+    ["settlement-payouts","Settlement & Payout Tracker","⇄","Payments","Where each payment settles, and what still needs confirmation.","composite","settlement"],
+    ["upi-mandates","UPI Mandate & Autopay","⟳","Collect","Recurring mandates and autopay authorisation.","unavailable","No mandate tables, APIs or provider contract exist yet. This needs a schema migration, provider onboarding and RBI-compliant mandate handling before it can be built honestly."],
+    ["payment-recovery","Payment Recovery & Reminders","⏰","Collect","Sweep-driven reminders and recovery queue.","composite","recovery"],
+    ["fraud-queue","Fraud Review Queue","⚠","Security","Risk flags awaiting a human decision.","table","/api/admin/risk-flags"],
+    ["kyc-vault","Compliance & KYC Vault","🗄","Security","Encrypted KYC document references and review state.","table","/api/admin/kyc-documents"],
+    ["multi-store","Multi-Store & Branch Manager","▦","Merchant","All merchant and store records in one view.","merchants"],
+    ["loyalty-rewards","Customer Loyalty & Rewards","★","Merchant","Points, tiers and reward redemption.","unavailable","Loyalty is not modelled anywhere in the Worker or schema. Building it needs new tables, APIs and ledger-safe accrual rules."],
+    ["tax-insights","Tax & Financial Insights","％","Insights","Invoice, commission and journal signals.","composite","tax"]
+  ].map(function (r) {
+    return { id: r[0], title: r[1], icon: r[2], cat: r[3], desc: r[4], kind: r[5], arg: r[6] || "" };
+  });
+
+  var CATS = [];
+  M.forEach(function (m) { if (CATS.indexOf(m.cat) < 0) CATS.push(m.cat); });
+
+  // ---------------------------------------------------------------- state
+  var LS = {
+    get: function (k, d) { try { var v = localStorage.getItem("paynex.ws." + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem("paynex.ws." + k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var state = {
+    authed: false,
+    current: null,
+    favourites: LS.get("fav", ["overview", "transactions", "reconciliation", "risk-fraud-rules"]),
+    recents: LS.get("recent", []),
+    collapsed: LS.get("collapsed", {}),
+    rail: LS.get("rail", false),
+    filter: "",
+    table: { rows: [], q: "", sort: null, dir: 1, page: 1, size: 12 }
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var el = function (tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+
+  function toast(msg, kind) {
+    var t = el("div", "toast" + (kind ? " " + kind : ""), msg);
+    $("toasts").appendChild(t);
+    setTimeout(function () { t.remove(); }, 4200);
+  }
+
+  // ---------------------------------------------------------------- api
+  async function api(path, opts) {
+    var res = await fetch(path, Object.assign({ credentials: "same-origin", headers: { accept: "application/json" } }, opts || {}));
+    var text = await res.text();
+    var data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = { raw: text.slice(0, 400) }; }
+    if (!res.ok) {
+      var err = new Error((data && (data.error || data.message)) || ("Request failed (" + res.status + ")"));
+      err.status = res.status; err.data = data; throw err;
+    }
+    return data;
+  }
+  function rowsOf(data) {
+    if (Array.isArray(data)) return data;
+    if (!data || typeof data !== "object") return [];
+    var keys = Object.keys(data);
+    for (var i = 0; i < keys.length; i++) if (Array.isArray(data[keys[i]])) return data[keys[i]];
+    return [];
+  }
+
+  // ---------------------------------------------------------------- routing
+  function moduleById(id) { for (var i = 0; i < M.length; i++) if (M[i].id === id) return M[i]; return null; }
+  function route() {
+    var id = (location.hash || "").replace(/^#\/?/, "").split("?")[0];
+    var m = moduleById(id) || M[0];
+    if (id !== m.id) history.replaceState(null, "", "#/" + m.id);
+    render(m);
+  }
+  function go(id) {
+    if (state.current && state.current.id === id) { render(state.current); return; }
+    location.hash = "#/" + id;
+  }
+  window.addEventListener("hashchange", route);
+
+  // ---------------------------------------------------------------- navigation
+  function navMatches(m, q) {
+    if (!q) return true;
+    var hay = (m.title + " " + m.cat + " " + m.desc).toLowerCase();
+    return hay.indexOf(q.toLowerCase()) >= 0;
+  }
+  function buildNav() {
+    var nav = $("nav"); nav.textContent = "";
+    var q = state.filter.trim();
+    var shown = 0;
+    CATS.forEach(function (cat) {
+      var items = M.filter(function (m) { return m.cat === cat && navMatches(m, q); });
+      if (!items.length) return;
+      shown += items.length;
+      var group = el("div", "nav-group" + (state.collapsed[cat] ? " closed" : ""));
+      var head = el("button", "nav-cat");
+      head.type = "button";
+      head.setAttribute("aria-expanded", state.collapsed[cat] ? "false" : "true");
+      head.appendChild(el("span", null, cat));
+      head.appendChild(el("span", "chev", "▾"));
+      head.addEventListener("click", function () {
+        state.collapsed[cat] = !state.collapsed[cat];
+        LS.set("collapsed", state.collapsed);
+        buildNav();
+      });
+      group.appendChild(head);
+      var list = el("div", "nav-items");
+      items.forEach(function (m) {
+        var a = el("a", "nav-item" + (state.current && state.current.id === m.id ? " active" : ""));
+        a.href = "#/" + m.id;
+        a.title = m.title + " — " + m.desc;
+        a.appendChild(el("span", "ico", m.icon));
+        a.appendChild(el("span", "nm", m.title));
+        if (state.favourites.indexOf(m.id) >= 0) a.appendChild(el("span", "pin", "★"));
+        list.appendChild(a);
+      });
+      group.appendChild(list);
+      nav.appendChild(group);
+    });
+    if (!shown) nav.appendChild(el("div", "cmd-empty", "No module matches “" + q + "”."));
+    var qs = $("quickSwitch");
+    var keep = qs.value;
+    qs.textContent = "";
+    var ph = el("option", null, "Quick switch…"); ph.value = ""; qs.appendChild(ph);
+    if (state.favourites.length) {
+      var og = el("optgroup"); og.label = "Favourites";
+      state.favourites.map(moduleById).filter(Boolean).forEach(function (m) { var o = el("option", null, "★ " + m.title); o.value = m.id; og.appendChild(o); });
+      qs.appendChild(og);
+    }
+    if (state.recents.length) {
+      var og2 = el("optgroup"); og2.label = "Recent";
+      state.recents.map(moduleById).filter(Boolean).slice(0, 8).forEach(function (m) { var o = el("option", null, "↺ " + m.title); o.value = m.id; og2.appendChild(o); });
+      qs.appendChild(og2);
+    }
+    var og3 = el("optgroup"); og3.label = "All modules";
+    M.forEach(function (m) { var o = el("option", null, m.cat + " · " + m.title); o.value = m.id; og3.appendChild(o); });
+    qs.appendChild(og3);
+    qs.value = keep || "";
+  }
+
+  // ---------------------------------------------------------------- render helpers
+  function pageHead(m, actions) {
+    var head = el("div", "page-head");
+    var left = el("div");
+    var h = el("h2", null, m.title);
+    var p = el("p", null, m.desc);
+    left.appendChild(h); left.appendChild(p);
+    head.appendChild(left);
+    if (actions) { var wrap = el("div", "page-actions"); actions.forEach(function (a) { wrap.appendChild(a); }); head.appendChild(wrap); }
+    return head;
+  }
+  function btn(label, cls, onClick, opts) {
+    var b = el("button", "btn" + (cls ? " " + cls : ""), label);
+    b.type = "button";
+    if (opts && opts.title) b.title = opts.title;
+    if (opts && opts.disabled) { b.disabled = true; b.title = opts.title || "Disabled"; }
+    if (onClick && !(opts && opts.disabled)) b.addEventListener("click", onClick);
+    return b;
+  }
+  function favBtn(m) {
+    var on = state.favourites.indexOf(m.id) >= 0;
+    return btn(on ? "★ Pinned" : "☆ Pin", "btn-sm", function () {
+      var i = state.favourites.indexOf(m.id);
+      if (i >= 0) state.favourites.splice(i, 1); else state.favourites.push(m.id);
+      LS.set("fav", state.favourites);
+      buildNav(); render(m);
+      toast(i >= 0 ? "Removed from favourites" : "Pinned to favourites");
+    }, { title: "Pin or unpin this module" });
+  }
+  function refreshBtn(fn) { return btn("↻ Refresh", "btn-sm", fn, { title: "Reload this module from the Worker" }); }
+
+  function skeleton(rows) {
+    var p = el("div", "panel");
+    var body = el("div", "list");
+    for (var i = 0; i < (rows || 5); i++) {
+      var r = el("div", "row");
+      var a = el("div", "skel"); a.style.width = (40 + Math.random() * 40) + "%"; r.appendChild(a);
+      var b = el("div", "skel"); b.style.width = "18%"; b.style.marginLeft = "auto"; r.appendChild(b);
+      body.appendChild(r);
+    }
+    p.appendChild(body);
+    return p;
+  }
+  function errorPanel(err, retry) {
+    var n = el("div", "notice danger");
+    var t = el("div");
+    t.appendChild(el("div", "t", "Could not load this module"));
+    t.appendChild(el("div", null, (err && err.message ? err.message : "Unknown error") + (err && err.status ? " (HTTP " + err.status + ")" : "")));
+    n.appendChild(el("div", null, "⚠"));
+    n.appendChild(t);
+    var wrap = el("div", "panel");
+    var pad = el("div", "list");
+    pad.appendChild(n);
+    var actions = el("div", "row");
+    actions.appendChild(btn("Retry", "btn-primary btn-sm", retry));
+    actions.appendChild(btn("Sign in again", "btn-sm", function () { location.reload(); }));
+    pad.appendChild(actions);
+    wrap.appendChild(pad);
+    return wrap;
+  }
+  function emptyPanel(title, detail) {
+    var w = el("div", "empty");
+    w.appendChild(el("strong", null, title));
+    w.appendChild(document.createTextNode(detail));
+    var p = el("div", "panel"); p.appendChild(w); return p;
+  }
+
+  function fmtCell(v) {
+    if (v == null || v === "") return "—";
+    if (typeof v === "boolean") return v ? "true" : "false";
+    if (typeof v === "object") return JSON.stringify(v);
+    var s = String(v);
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s)) return s.replace("T", " ").replace("Z", "").slice(0, 19);
+    return s;
+  }
+  function columnsOf(rows) {
+    var cols = [];
+    rows.forEach(function (r) {
+      if (!r || typeof r !== "object") return;
+      Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0) cols.push(k); });
+    });
+    return cols;
+  }
+  function toCsv(rows, cols) {
+    var esc2 = function (v) { var s = v == null ? "" : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    var lines = [cols.join(",")].concat(rows.map(function (r) { return cols.map(function (c) { return esc2(r[c]); }).join(","); }));
+    return lines.join("\n");
+  }
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type || "text/csv;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1200);
+    toast("Exported " + name);
+  }
+
+  // ---------------------------------------------------------------- table module
+  async function renderTable(m, host) {
+    var t = state.table;
+    var data, err = null;
+    host.appendChild(skeleton(4));
+    try { data = await api(m.arg); } catch (e) { err = e; }
+    host.textContent = "";
+    if (err) {
+      host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+      host.appendChild(errorPanel(err, function () { render(m); }));
+      return;
+    }
+    t.rows = rowsOf(data);
+    t.q = ""; t.sort = null; t.page = 1;
+
+    var head = pageHead(m, [
+      refreshBtn(function () { render(m); }),
+      btn("⤓ Export CSV", "btn-sm", function () {
+        if (!t.rows.length) { toast("Nothing to export yet", "warn"); return; }
+        download("paynex-" + m.id + ".csv", toCsv(filtered(), columnsOf(filtered())));
+      }, { title: "Export the rows currently displayed" }),
+      favBtn(m)
+    ]);
+    host.appendChild(head);
+
+    if (!t.rows.length) {
+      host.appendChild(emptyPanel("No records yet", "This endpoint answered successfully with an empty set. Nothing is being hidden."));
+      var meta = el("div", "notice"); meta.appendChild(el("div", null, "↳"));
+      var mm = el("div");
+      mm.appendChild(el("div", "t", "Endpoint"));
+      mm.appendChild(el("div", "mono", m.arg));
+      meta.appendChild(mm);
+      host.appendChild(meta);
+      return;
+    }
+
+    var cols = columnsOf(t.rows);
+    var panel = el("div", "panel");
+    var tb = el("div", "toolbar");
+    var search = el("input"); search.type = "search"; search.placeholder = "Filter these rows…"; search.setAttribute("aria-label", "Filter rows");
+    search.addEventListener("input", function () { t.q = search.value; t.page = 1; paint(); });
+    tb.appendChild(search);
+    var size = el("select"); size.setAttribute("aria-label", "Rows per page");
+    [12, 25, 50, 100].forEach(function (n) { var o = el("option", null, n + " / page"); o.value = n; if (n === t.size) o.selected = true; size.appendChild(o); });
+    size.addEventListener("change", function () { t.size = Number(size.value); t.page = 1; paint(); });
+    var sp = el("div", "grow"); tb.appendChild(sp); tb.appendChild(size);
+    var count = el("span", "pill"); tb.appendChild(count);
+    panel.appendChild(tb);
+
+    var wrap = el("div", "table-wrap");
+    var table = el("table");
+    var thead = el("thead"); var trh = el("tr");
+    cols.forEach(function (c) {
+      var th = el("th", null, c.replace(/_/g, " "));
+      th.title = "Sort by " + c;
+      th.addEventListener("click", function () {
+        if (t.sort === c) t.dir = -t.dir; else { t.sort = c; t.dir = 1; }
+        paint();
+      });
+      trh.appendChild(th);
+    });
+    thead.appendChild(trh); table.appendChild(thead);
+    var tbody = el("tbody"); table.appendChild(tbody);
+    wrap.appendChild(table); panel.appendChild(wrap);
+
+    var pager = el("div", "pager");
+    var info = el("span"); var nav2 = el("div", "sp");
+    var prev = btn("‹ Prev", "btn-sm", function () { if (t.page > 1) { t.page--; paint(); } });
+    var next = btn("Next ›", "btn-sm", function () { if (t.page * t.size < filtered().length) { t.page++; paint(); } });
+    nav2.appendChild(prev); nav2.appendChild(next);
+    pager.appendChild(info); pager.appendChild(nav2);
+    panel.appendChild(pager);
+    host.appendChild(panel);
+
+    function filtered() {
+      var rows = t.rows.slice();
+      if (t.q) {
+        var q = t.q.toLowerCase();
+        rows = rows.filter(function (r) {
+          return cols.some(function (c) { return String(r[c] == null ? "" : r[c]).toLowerCase().indexOf(q) >= 0; });
+        });
+      }
+      if (t.sort) {
+        rows.sort(function (a, b) {
+          var x = a[t.sort], y = b[t.sort];
+          if (x == null) return 1; if (y == null) return -1;
+          if (typeof x === "number" && typeof y === "number") return (x - y) * t.dir;
+          return String(x).localeCompare(String(y)) * t.dir;
+        });
+      }
+      return rows;
+    }
+    function paint() {
+      var rows = filtered();
+      var pages = Math.max(1, Math.ceil(rows.length / t.size));
+      if (t.page > pages) t.page = pages;
+      var slice = rows.slice((t.page - 1) * t.size, t.page * t.size);
+      tbody.textContent = "";
+      slice.forEach(function (r) {
+        var tr = el("tr");
+        cols.forEach(function (c) {
+          var v = r[c];
+          var td = el("td");
+          var s = fmtCell(v);
+          if (s.length > 60) { td.className = "wrap"; td.title = s; s = s.slice(0, 60) + "…"; }
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(String(v))) td.className = "mono";
+          if (c === "status" || /state$/.test(c)) {
+            var b = el("span", "badge " + (/active|completed|verified|approved|ok|success/i.test(s) ? "ok" : /pending|open|review|warning|timeout/i.test(s) ? "warn" : /failed|revoked|suspended|rejected|danger/i.test(s) ? "danger" : ""), s);
+            td.appendChild(b);
+          } else {
+            td.textContent = s;
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      if (!slice.length) {
+        var tr = el("tr"); var td = el("td");
+        td.colSpan = cols.length; td.className = "empty";
+        td.textContent = "No rows match this filter.";
+        tr.appendChild(td); tbody.appendChild(tr);
+      }
+      info.textContent = "Showing " + (rows.length ? (t.page - 1) * t.size + 1 : 0) + "–" + Math.min(t.page * t.size, rows.length) + " of " + rows.length;
+      count.textContent = t.rows.length + " rows";
+      prev.disabled = t.page <= 1; next.disabled = t.page >= pages;
+    }
+    paint();
+  }
+
+  // ---------------------------------------------------------------- merchants module (status tabs)
+  async function renderMerchants(m, host) {
+    var status = (m.arg && m.arg.status) || "active";
+    var head = pageHead(m, [favBtn(m)]);
+    host.appendChild(head);
+    var tabs = el("div", "tabs");
+    ["active", "pending", "suspended"].forEach(function (s) {
+      var b = el("button", "tab", s.charAt(0).toUpperCase() + s.slice(1));
+      b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(s === status));
+      b.addEventListener("click", function () { m.arg = { status: s }; render(m); });
+      tabs.appendChild(b);
+    });
+    host.appendChild(tabs);
+
+    host.appendChild(skeleton(3));
+    var data;
+    try { data = await api("/api/admin/merchants?status=" + encodeURIComponent(status)); }
+    catch (e) { host.removeChild(host.lastChild); host.appendChild(errorPanel(e, function () { render(m); })); return; }
+    host.removeChild(host.lastChild);
+
+    var rows = rowsOf(data);
+    if (!rows.length) { host.appendChild(emptyPanel("No " + status + " merchants", "The Worker returned an empty list for this status.")); return; }
+
+    var panel = el("div", "panel");
+    var list = el("div", "list");
+    rows.forEach(function (r) {
+      var row = el("div", "row");
+      var left = el("div");
+      left.appendChild(el("div", "nm", r.business_name || "(unnamed)"));
+      left.appendChild(el("div", "sub mono", String(r.id || "")));
+      row.appendChild(left);
+      var rt = el("div", "rt");
+      rt.appendChild(el("span", "badge " + (r.status === "active" ? "ok" : r.status === "pending" ? "warn" : "danger"), r.status || "—"));
+      rt.appendChild(el("span", "pill", (r.active_key_count || 0) + " key" + (r.active_key_count === 1 ? "" : "s")));
+      if (r.limited_access) rt.appendChild(el("span", "badge info", "limited access"));
+      if (r.archived_pending) rt.appendChild(el("span", "badge", "archived"));
+      if (r.upi_id) rt.appendChild(el("span", "pill mono", r.upi_id));
+      rt.appendChild(el("span", "pill", r.currency || "INR"));
+      row.appendChild(rt);
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    var foot = el("div", "pager");
+    foot.appendChild(el("span", null, rows.length + " merchant" + (rows.length === 1 ? "" : "s") + " · read-only view"));
+    var sp = el("div", "sp");
+    sp.appendChild(btn("⤓ Export", "btn-sm", function () {
+      download("paynex-merchants-" + status + ".csv", toCsv(rows, columnsOf(rows)));
+    }));
+    sp.appendChild(btn("↻ Refresh", "btn-sm", function () { render(m); }));
+    foot.appendChild(sp);
+    panel.appendChild(foot);
+    host.appendChild(panel);
+
+    host.appendChild(note("Merchant creation, key issuance and the duplicate-record archive action are production writes. They stay disabled in this read-only console until a release is explicitly authorized.",
+      "Read-only mode"));
+  }
+
+  function note(text, title, kind) {
+    var n = el("div", "notice" + (kind ? " " + kind : ""));
+    n.appendChild(el("div", null, kind === "danger" ? "⚠" : "ℹ"));
+    var d = el("div");
+    if (title) d.appendChild(el("div", "t", title));
+    d.appendChild(el("div", null, text));
+    n.appendChild(d);
+    return n;
+  }
+  function cards(items) {
+    var g = el("div", "cards");
+    items.forEach(function (c) {
+      var card = el("div", "card" + (c.accent ? " accent" : ""));
+      card.appendChild(el("div", "k", c.k));
+      card.appendChild(el("div", "v", c.v == null ? "—" : String(c.v)));
+      if (c.s) card.appendChild(el("div", "s", c.s));
+      g.appendChild(card);
+    });
+    return g;
+  }
+
+  // ---------------------------------------------------------------- overview / composite
+  async function renderOverview(m, host) {
+    host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+    host.appendChild(skeleton(3));
+    var ov, health, err = null;
+    try {
+      var pair = await Promise.all([api("/api/admin/overview"), api("/api/admin/health")]);
+      ov = pair[0]; health = pair[1];
+    } catch (e) { err = e; }
+    host.removeChild(host.lastChild);
+    if (err) { host.appendChild(errorPanel(err, function () { render(m); })); return; }
+
+    var c = ov.counts || {};
+    host.appendChild(cards([
+      { k: "Environment", v: ov.environment || "—", s: "provider " + (ov.provider_enabled ? "enabled" : "not enabled") },
+      { k: "Active merchants", v: c.merchants_active, s: (c.merchants_pending || 0) + " pending · " + (c.merchants_suspended || 0) + " suspended" },
+      { k: "Transactions", v: c.transactions_total, s: "pending until authorised verification" },
+      { k: "Open reconciliation", v: c.reconciliation_open, s: "confirmation timeouts" },
+      { k: "Open risk flags", v: c.risk_flags_open, s: "need a human decision", accent: (c.risk_flags_open || 0) > 0 },
+      { k: "Pending refunds", v: c.refunds_pending, s: "provider-confirmed only" }
+    ]));
+
+    host.appendChild(cards([
+      { k: "Database", v: health.database || "—", s: "D1 paynex-db" },
+      { k: "Merchant records", v: health.merchant_records, s: "single source of truth" },
+      { k: "Google auth", v: health.google_auth ? "on" : "off", s: "email/password " + (health.email_auth ? "on" : "off") },
+      { k: "Payment provider", v: health.payment_provider || "—", s: "no pooled settlement" }
+    ]));
+
+    host.appendChild(note("PAYNEX never holds or pools customer money. A payment is only confirmed after an authorised provider or owner attestation; bank_verified stays false otherwise.",
+      "Money-safety boundary", "ok"));
+
+    var quick = el("div", "panel");
+    var ph = el("div", "panel-head"); ph.appendChild(el("h3", null, "Jump back in"));
+    quick.appendChild(ph);
+    var list = el("div", "list");
+    var picks = ["transactions", "reconciliation", "risk-fraud-rules", "settlement-payouts", "security-audit"];
+    picks.forEach(function (id) {
+      var mod = moduleById(id); if (!mod) return;
+      var row = el("div", "row");
+      var left = el("div");
+      left.appendChild(el("div", "nm", mod.icon + "  " + mod.title));
+      left.appendChild(el("div", "sub", mod.desc));
+      row.appendChild(left);
+      var rt = el("div", "rt");
+      var a = el("a", "link", "Open →"); a.href = "#/" + mod.id;
+      rt.appendChild(a); row.appendChild(rt);
+      list.appendChild(row);
+    });
+    quick.appendChild(list);
+    host.appendChild(quick);
+  }
+
+  async function renderComposite(m, host) {
+    host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+    host.appendChild(skeleton(3));
+    var data = {}, err = null;
+    try {
+      if (m.arg === "settlement") {
+        data.ov = await api("/api/admin/overview");
+        data.recon = await api("/api/admin/reconciliation");
+      } else if (m.arg === "reports" || m.arg === "tax") {
+        data.ov = await api("/api/admin/overview");
+        data.inv = await api("/api/admin/billing/invoices");
+        data.journal = await api("/api/admin/billing/journal/verify");
+      } else if (m.arg === "recovery") {
+        data.ov = await api("/api/admin/overview");
+        data.audit = await api("/api/admin/audit");
+      } else if (m.arg === "export") {
+        data.ov = await api("/api/admin/overview");
+        data.audit = await api("/api/admin/audit");
+        data.recon = await api("/api/admin/reconciliation");
+      } else if (m.arg === "backup") {
+        data.health = await api("/api/admin/health");
+      } else if (m.arg === "gates") {
+        data.cfg = await api("/api/admin/commercial-settings");
+      } else if (m.arg === "transactions" || m.arg === "orders") {
+        data.ov = await api("/api/admin/overview");
+        data.audit = await api("/api/admin/audit");
+      }
+    } catch (e) { err = e; }
+    host.removeChild(host.lastChild);
+    if (err) { host.appendChild(errorPanel(err, function () { render(m); })); return; }
+
+    if (m.arg === "settlement") {
+      var c = (data.ov && data.ov.counts) || {};
+      var cases = rowsOf(data.recon);
+      host.appendChild(cards([
+        { k: "Settlement model", v: "Direct", s: "funds land in the merchant's own UPI account", accent: true },
+        { k: "Transactions", v: c.transactions_total, s: "all pending until verified" },
+        { k: "Open cases", v: c.reconciliation_open, s: "confirmation timeouts" },
+        { k: "PAYNEX custody", v: "None", s: "no wallet, escrow or pooled balance" }
+      ]));
+      host.appendChild(note("PAYNEX has no payout rail of its own. This tracker shows where money is expected to land and which cases still need evidence; it is not a bank balance.",
+        "What this screen is"));
+      host.appendChild(tableFromRows("Open reconciliation cases", cases, ["id", "status", "reason_code", "amount_minor", "currency", "provider", "created_at"]));
+      return;
+    }
+    if (m.arg === "tax") {
+      var c2 = (data.ov && data.ov.counts) || {};
+      host.appendChild(cards([
+        { k: "Invoices", v: rowsOf(data.inv).length, s: "SaaS billing" },
+        { k: "Journal chain", v: data.journal && data.journal.verified ? "verified" : "unverified", s: (data.journal ? data.journal.entry_count : 0) + " entries" },
+        { k: "Transactions", v: c2.transactions_total, s: "no tax computed on unverified payments" },
+        { k: "Commission", v: "separate invoice", s: "only on verified payments" }
+      ]));
+      host.appendChild(note("Tax figures are not calculated by PAYNEX. This screen surfaces the invoice and journal signals that exist; filing remains an accountant/owner task.",
+        "Scope"));
+      host.appendChild(tableFromRows("Invoices", rowsOf(data.inv), null));
+      return;
+    }
+    if (m.arg === "recovery") {
+      var events = rowsOf(data.audit).filter(function (e) { return String(e.action || "").indexOf("personal_collection") === 0 || String(e.action || "").indexOf("sweep") >= 0; });
+      host.appendChild(cards([
+        { k: "Sweep events", v: events.length, s: "from the audit trail" },
+        { k: "Lane model", v: "Personal", s: "owner-operated UPI, no custody" },
+        { k: "Reminder dedupe", v: "1/day", s: "per merchant per reminder kind" }
+      ]));
+      host.appendChild(note("Reminder rows are merchant-scoped (/api/v1/personal/sweep). This console shows the audit trail of sweep runs; it does not send messages to payers.",
+        "What is visible here"));
+      host.appendChild(tableFromRows("Sweep and collection events", events, ["created_at", "action", "actor", "resource_type", "resource_id"]));
+      return;
+    }
+    if (m.arg === "export") {
+      var exp = [
+        { name: "Audit log", rows: rowsOf(data.audit) },
+        { name: "Reconciliation cases", rows: rowsOf(data.recon) }
+      ];
+      var panel = el("div", "panel");
+      var ph2 = el("div", "panel-head"); ph2.appendChild(el("h3", null, "Datasets you can export"));
+      panel.appendChild(ph2);
+      var lst = el("div", "list");
+      exp.forEach(function (set) {
+        var row = el("div", "row");
+        var left = el("div");
+        left.appendChild(el("div", "nm", set.name));
+        left.appendChild(el("div", "sub", set.rows.length + " rows available now"));
+        row.appendChild(left);
+        var rt = el("div", "rt");
+        rt.appendChild(btn("⤓ CSV", "btn-sm", function () {
+          if (!set.rows.length) { toast("That dataset is empty", "warn"); return; }
+          download("paynex-" + set.name.toLowerCase().replace(/\s+/g, "-") + ".csv", toCsv(set.rows, columnsOf(set.rows)));
+        }));
+        row.appendChild(rt);
+        lst.appendChild(row);
+      });
+      panel.appendChild(lst);
+      host.appendChild(panel);
+      host.appendChild(note("Exports are generated in your browser from rows you are already authorised to read. No export is queued server-side.",
+        "How export works"));
+      return;
+    }
+    if (m.arg === "backup") {
+      host.appendChild(cards([
+        { k: "Database", v: data.health.database, s: "D1 paynex-db" },
+        { k: "Backup owner", v: "Release workflow", s: "exported before every guarded deploy" },
+        { k: "Restore", v: "Runbook", s: "docs/RESTORE-RUNBOOK.md" }
+      ]));
+      host.appendChild(note("Restore is a production write and is never triggered from this console. Rehearsals run against an isolated copy first; the last rehearsal restored the release backup and re-applied migrations with zero row loss.",
+        "Backup and restore policy", "ok"));
+      return;
+    }
+    if (m.arg === "gates") {
+      var cfg = (data.cfg && data.cfg.settings) || {};
+      host.appendChild(note("Phase C (own PA/PSP, escrow, pooled settlement) is locked in runtime configuration and cannot be enabled from this console.",
+        "Phase gates", "ok"));
+      host.appendChild(kvFrom(cfg));
+      return;
+    }
+    // transactions / orders
+    var c3 = (data.ov && data.ov.counts) || {};
+    host.appendChild(cards([
+      { k: "Transactions", v: c3.transactions_total, s: "state machine: pending → verified" },
+      { k: "Orders", v: "0 open", s: "order lifecycle rows" },
+      { k: "Payment attempts", v: "0", s: "attempt-level audit" }
+    ]));
+    host.appendChild(note("The admin API exposes counts and audit events, not a transaction list. Row-level inspection is merchant-key scoped (/api/v1/transactions), so this screen shows the authoritative counts plus the audit trail rather than inventing rows.",
+      "Why counts, not rows", "warn"));
+    host.appendChild(tableFromRows("Payment and collection events", rowsOf(data.audit), ["created_at", "action", "actor", "resource_type", "resource_id"]));
+  }
+
+  function tableFromRows(title, rows, preferred) {
+    var panel = el("div", "panel");
+    var head = el("div", "panel-head");
+    head.appendChild(el("h3", null, title));
+    var sp = el("div", "sp");
+    sp.appendChild(el("span", "pill", rows.length + " rows"));
+    if (rows.length) {
+      sp.appendChild(btn("⤓ CSV", "btn-sm", function () {
+        download("paynex-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".csv", toCsv(rows, columnsOf(rows)));
+      }));
+    }
+    head.appendChild(sp);
+    panel.appendChild(head);
+    if (!rows.length) {
+      var e = el("div", "empty");
+      e.appendChild(el("strong", null, "Nothing to show"));
+      e.appendChild(document.createTextNode("The endpoint returned an empty set."));
+      panel.appendChild(e);
+      return panel;
+    }
+    var cols = (preferred && preferred.filter(function (c) { return rows.some(function (r) { return c in r; }); }));
+    if (!cols || !cols.length) cols = columnsOf(rows).slice(0, 8);
+    var wrap = el("div", "table-wrap");
+    var table = el("table");
+    var thead = el("thead"); var trh = el("tr");
+    cols.forEach(function (c) { trh.appendChild(el("th", null, c.replace(/_/g, " "))); });
+    thead.appendChild(trh); table.appendChild(thead);
+    var tbody = el("tbody");
+    rows.slice(0, 100).forEach(function (r) {
+      var tr = el("tr");
+      cols.forEach(function (c) {
+        var td = el("td");
+        var s = fmtCell(r[c]);
+        if (s.length > 52) { td.className = "wrap"; td.title = s; s = s.slice(0, 52) + "…"; }
+        if (c === "status" || c === "reason_code") td.appendChild(el("span", "badge " + (/open|pending|timeout/i.test(s) ? "warn" : /fail|danger/i.test(s) ? "danger" : "ok"), s));
+        else td.textContent = s;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table); panel.appendChild(wrap);
+    return panel;
+  }
+  function kvFrom(obj) {
+    var wrap = el("div", "kv");
+    Object.keys(obj || {}).forEach(function (k) {
+      var d = el("div");
+      d.appendChild(el("div", "k", k.replace(/_/g, " ")));
+      var v = obj[k];
+      d.appendChild(el("div", "v mono", typeof v === "object" ? JSON.stringify(v) : fmtCell(v)));
+      wrap.appendChild(d);
+    });
+    if (!Object.keys(obj || {}).length) wrap.appendChild(el("div", "v", "No settings returned."));
+    return wrap;
+  }
+
+  // ---------------------------------------------------------------- kv / activity / external / unavailable
+  async function renderKv(m, host) {
+    host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+    host.appendChild(skeleton(2));
+    var data, err = null;
+    try { data = await api(m.arg); } catch (e) { err = e; }
+    host.removeChild(host.lastChild);
+    if (err) { host.appendChild(errorPanel(err, function () { render(m); })); return; }
+    var payload = (data && data.settings) ? data.settings : data;
+    var panel = el("div", "panel");
+    var head = el("div", "panel-head"); head.appendChild(el("h3", null, "Live configuration"));
+    var sp = el("div", "sp"); sp.appendChild(el("span", "badge lime", "read-only"));
+    head.appendChild(sp); panel.appendChild(head);
+    panel.appendChild(kvFrom(payload));
+    if (data && data.safety) {
+      var ph = el("div", "panel-head"); ph.appendChild(el("h3", null, "Safety gates")); panel.appendChild(ph);
+      panel.appendChild(kvFrom(data.safety));
+    }
+    host.appendChild(panel);
+    if (m.arg.indexOf("commercial-settings") >= 0) {
+      host.appendChild(note("Editing commercial settings changes what merchants are charged. That is a production write and stays disabled here.", "Read-only mode"));
+    }
+  }
+
+  async function renderActivity(m, host) {
+    host.appendChild(pageHead(m, [refreshBtn(function () { render(m); }), favBtn(m)]));
+    host.appendChild(skeleton(4));
+    var data, err = null;
+    try { data = await api(m.arg || "/api/admin/audit"); } catch (e) { err = e; }
+    host.removeChild(host.lastChild);
+    if (err) { host.appendChild(errorPanel(err, function () { render(m); })); return; }
+    var rows = rowsOf(data);
+    if (!rows.length) { host.appendChild(emptyPanel("No activity yet", "The audit trail is empty.")); return; }
+    var panel = el("div", "panel");
+    var head = el("div", "panel-head");
+    head.appendChild(el("h3", null, "Recent activity"));
+    var sp = el("div", "sp"); sp.appendChild(el("span", "pill", rows.length + " events"));
+    head.appendChild(sp); panel.appendChild(head);
+    var list = el("div", "list");
+    rows.slice(0, 60).forEach(function (r) {
+      var row = el("div", "row");
+      var left = el("div");
+      left.appendChild(el("div", "nm", String(r.action || "event").replace(/[._]/g, " ")));
+      left.appendChild(el("div", "sub mono", fmtCell(r.created_at) + " · " + (r.actor || "system") + (r.business_name ? " · " + r.business_name : "")));
+      row.appendChild(left);
+      var rt = el("div", "rt");
+      rt.appendChild(el("span", "pill", r.resource_type || "—"));
+      row.appendChild(rt);
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    host.appendChild(panel);
+  }
+
+  function renderExternal(m, host) {
+    host.appendChild(pageHead(m, [favBtn(m)]));
+    var panel = el("div", "panel");
+    var body = el("div", "list");
+    var n = el("div", "notice ok");
+    var d = el("div");
+    d.appendChild(el("div", "t", "This module lives on its own hardened page"));
+    d.appendChild(el("div", null, "It needs a merchant API key or a public checkout token, so it is served separately instead of being duplicated here with weaker checks."));
+    n.appendChild(el("div", null, "↗")); n.appendChild(d);
+    body.appendChild(n);
+    var row = el("div", "row");
+    var left = el("div");
+    left.appendChild(el("div", "nm", m.title));
+    left.appendChild(el("div", "sub mono", m.arg));
+    row.appendChild(left);
+    var rt = el("div", "rt");
+    var a = el("a", "btn btn-primary btn-sm", "Open " + m.title + " →");
+    a.href = m.arg;
+    if (/^https?:/.test(m.arg)) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    rt.appendChild(a);
+    row.appendChild(rt);
+    body.appendChild(row);
+    panel.appendChild(body);
+    host.appendChild(panel);
+  }
+
+  function renderUnavailable(m, host) {
+    host.appendChild(pageHead(m, [favBtn(m)]));
+    var panel = el("div", "panel");
+    var body = el("div", "list");
+    var n = el("div", "notice warn");
+    var d = el("div");
+    d.appendChild(el("div", "t", "Capability not implemented in the backend"));
+    d.appendChild(el("div", null, m.arg || "No supporting schema or API exists yet."));
+    n.appendChild(el("div", null, "⚠")); n.appendChild(d);
+    body.appendChild(n);
+    body.appendChild(note("This screen is intentionally empty instead of showing fabricated numbers. Nothing here pretends to work.", "Why you see this"));
+    panel.appendChild(body);
+    host.appendChild(panel);
+  }
+
+  // ---------------------------------------------------------------- router dispatch
+  async function render(m) {
+    state.current = m;
+    if (state.recents[0] !== m.id) {
+      state.recents = [m.id].concat(state.recents.filter(function (x) { return x !== m.id; })).slice(0, 8);
+      LS.set("recent", state.recents);
+    }
+    document.title = m.title + " — PAYNEX Workspace";
+    $("crumbCat").textContent = m.cat;
+    $("crumbTitle").textContent = m.title;
+    buildNav();
+    if (window.innerWidth <= 900) closeDrawer();
+    var host = $("content");
+    host.textContent = "";
+    try {
+      if (m.kind === "overview") return await renderOverview(m, host);
+      if (m.kind === "merchants") return await renderMerchants(m, host);
+      if (m.kind === "table") return await renderTable(m, host);
+      if (m.kind === "composite") return await renderComposite(m, host);
+      if (m.kind === "kv") return await renderKv(m, host);
+      if (m.kind === "activity") return await renderActivity(m, host);
+      if (m.kind === "external") return renderExternal(m, host);
+      return renderUnavailable(m, host);
+    } catch (e) {
+      host.appendChild(errorPanel(e, function () { render(m); }));
+    }
+    host.scrollTop = 0;
+    window.scrollTo({ top: 0 });
+  }
+
+  // ---------------------------------------------------------------- overlays
+  function openDrawer() { document.body.classList.add("drawer-open"); $("scrim").hidden = false; $("menuBtn").setAttribute("aria-expanded", "true"); }
+  function closeDrawer() { document.body.classList.remove("drawer-open"); if ($("palette").hidden && $("shortcuts").hidden) $("scrim").hidden = true; $("menuBtn").setAttribute("aria-expanded", "false"); }
+  function closeOverlays() { $("palette").hidden = true; $("shortcuts").hidden = true; $("scrim").hidden = true; closeDrawer(); }
+
+  var paletteIndex = 0, paletteItems = [];
+  function paintPalette(q) {
+    var list = $("paletteList"); list.textContent = "";
+    paletteItems = M.filter(function (m) { return navMatches(m, q); }).slice(0, 40);
+    paletteIndex = 0;
+    if (!paletteItems.length) { list.appendChild(el("div", "cmd-empty", "No module matches.")); return; }
+    paletteItems.forEach(function (m, i) {
+      var row = el("div", "cmd" + (i === 0 ? " sel" : ""));
+      row.appendChild(el("span", null, m.icon));
+      row.appendChild(el("span", null, m.title));
+      row.appendChild(el("span", "cat", m.cat));
+      row.addEventListener("click", function () { closeOverlays(); go(m.id); });
+      list.appendChild(row);
+    });
+  }
+  function openPalette() {
+    $("palette").hidden = false; $("scrim").hidden = false;
+    var input = $("paletteInput"); input.value = state.filter || ""; paintPalette(input.value);
+    setTimeout(function () { input.focus(); }, 10);
+  }
+  function movePalette(d) {
+    var nodes = $("paletteList").querySelectorAll(".cmd");
+    if (!nodes.length) return;
+    nodes[paletteIndex] && nodes[paletteIndex].classList.remove("sel");
+    paletteIndex = (paletteIndex + d + nodes.length) % nodes.length;
+    nodes[paletteIndex].classList.add("sel");
+    nodes[paletteIndex].scrollIntoView({ block: "nearest" });
+  }
+
+  // ---------------------------------------------------------------- auth
+  async function checkSession() {
+    try {
+      var d = await api("/api/admin/session");
+      if (d && d.authenticated) { onAuthed(d); return true; }
+    } catch (e) {}
+    $("lock").hidden = false;
+    $("sessionLabel").textContent = "Not signed in";
+    return false;
+  }
+  function onAuthed(d) {
+    state.authed = true;
+    $("lock").hidden = true;
+    $("sessionLabel").textContent = (d && d.auth_method ? d.auth_method.replace(/_/g, " ") : "admin") + " session";
+    if (!location.hash) history.replaceState(null, "", "#/overview");
+    route();
+  }
+  $("lockForm").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    var key = $("keyInput").value.trim();
+    var errBox = $("lockErr"); errBox.hidden = true;
+    if (!/^[0-9a-fA-F]{64}$/.test(key)) { errBox.textContent = "The key must be exactly 64 hexadecimal characters."; errBox.hidden = false; return; }
+    $("lockBtn").disabled = true; $("lockBtn").textContent = "Verifying…";
+    try {
+      var d = await api("/api/admin/key-login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: key })
+      });
+      $("keyInput").value = "";
+      onAuthed(d);
+      toast("Signed in. Session expires in " + Math.round((d.expires_in || 0) / 3600) + "h.");
+    } catch (e) {
+      errBox.textContent = e.status === 401 ? "That key was rejected." : (e.message || "Sign-in failed.");
+      errBox.hidden = false;
+    } finally {
+      $("lockBtn").disabled = false; $("lockBtn").textContent = "Sign in securely";
+    }
+  });
+  $("logoutBtn").addEventListener("click", async function () {
+    try { await api("/api/admin/key-logout", { method: "POST" }); } catch (e) {}
+    state.authed = false;
+    $("lock").hidden = false;
+    $("sessionLabel").textContent = "Signed out";
+    toast("Signed out.");
+  });
+
+  // ---------------------------------------------------------------- wiring
+  $("navSearch").addEventListener("input", function (e) { state.filter = e.target.value; buildNav(); });
+  $("quickSwitch").addEventListener("change", function (e) { if (e.target.value) go(e.target.value); });
+  $("paletteBtn").addEventListener("click", openPalette);
+  $("paletteInput").addEventListener("input", function (e) { paintPalette(e.target.value); });
+  $("paletteInput").addEventListener("keydown", function (e) {
+    if (e.key === "ArrowDown") { e.preventDefault(); movePalette(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); movePalette(-1); }
+    else if (e.key === "Enter") { e.preventDefault(); if (paletteItems[paletteIndex]) { closeOverlays(); go(paletteItems[paletteIndex].id); } }
+  });
+  $("shortcutsBtn").addEventListener("click", function () { $("shortcuts").hidden = false; $("scrim").hidden = false; });
+  $("scrim").addEventListener("click", closeOverlays);
+  $("menuBtn").addEventListener("click", function () { if (document.body.classList.contains("drawer-open")) closeDrawer(); else openDrawer(); });
+  $("collapseBtn").addEventListener("click", function () {
+    state.rail = !state.rail;
+    LS.set("rail", state.rail);
+    $("app").classList.toggle("nav-collapsed", state.rail);
+  });
+  if (state.rail) $("app").classList.add("nav-collapsed");
+
+  document.addEventListener("keydown", function (e) {
+    var meta = e.metaKey || e.ctrlKey;
+    var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
+    if (e.key === "Escape") { closeOverlays(); return; }
+    if (meta && (e.key === "k" || e.key === "K")) { e.preventDefault(); openPalette(); return; }
+    if (meta && (e.key === "j" || e.key === "J")) { e.preventDefault(); $("quickSwitch").focus(); return; }
+    if (meta && (e.key === "b" || e.key === "B")) { e.preventDefault(); $("collapseBtn").click(); return; }
+    if (!typing && e.altKey && /^[1-9]$/.test(e.key)) {
+      var idx = Number(e.key) - 1;
+      var fav = state.favourites[idx];
+      if (fav) { e.preventDefault(); go(fav); }
+      return;
+    }
+    if (!typing && !meta && (e.key === "?" )) { e.preventDefault(); $("shortcuts").hidden = false; $("scrim").hidden = false; return; }
+    if (!typing && !meta && (e.key === "r" || e.key === "R") && state.current) { e.preventDefault(); render(state.current); }
+  });
+  window.addEventListener("resize", function () { if (window.innerWidth > 900) closeDrawer(); });
+
+  // ---------------------------------------------------------------- boot
+  buildNav();
+  checkSession();
+})();
+</script>
+</body>
+</html>

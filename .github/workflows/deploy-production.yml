@@ -230,6 +230,10 @@ jobs:
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0037_native_owner_sessions.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply premium workspace module schema (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0038_premium_modules.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail

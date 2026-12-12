@@ -11,6 +11,7 @@ import { buildMerchantCollectionJournal, isBalancedJournal } from "./ledger.js";
 import { PROVIDER_ADAPTERS } from "./provider-adapters.js";
 import { parseBankStatementCsv } from "./statement-csv.js";
 import { handleLocalProofRequest } from "./localproof.js";
+import { handlePremiumModulesRequest } from "./premium-modules.js";
 import { handlePersonalLaneRequest } from "./personal-lane.js";
 import { handlePublicCheckoutRequest } from "./personal-checkout.js";
 import { handlePersonalSweepRequest, runPersonalSweep } from "./personal-sweep.js";
@@ -646,6 +647,10 @@ export default {
     if (url.pathname.startsWith("/api/v1/localproof/")) {
       const localProofResponse = await handleLocalProofRequest(request, env, origin, authenticate, json);
       if (localProofResponse) return localProofResponse;
+    }
+    if (url.pathname.startsWith("/api/admin/premium")) {
+      const premiumResponse = await handlePremiumModulesRequest(request, env, origin, authenticateAdmin, json);
+      if (premiumResponse) return premiumResponse;
     }
     if (request.method === "POST" && url.pathname === "/api/admin/key-login") {
       if (!sameOriginAdminRequest(request, url)) return json({ error: "A same-origin request is required." }, 403, origin);

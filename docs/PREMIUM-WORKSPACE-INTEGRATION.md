@@ -73,3 +73,42 @@ onboarding — not a UI change.
   sidebar off-canvas, hamburger visible, 3 and 2 card columns, zero page overflow. (Headless Chrome
   will not render below 500 px, so 390 px is verified by CSS breakpoint inspection, not pixels.)
 - Worker regression suite: 234/234 passing.
+
+## 11. Backend completion for the previously gated modules — 12 December 2026
+
+Migration `0038_premium_modules.sql` (additive, idempotent, applied by the staging and guarded production
+deployers) adds nine tables: `merchant_customers`, `merchant_discounts`, `support_tickets`,
+`support_messages`, `merchant_branding`, `merchant_integrations`, `upi_mandates`, `loyalty_accounts`,
+`loyalty_points_ledger`, with six supporting indexes. No existing table is altered.
+
+New owner API surface, all under `/api/admin/premium/*`, all requiring the existing admin authentication:
+
+| Module | Routes |
+| --- | --- |
+| Customers | `GET/POST /customers`, `PATCH /customers/:id` |
+| Catalogue | `GET/POST /products`, `PATCH /products/:id` (offer_catalog) |
+| Discounts | `GET/POST /discounts`, `PATCH /discounts/:id` |
+| Support inbox | `GET/POST /support/tickets`, `GET/POST/PATCH /support/tickets/:id` |
+| Disputes | `GET /disputes`, `POST /disputes/:id/evidence` |
+| Webhooks | `GET /webhooks`, `PATCH /webhooks/:id` |
+| Device fleet | `GET /devices`, `POST /devices/:id/revoke` (typed confirmation) |
+| Branding | `GET/PUT /branding` |
+| Integrations | `GET/POST /integrations`, `PATCH /integrations/:id` |
+| Mandates | `GET /mandates`, `POST /mandates` (refused while no adapter is configured) |
+| Loyalty | `GET /loyalty`, `POST /loyalty` (points only) |
+| Settlement | `GET /settlements` (derived, read-only) |
+| Summary | `GET /summary` |
+
+Every write appends an `audit_logs` row with actor, action (`premium.*`) and a metadata payload that
+contains no credentials, document bodies or notification text. Integration config rejects any key that
+looks like a secret. Device revocation requires the literal `REVOKE` confirmation.
+
+Safety invariants enforced in code and asserted by `worker/test/premium-modules.test.js`:
+
+- no premium route can write to `transactions`, `orders`, `payment_attempts`, `payment_links`,
+  `ledger_journals`, `ledger_entries` or `merchant_payment_confirmations`;
+- `bank_verified` is never set and `/settlements` reports `bank_verified_supported: false`;
+- `/settlements` states `paynex_holds_funds: false` and `ledger_equals_bank_balance: false`;
+- loyalty balances are points, reported with `stored_value: false`, and cannot go negative;
+- UPI mandate creation returns `503 provider_not_configured` with `rows_written: 0` until a mandate
+  provider adapter exists.

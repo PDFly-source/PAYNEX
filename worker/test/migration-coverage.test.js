@@ -54,7 +54,7 @@ test("the real tree passes migration tracking", () => {
   const { status, output } = check(root);
   assert.equal(status, 0, output);
   assert.match(output, /Migration tracking OK/);
-  assert.match(output, /deploy-production\.yml applies all 5 migrations from 0033 upwards once, in order/);
+  assert.match(output, /deploy-production\.yml applies all 6 migrations from 0033 upwards once, in order/);
 });
 
 test("production must apply 0033_personal_sweep.sql", () => {
@@ -83,6 +83,20 @@ test("production must apply 0034_rate_limit_prune.sql", () => {
   const { status, output } = check(root);
   assert.equal(status, 1, output);
   assert.match(output, /never applies 0034_rate_limit_prune\.sql/);
+});
+
+test("production must apply 0038_premium_modules.sql", () => {
+  const root = buildTree((tree) =>
+    editFile(tree, PRODUCTION_WORKFLOW, (text) =>
+      text.replace(
+        "        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0038_premium_modules.sql\n",
+        ""
+      )
+    )
+  );
+  const { status, output } = check(root);
+  assert.equal(status, 1, output);
+  assert.match(output, /never applies 0038_premium_modules\.sql/);
 });
 
 test("production must apply 0035_admin_sessions.sql", () => {

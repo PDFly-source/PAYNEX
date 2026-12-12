@@ -53,3 +53,13 @@ Financial safety boundaries remain unchanged: PAYNEX must not claim bank-confirm
 The current PR #70 head is `c1fd47cfc0a13786ad86aa7741ff1a92b4addfd7`. The GitHub connector did not return associated workflow runs or commit status checks at the time of this update, so CI for this exact head is **not verified here**. Do not call the change build-passing until the Android and Worker workflows report success on GitHub.
 
 **Decision: NOT production-ready.** Keep PR #31 and PR #70 as drafts. Do not merge, deploy production, apply remote migrations, or publish a release APK until CI, real Google configuration, physical device QA, security authorization tests and owner acceptance pass.
+
+
+## CI workflow trigger correction (12 December 2026)
+
+The stacked native PR base branch was added to the Android and Worker pull-request workflow branch filters on the parent implementation branch. The updated parent branch has started fresh CI runs:
+- Native unified Android build run: 48917927554 (in progress at last check).
+- Worker regression + LocalProof Android build run: 48917927553 (in progress at last check).
+- GitHub Pages build run: 48917927573 (success).
+
+These run results are tied to the parent implementation branch head, not yet proof of PR #70's own head. PR #70 must receive its own checks after its branch is updated and its pull-request event is observed. Do not infer a pass from an in-progress run.

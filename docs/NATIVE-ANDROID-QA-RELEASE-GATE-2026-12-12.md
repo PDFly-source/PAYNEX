@@ -63,3 +63,15 @@ The stacked native PR base branch was added to the Android and Worker pull-reque
 - GitHub Pages build run: 48917927573 (success).
 
 These run results are tied to the parent implementation branch head, not yet proof of PR #70's own head. PR #70 must receive its own checks after its branch is updated and its pull-request event is observed. Do not infer a pass from an in-progress run.
+
+
+## Latest CI recheck
+
+At the latest audit:
+- Worker regression job in run `48918177016` completed successfully, including migration validation, release-gate checks, syntax checks and Worker tests.
+- LocalProof Android debug APK job in that run was still building; no artifact was available yet.
+- Unified Owner APK job in run `48918177063` was still building; no artifact was available yet.
+- GitHub Pages run `48918177020` completed successfully.
+- PR #70 had no workflow runs attached to its head at this check.
+
+These are parent PR #31 checks, not PR #70 checks. Physical device QA and real Google sign-in remain pending.

@@ -176,18 +176,6 @@ jobs:
         run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='csp_reports'" --json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Apply native Owner session schema (idempotent)
-        working-directory: worker
-        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0037_native_owner_sessions.sql --env staging
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Verify native Owner session schema
-        working-directory: worker
-        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_sessions'" --json
-      - name: Verify native Google nonce schema
-        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_google_nonces'" --json
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy staging Worker only
         working-directory: worker
         run: npx wrangler@4.173.0 deploy --env staging

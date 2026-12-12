@@ -19,13 +19,14 @@ import { applySecurityHeaders } from "./security-headers.js";
 import { handleCspReportRequest, pruneCspReports } from "./csp-reports.js";
 import { pruneRateLimits } from "./rate-limits.js";
 import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
+import { handleNativeOwnerAuthRequest, verifyNativeOwnerAccess } from "./native-owner-auth.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature",
+    "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature,x-paynex-device",
     "access-control-max-age": "600",
     "vary": "Origin",
     "cache-control": "no-store"
@@ -38,8 +39,8 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = url.pathname === "/api/admin/key-login" ? "admin-key-login" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
+  const routeClass = (url.pathname === "/api/admin/key-login" || ["/api/native/owner/admin-key-login", "/api/native/owner/google-login", "/api/native/owner/google-nonce"].includes(url.pathname)) ? "admin-key-login" : url.pathname === "/api/native/owner/refresh" ? "native-owner-refresh" : url.pathname.startsWith("/api/native/owner/") ? "native-owner-session" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "native-owner-refresh" ? 30 : routeClass === "native-owner-session" ? 60 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
@@ -113,6 +114,8 @@ function sameOriginAdminRequest(request, url) {
   try { return new URL(origin).origin === url.origin; } catch { return false; }
 }
 async function authenticateAdmin(request, env) {
+  const nativeOwner = await verifyNativeOwnerAccess(request, env);
+  if (nativeOwner) return { ok: true, email: nativeOwner.email, authMethod: nativeOwner.authMethod, sessionId: nativeOwner.sessionId };
   if (await verifyAdminKeySession(request, env)) return { ok: true, email: "admin-secret-key", authMethod: "secret_key" };
   const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
   if (!allowedEmail) return { ok: false, status: 503, error: "Admin email allowlist is not configured" };
@@ -581,7 +584,8 @@ export default {
     }
     const origin = corsOrigin(request, env);
     if (request.method === "GET" && url.pathname === "/api/config") {
-      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL) }, environment: String(env.APP_ENV || "unknown"), capabilities: getPhaseCapabilitySnapshot() }, 200, "*");
+      const nativeGoogleClientId = String(env.NATIVE_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || "").trim();
+      return json({ auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), emailPassword: Boolean(env.RESEND_FROM_EMAIL), nativeGoogle: Boolean(nativeGoogleClientId) }, native_auth: { google_enabled: Boolean(nativeGoogleClientId && env.ADMIN_EMAIL), admin_key_enabled: /^[0-9a-f]{64}$/i.test(String(env.ADMIN_ACCESS_KEY || "")), google_client_source: env.NATIVE_GOOGLE_CLIENT_ID ? "native_google_client_id" : (env.GOOGLE_CLIENT_ID ? "shared_google_web_client_id" : "missing") }, native_google_client_id: nativeGoogleClientId, environment: String(env.APP_ENV || "unknown"), capabilities: getPhaseCapabilitySnapshot() }, 200, "*");
     }
     if (request.method === "OPTIONS") {
       return new Response(null, {
@@ -605,7 +609,7 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) {
       const rate = await enforceRateLimit(env, request, url);
-      if (rate.unavailable && url.pathname === "/api/admin/key-login") {
+      if (rate.unavailable && (url.pathname === "/api/admin/key-login" || url.pathname.startsWith("/api/native/owner/"))) {
         return json({ error: "Admin login rate limiter is temporarily unavailable. Try again shortly." }, 503, origin);
       }
       if (rate.limited) {
@@ -620,6 +624,10 @@ export default {
           }
         });
       }
+    }
+    if (url.pathname.startsWith("/api/native/owner/")) {
+      const nativeAuthResponse = await handleNativeOwnerAuthRequest(request, env, origin);
+      if (nativeAuthResponse) return nativeAuthResponse;
     }
     const cspReportResponse = await handleCspReportRequest(request, env);
     if (cspReportResponse) return cspReportResponse;

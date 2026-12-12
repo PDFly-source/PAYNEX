@@ -65,3 +65,26 @@ The only acceptable evidence is one of:
 - Do not print, copy or commit `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` or any token.
 - Do not claim registration is verified because `/api/auth/callback/google` answers.
 - Do not "fix" a mismatch by loosening `trustedOrigins` or by removing `useSecureCookies`.
+
+## Owner confirmation — 12 December 2026
+
+The owner updated Google Cloud Console: the previous redirect URI was removed and exactly
+two were added.
+
+- Production: `https://paynex-api.sbn50088.workers.dev/api/auth/callback/google`
+- Staging: `https://paynex-api-v2-staging.sbn50088.workers.dev/api/auth/callback/google`
+
+Repository configuration matches both, verified read-only this date:
+
+| Environment | `BETTER_AUTH_URL` | Derived callback | Match |
+| --- | --- | --- | --- |
+| Production | `https://paynex-api.sbn50088.workers.dev` | `https://paynex-api.sbn50088.workers.dev/api/auth/callback/google` | exact, no trailing slash |
+| Staging | `https://paynex-api-v2-staging.sbn50088.workers.dev` | `https://paynex-api-v2-staging.sbn50088.workers.dev/api/auth/callback/google` | exact, no trailing slash |
+
+`worker/src/auth.js` contains no `callbackURL`, `redirectURI` or `redirect_uri` override, so
+Better Auth derives the callback from `BETTER_AUTH_URL` alone. Both live routes answer
+`302` on `GET /api/auth/callback/google`, so the handler is deployed in both environments.
+
+**Status:** configuration and registration are now consistent. A real Google sign-in has
+**NOT** been performed, so `redirect_uri_mismatch` at runtime is untested, not disproven.
+No client id, secret or token was read, printed or changed.

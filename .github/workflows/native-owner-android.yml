@@ -1,0 +1,65 @@
+name: PAYNEX Native Owner Android
+on:
+  push:
+    branches: [feat/native-owner-android-app]
+    paths: ["android/**", ".github/workflows/native-owner-android.yml"]
+  pull_request:
+    branches: [main, feat/native-owner-android-app]
+    paths: ["android/**", ".github/workflows/native-owner-android.yml"]
+jobs:
+  build-unified-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android 16 SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Set up Gradle with dependency cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Test and assemble the single PAYNEX APK (retry transient repository throttling)
+        working-directory: android
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if gradle --no-daemon :ownerApp:testDebugUnitTest :ownerApp:assembleDebug :ownerApp:lintDebug; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then echo "Gradle attempt $attempt failed; retrying transient dependency throttling."; sleep $((attempt * 30)); fi
+          done
+          exit 1
+      - name: Verify exactly one application APK artifact
+        shell: bash
+        run: |
+          APK="android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk"
+          test -s "$APK"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          p=sys.argv[1]
+          with zipfile.ZipFile(p) as z:
+              names=z.namelist()
+              assert "AndroidManifest.xml" in names
+              assert any(n.startswith("classes") and n.endswith(".dex") for n in names)
+          print("Unified PAYNEX APK archive structure verified:", p)
+          PY
+      - name: Upload unified PAYNEX debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: paynex-all-in-one-debug-apk-api36
+          path: android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Print Android lint report for diagnostics
+        if: always()
+        run: |
+          report="android/ownerApp/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [ -f "$report" ]; then cat "$report"; fi

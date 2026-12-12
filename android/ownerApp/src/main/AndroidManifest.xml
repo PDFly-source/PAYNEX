@@ -1,0 +1,30 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:allowBackup="false"
+        android:label="PAYNEX"
+        android:icon="@drawable/ic_owner_launcher"
+        android:roundIcon="@drawable/ic_owner_launcher"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.PaynexOwner">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+
+        <!-- LocalProof screens and listener are compiled into this same PAYNEX APK. -->
+        <activity
+            android:name="com.paynex.localproof.MainActivity"
+            android:exported="false"
+            android:label="LocalProof"
+            android:theme="@style/Theme.PAYNEX"
+            android:windowSoftInputMode="adjustResize" />
+        <service
+            android:name="com.paynex.localproof.LocalProofNotificationListener"
+            android:label="PAYNEX LocalProof notification observation"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+    </application>
+</manifest>

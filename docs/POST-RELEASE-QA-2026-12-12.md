@@ -97,3 +97,59 @@ in place of log review.
 Saved views are explicitly labelled as stored in this browser, in the toolbar control, the
 option label and the naming prompt. Account-level persistence would need a new migration
 and is deliberately deferred.
+
+## Dispute evidence workflow (staging, synthetic fixture)
+
+There is no dispute create endpoint by design, and `payment_disputes.transaction_id` is
+`NOT NULL` with a foreign key to `transactions`, so a staging fixture needs a synthetic
+transaction row as well. Both rows were inserted directly into `paynex-v2-staging` with
+`qa_` markers and UUID ids, then removed. Nothing was written to `paynex-db`.
+
+| Check | Result |
+| --- | --- |
+| `GET /api/admin/premium/disputes/{id}` without a session | 401 |
+| Same call with a merchant API key | 401 |
+| Admin secret-key session, dispute detail | 200, `evidence` 0, `payment_state_unchanged` true |
+| `GET /api/admin/premium/disputes?merchant_id=...` | 200, the fixture is returned |
+| `POST .../evidence` first entry | 200, `entries` 1, status `submitted` |
+| `POST .../evidence` second entry | 200, `entries` 2 |
+| Detail after two entries | 200, history 2, status `submitted` |
+| Synthetic transaction after the workflow | `pending`, `unverified`, `verified_at` NULL |
+| Audit rows for the dispute | 2 x `premium.dispute.evidence_recorded` |
+
+The transaction staying `pending` and `unverified` is the point: recording evidence never
+confirms a payment.
+
+## Cleanup evidence
+
+After the run: `payment_disputes` 0 rows, `transactions` 0 rows, and 0 rows matching any
+`qa` marker (`reason_code LIKE 'qa%'`, ticket subjects `QA %`, `payer_reference =
+'qa_synthetic_no_payer'`). The two earlier malformed fixture attempts were deleted in the
+same run before the UUID fixtures were created.
+
+## Worker log access
+
+The Cloudflare token available to the agent reads D1 and account analytics, but it cannot
+list or create API tokens (403) and the Workers observability telemetry endpoint rejects
+the query, so per-request log lines are not readable from here.
+
+Aggregate health since the release (GraphQL `workersInvocationsAdaptive`, `paynex-api`,
+17:38Z onwards): 112 requests, 0 errors, every invocation
+status `success`.
+
+To read individual logs, create a token with only: Account -> Workers Observability: Read
+and Account -> Account Analytics: Read, scoped to the PAYNEX account, no zone, D1 write or
+Workers Scripts edit permissions. Store it as a separate secret, not as
+`CLOUDFLARE_API_TOKEN`.
+
+## Saved views
+
+Saved views stay browser-only (`localStorage`, per module, capped at 8). Account-level
+persistence would need migration `0039` and is not approved, so nothing was added.
+
+## Remaining work
+
+1. Cloudflare observability token (spec above) to inspect per-request production logs.
+2. Account-level saved views, only if migration `0039` is approved.
+3. Optional: a dispute create endpoint, which would remove the need for a synthetic
+   transaction fixture in future staging tests.

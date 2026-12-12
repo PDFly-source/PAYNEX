@@ -77,14 +77,14 @@ test("the plan separates present, missing and unverifiable migrations", () => {
   assert.deepEqual(plan.missing[0].absent, [{ type: "index", index: "ib" }]);
 });
 
-test("the repository's own migrations parse and end at 0036", () => {
+test("the repository's own migrations parse and end at 0037", () => {
   const migrations = readMigrations();
-  assert.equal(migrations.length, 36);
-  assert.equal(migrations.at(-1).name, "0036_csp_reports.sql");
+  assert.equal(migrations.length, 37);
+  assert.equal(migrations.at(-1).name, "0037_native_owner_sessions.sql");
   assert.ok(migrations.every((m) => typeof m.sql === "string" && m.sql.length > 0));
   const names = migrations.map((m) => m.name);
   assert.equal(new Set(names).size, names.length, "migration filenames must be unique");
-  assert.equal(names.filter((n) => /^0037_/.test(n)).length, 0, "no 0037 migration may exist while provider_events is deferred");
+  assert.equal(names.filter((n) => /^0037_/.test(n)).length, 1, "native Owner session migration must be present exactly once");
   assert.equal(names.filter((n) => n.includes("provider_events")).length, 1, "only the deferred 0002 provider_events file exists");
 });
 

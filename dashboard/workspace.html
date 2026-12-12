@@ -336,6 +336,23 @@ td.wrap{white-space:normal;max-width:340px}
     get: function (k, d) { try { var v = localStorage.getItem("paynex.ws." + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set: function (k, v) { try { localStorage.setItem("paynex.ws." + k, JSON.stringify(v)); } catch (e) {} }
   };
+
+  // Saved views: name + filter/sort/page-size, persisted in this browser only.
+  var VIEWS = {
+    list: function (mid) { return LS.get("views." + mid, []); },
+    save: function (mid, view) {
+      var all = VIEWS.list(mid).filter(function (v) { return v.name !== view.name; });
+      all.push(view);
+      all = all.slice(-8);
+      LS.set("views." + mid, all);
+      return all;
+    },
+    drop: function (mid, name) {
+      var all = VIEWS.list(mid).filter(function (v) { return v.name !== name; });
+      LS.set("views." + mid, all);
+      return all;
+    }
+  };
   var state = {
     crudMerchant: localStorage.getItem("paynex.crudMerchant") || "",
     authed: false,
@@ -591,6 +608,33 @@ td.wrap{white-space:normal;max-width:340px}
     var search = el("input"); search.type = "search"; search.placeholder = "Filter these rows…"; search.setAttribute("aria-label", "Filter rows");
     search.addEventListener("input", function () { t.q = search.value; t.page = 1; paint(); });
     tb.appendChild(search);
+    var viewsSel = el("select"); viewsSel.setAttribute("aria-label", "Saved views");
+    var paintViews = function () {
+      viewsSel.textContent = "";
+      var o0 = el("option", null, "Saved views"); o0.value = ""; viewsSel.appendChild(o0);
+      VIEWS.list(m.id).forEach(function (v) { var o = el("option", null, v.name); o.value = v.name; viewsSel.appendChild(o); });
+    };
+    paintViews();
+    viewsSel.addEventListener("change", function () {
+      var picked = viewsSel.value; if (!picked) return;
+      var v = VIEWS.list(m.id).filter(function (x) { return x.name === picked; })[0];
+      if (!v) return;
+      t.q = v.q || ""; t.sort = v.sort || null; t.dir = v.dir || 1; t.page = 1;
+      if (v.size) t.size = v.size;
+      search.value = t.q; size.value = String(t.size); paint();
+      toast("Applied view: " + picked);
+    });
+    tb.appendChild(viewsSel);
+    tb.appendChild(btn("Save view", "btn-sm", function () {
+      var name = window.prompt("Name this view. Filters, sort and page size are stored in this browser.", t.q ? t.q.slice(0, 24) : "All rows");
+      if (!name) return;
+      VIEWS.save(m.id, { name: String(name).slice(0, 40), q: t.q, sort: t.sort, dir: t.dir, size: t.size });
+      paintViews(); toast("View saved", "ok");
+    }));
+    tb.appendChild(btn("Delete view", "btn-sm", function () {
+      if (!viewsSel.value) { toast("Pick a saved view first", "warn"); return; }
+      VIEWS.drop(m.id, viewsSel.value); paintViews(); toast("View deleted");
+    }));
     var size = el("select"); size.setAttribute("aria-label", "Rows per page");
     [12, 25, 50, 100].forEach(function (n) { var o = el("option", null, n + " / page"); o.value = n; if (n === t.size) o.selected = true; size.appendChild(o); });
     size.addEventListener("change", function () { t.size = Number(size.value); t.page = 1; paint(); });
@@ -1158,6 +1202,7 @@ td.wrap{white-space:normal;max-width:340px}
         { label: "Resolve", body: { status: "resolved" } },
         { label: "Close", body: { status: "closed" }, confirm: "Close this ticket?" }
       ],
+      bulkStatus: ["open", "pending", "resolved", "closed"],
       note: "Support threads are owner-visible records. Nothing here messages a customer automatically."
     },
     "support-inbox": {
@@ -1174,6 +1219,7 @@ td.wrap{white-space:normal;max-width:340px}
         { label: "Reopen", body: { status: "open" } },
         { label: "Resolve", body: { status: "resolved" } }
       ],
+      bulkStatus: ["open", "pending", "resolved", "closed"],
       note: "Inbound channels are recorded when a merchant or owner adds a message. No external mail is sent from this console."
     },
     "disputes-evidence": {
@@ -1436,6 +1482,9 @@ td.wrap{white-space:normal;max-width:340px}
     var wrap = el("div", "table-wrap");
     var table = el("table", "table");
     var thead = el("thead"), tr = el("tr");
+    var selected = {}, bulk = null;
+    var selectedCount = function () { return Object.keys(selected).filter(function (k) { return selected[k]; }).length; };
+    if (cfg.bulkStatus) tr.appendChild(el("th", null, "sel"));
     cols.forEach(function (c) { tr.appendChild(el("th", null, c.replace(/_/g, " "))); });
     if (cfg.actions || cfg.rowForm || cfg.typedConfirm || cfg.thread || cfg.evidence) tr.appendChild(el("th", null, "actions"));
     thead.appendChild(tr); table.appendChild(thead);
@@ -1444,6 +1493,13 @@ td.wrap{white-space:normal;max-width:340px}
       tbody.textContent = "";
       list.forEach(function (row) {
         var r = el("tr");
+        if (cfg.bulkStatus) {
+          var tdc = el("td");
+          var cb = el("input"); cb.type = "checkbox"; cb.checked = !!selected[row.id];
+          cb.setAttribute("aria-label", "Select row");
+          cb.addEventListener("change", function () { selected[row.id] = cb.checked; if (bulk) bulk.refresh(); });
+          tdc.appendChild(cb); r.appendChild(tdc);
+        }
         cols.forEach(function (c) {
           var v = row[c];
           var text = v === null || v === undefined ? "—" : String(v);
@@ -1497,6 +1553,33 @@ td.wrap{white-space:normal;max-width:340px}
     });
     table.appendChild(tbody);
     wrap.appendChild(table);
+    if (cfg.bulkStatus) {
+      var bulkBar = el("div", "crud-bar");
+      var countPill = el("span", "pill", "0 selected");
+      var statusSel = el("select"); statusSel.setAttribute("aria-label", "Bulk status");
+      cfg.bulkStatus.forEach(function (st) { var o = el("option", null, st); o.value = st; statusSel.appendChild(o); });
+      var applyBtn = btn("Apply to selected", "btn-sm", async function () {
+        var ids = Object.keys(selected).filter(function (k) { return selected[k]; });
+        if (!ids.length) { toast("Select at least one row", "warn"); return; }
+        var target = statusSel.value;
+        var typed = window.prompt('Type APPLY to set ' + ids.length + ' record(s) to "' + target + '". Every change is written to the audit log.', "");
+        if (typed !== "APPLY") { toast("Bulk change not confirmed", "warn"); return; }
+        applyBtn.disabled = true;
+        var done = 0, failed = 0;
+        for (var i = 0; i < ids.length; i++) {
+          try {
+            await api(cfg.list + "/" + ids[i], { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: target }) });
+            done++;
+          } catch (e) { failed++; }
+        }
+        applyBtn.disabled = false;
+        toast("Bulk status: " + done + " updated" + (failed ? ", " + failed + " failed" : ""), failed ? "warn" : "ok");
+        render(m);
+      });
+      bulkBar.appendChild(countPill); bulkBar.appendChild(statusSel); bulkBar.appendChild(applyBtn);
+      bulk = { refresh: function () { countPill.textContent = selectedCount() + " selected"; } };
+      host.appendChild(bulkBar);
+    }
     host.appendChild(wrap);
   }
 

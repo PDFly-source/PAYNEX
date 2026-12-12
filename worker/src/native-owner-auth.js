@@ -131,6 +131,33 @@ async function verifyGoogleIdToken(token, env, expectedNonce) {
   }
 }
 
+// Fail closed when migration 0037 has not been applied. Without the table every
+// native route would surface a 500 and the app would show a generic error; a 503
+// with a named migration is honest and actionable.
+const NATIVE_SCHEMA_MISSING = {
+  error: "Native Owner sessions are not provisioned. Apply migration 0037_native_owner_sessions.sql first.",
+  code: "native_sessions_not_provisioned"
+};
+
+function isMissingNativeSessions(error) {
+  return /no such table:?\s*native_owner_sessions/i.test(String((error && error.message) || error || ""));
+}
+
+let nativeSchemaReady = false;
+
+async function ensureNativeSchema(env) {
+  if (nativeSchemaReady) return true;
+  try {
+    await env.DB.prepare("SELECT 1 FROM native_owner_sessions LIMIT 1").first();
+    nativeSchemaReady = true;
+    return true;
+  } catch (error) {
+    if (isMissingNativeSessions(error)) return false;
+    // Any other database problem is left to the route so it can report its own status.
+    return true;
+  }
+}
+
 export async function verifyNativeOwnerAccess(request, env) {
   const token = bearer(request);
   if (!token) return null;
@@ -153,6 +180,8 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
   if (request.method !== "POST" && !(request.method === "GET" && url.pathname === "/api/native/owner/session")) {
     return response({ error: "Method not allowed" }, 405, origin);
   }
+
+  if (!(await ensureNativeSchema(env))) return response(NATIVE_SCHEMA_MISSING, 503, origin);
 
   if (request.method === "POST" && url.pathname === "/api/native/owner/google-nonce") {
     try {

@@ -153,3 +153,58 @@ persistence would need migration `0039` and is not approved, so nothing was adde
 2. Account-level saved views, only if migration `0039` is approved.
 3. Optional: a dispute create endpoint, which would remove the need for a synthetic
    transaction fixture in future staging tests.
+
+## Observability token verification (13 December 2026, 00:45Z)
+
+A separate read-only Cloudflare token was created by the owner as the secret
+`CLOUDFLARE_OBSERVABILITY_TOKEN`. It is not `CLOUDFLARE_API_TOKEN`, which is untouched.
+No token value was printed, decoded or logged at any point; every check used it only as an
+environment variable. The secret also exists in the repository's Actions secrets (created
+2026-12-12T19:08:18Z); values are write-only and were never read.
+
+### Permission probes (read-only calls only)
+
+| Probe | Result | Meaning |
+|---|---|---|
+| `POST /accounts/{id}/d1/database/paynex-db/query` | 403 | Cannot read or write D1, so no production data access |
+| `GET /accounts/{id}/workers/scripts/paynex-api/secrets` | 403 | Cannot read or list Worker secrets |
+| `GET /accounts/{id}/tokens` | 403 | Cannot create or manage API tokens |
+| `GET /accounts/{id}/workers/scripts` | 200 | Can list Worker script names: broader than intended, read-only |
+| `GET /zones` | 200 | Can list zones: broader than intended, read-only |
+| `POST /graphql` workersInvocationsAdaptive | 200 | Account analytics readable, as intended |
+| `GET /user/tokens/verify` | 401 | Expected for an account-owned token; not a failure |
+
+Editing or deploying a Worker was **not** tested, because proving a denial would mean
+attempting a production write. The D1 and secrets denials above show the write and
+sensitive paths are closed, but "cannot edit scripts" remains unproven by test.
+
+### Log access
+
+Per-request log retrieval is **not available** with this token:
+
+- `POST /accounts/{id}/workers/observability/telemetry/query` returns `400 Query not found`:
+  the endpoint expects a saved query id, and no saved-query listing endpoint exists
+  (`/telemetry/queries` returns 404).
+- `wrangler tail paynex-api` could not run: wrangler 4.173.0 requires Node 22.19 or newer
+  and this sandbox has Node 20.20.2.
+
+What is available is the analytics dataset, which reports request and error counts but not
+individual log lines.
+
+### Aggregate evidence, window 2026-12-12T17:38:00Z to 2026-12-13T00:45:00Z
+
+| Script | Requests | Errors | Status |
+|---|---|---|---|
+| `paynex-api` (production) | 133 | 0 | all `success` |
+
+This is consistent with the earlier 112-request, 0-error reading: the same window simply
+grew by 21 requests with no failures. No warnings or exceptions are reported at this level,
+so there are no sanitised log examples to show; inventing them would be fabrication.
+
+### Still limited
+
+- No per-request log lines, so no stack traces or individual request ids.
+- To close that, either create a saved telemetry query in the Cloudflare dashboard and share
+  its id, or run `wrangler tail` from a machine with Node 22 or newer.
+- Consider narrowing the token to Workers Observability: Read and Account Analytics: Read if
+  the Workers Scripts list and zone list grants were not intended.

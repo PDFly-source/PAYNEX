@@ -192,3 +192,15 @@
 - These are debug APKs, not signed production releases. CI success does not establish physical Android 16 runtime acceptance or live account/session behaviour.
 - Remaining gates: refresh-token rotation/reuse/expiry/revocation runtime tests; role isolation and full module-specific CRUD/UI; device acceptance including sign-in, process death and LocalProof notification/offline regression. The 60 route IDs remain a navigation foundation, not 60 completed native modules.
 - PR #88 remains Open + Draft. No production deployment, production D1 writes/migrations, secrets changes, credential rotation, or real-money testing was performed.
+
+
+## Single-APK distribution correction — 13 December 2026
+
+- Confirmed the Owner application is the only installable launcher package: `com.paynex.owner`.
+- `ownerApp` compiles LocalProof Kotlin sources and resources through its source sets, and its manifest registers the LocalProof device console Activity and notification-listener service. LocalProof is opened from PAYNEX navigation; it does not require a second install.
+- The prior Worker CI also uploaded a separate `app-debug.apk` from the LocalProof source-compatibility Gradle module. That artifact was a build/test convenience, not the final product architecture, and was confusing as a second installable app.
+- Updated `.github/workflows/worker-tests.yml`: the LocalProof job now only compiles/tests the source compatibility module and no longer uploads a LocalProof APK. The unified Owner workflow remains the sole distributable APK artifact producer.
+- Updated `android/README.md` to state the one-app rule and the build/test commands.
+- Change commits: `261cd6e7c6a3389470f303ea0f17e4777afd435f`, `962642ee0dd771586d271c924db48f38a293a6c0`, `aadf42ece351eb0c9f4d811c976adba0a1e282dd`.
+- Fresh CI must pass on the resulting head before the single combined APK is treated as verified. The previous Owner artifact on run #250 was built before this workflow/documentation correction, though the Owner source set already included LocalProof.
+- Still required: inspect the next combined APK's DEX/manifest to confirm LocalProof listener and UI classes are packaged; physical Android 16 install/permission/background/offline tests; Owner auth/session runtime tests; and the remaining module-specific UI/CRUD. No production deploy, D1 writes/migrations, secret changes or real-money tests.

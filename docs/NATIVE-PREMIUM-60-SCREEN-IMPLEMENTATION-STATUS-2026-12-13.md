@@ -76,3 +76,11 @@
 - Added unit coverage for valid positive counts, true zero, missing fields, negative values, non-numeric values and a missing counts object.
 - Commits: `961efe96844e90447060692cd45df6edbd002120` (testable parser) and `30142cd2248e3cc9c22bb38dc3e38bcbf9098bfc` (analytics edge-case tests).
 - CI for this exact head must be checked before claiming PASS or distributing an APK. No production deployment or production data write.
+
+## Native CRUD list filtering and analytics parser tests — 13 December 2026
+
+- Added a reusable case-insensitive native record filter across ID, title, kind, display name, customer reference, coupon code, subject, label, URL and status.
+- Added unit coverage for empty query, case-insensitive matching, multiple record fields and no-match behavior.
+- Tightened analytics count parsing: only finite, non-negative integer values are accepted; fractional, invalid and out-of-range values remain unavailable rather than being truncated.
+- Added analytics test cases for fractional and string-encoded numbers.
+- These are code and unit-test changes only. CI is required before marking them verified; no production deployment or live payment operation was performed.

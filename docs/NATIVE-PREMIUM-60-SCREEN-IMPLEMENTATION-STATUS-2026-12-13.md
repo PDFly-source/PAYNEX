@@ -57,3 +57,13 @@
 6. Complete auth/session tests, offline/process-death/accessibility tests and LocalProof regression tests.
 7. Update the physical Android 16 acceptance checklist; owner device testing remains an external gate.
 8. Keep PR draft and production untouched until all code-side gates pass and owner explicitly approves release.
+
+
+## Follow-up hardening — native form validation
+
+- Extracted native create-form validation into `NativePremiumFormValidation.kt` so it can be unit tested independently.
+- Client-side validation now checks merchant UUID shape, product kinds/positive minor-unit amount/subscription duration, discount code and percent bounds, customer reference/email shape, support subject/priority/message, HTTPS-only integration endpoint hints, and non-zero bounded loyalty point adjustments.
+- Added unit tests for valid and invalid cases across all six create forms.
+- Server-side Worker validation remains authoritative; this client validation is usability only.
+- Latest code commits: `2c3412a` (native record labels and stricter form validation), `c2b7806` (extract validation helper), `e10c877` (helper source), `0421cc7` (unit tests).
+- Fresh Android build for the validation changes must pass before producing a release artifact. No production deploy, D1 production write, or secret change.

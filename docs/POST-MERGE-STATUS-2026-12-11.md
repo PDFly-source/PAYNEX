@@ -1,3 +1,6 @@
+> **Historical record.** This 11 December audit is retained as a dated snapshot; it is not current deployment status.
+> Current production status is recorded in `docs/PAYNEX-HANDOVER.md` and `docs/POST-RELEASE-QA-2026-12-12.md`.
+
 # PAYNEX post-merge status and release blockers
 
 **Audit date:** 11 December 2026

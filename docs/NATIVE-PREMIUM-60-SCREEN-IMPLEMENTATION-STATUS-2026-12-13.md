@@ -67,3 +67,12 @@
 - Server-side Worker validation remains authoritative; this client validation is usability only.
 - Latest code commits: `2c3412a` (native record labels and stricter form validation), `c2b7806` (extract validation helper), `e10c877` (helper source), `0421cc7` (unit tests).
 - Fresh Android build for the validation changes must pass before producing a release artifact. No production deploy, D1 production write, or secret change.
+
+## Analytics correctness hardening — 13 December 2026
+
+- Owner Live Analytics now treats absent, null, non-numeric and negative count fields as unavailable instead of silently rendering fabricated zeroes.
+- A real API-provided numeric zero remains a valid zero.
+- Metric bars render only for valid returned values; unavailable fields are labelled as not returned by the API.
+- Added unit coverage for valid positive counts, true zero, missing fields, negative values, non-numeric values and a missing counts object.
+- Commits: `961efe96844e90447060692cd45df6edbd002120` (testable parser) and `30142cd2248e3cc9c22bb38dc3e38bcbf9098bfc` (analytics edge-case tests).
+- CI for this exact head must be checked before claiming PASS or distributing an APK. No production deployment or production data write.

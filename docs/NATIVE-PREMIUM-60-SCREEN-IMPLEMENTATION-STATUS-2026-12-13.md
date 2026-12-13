@@ -215,3 +215,13 @@
 - Fixed the Premium Workspace LocalProof route and sidebar item to open the embedded LocalProof device console directly, handing off the Worker URL and merchant key which is re-encrypted with LocalProof's own Android Keystore alias. No companion APK is needed. Commit `0e4de7a48529151812f546e968ae9176788e651f`.
 - Exact latest source-head Android run #259 is in progress: https://github.com/PDFly-source/PAYNEX/actions/runs/49134143307. Do not call the latest navigation change verified until this run passes and its APK is inspected.
 - Remaining product gaps are still substantial: 60 catalog routes are navigation entries, not 60 completed native modules. Module-specific screens/actions, full CRUD where backend routes exist, authenticated runtime, physical Android 16 acceptance, signed release and security review remain open. No production deployment, production D1 writes/migrations, secrets changes or real-money tests.
+
+
+## Native reconciliation and risk review queue — 13 December 2026
+
+- Added native Owner review queues for Reconciliation, Bank Reconciliation, Risk & Fraud Rules and Fraud Review Queue.
+- Reconciliation cards expose transaction/merchant/reason/amount context, search and the existing audited Investigate / Resolve / Ignore actions. Each action requires a non-empty audit note and posts to the existing `/api/admin/reconciliation/{id}/{action}` endpoint.
+- Risk cards expose open risk flags with search and existing Mark reviewed / Dismiss actions through `/api/admin/risk-flags/{id}/{action}`; both require an audit note.
+- Queue actions use the Owner session refresh path and refresh the list after success. They do not assert bank settlement, auto-confirm a payment or modify customer funds.
+- Source commit: `0496174b1e4bb92e52042173197ef1584ba31187`.
+- Build/test verification for this exact commit is pending; previous verified APK #262 does not contain these latest review queue changes.

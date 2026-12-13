@@ -5,7 +5,7 @@ on:
     # chore/staging-migration-tracking-20261211 is here so a PR stacked on that branch
     # still gets CI; remove it once PR #59 is merged. feat/csp-report-collector-20261211
     # is here for the same reason until PR #60 is merged.
-    branches: [main, feat/native-owner-android-app, chore/staging-migration-tracking-20261211, feat/csp-report-collector-20261211, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
+    branches: [main, feat/native-owner-android-app, feat/native-premium-create-forms-20261213, chore/staging-migration-tracking-20261211, feat/csp-report-collector-20261111, feat/hybrid-settlement-commission-ready-20261129, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
   push:
     branches: [main, feat/provider-contract-hardening, feat/better-auth-google-email, feat/phase3-unified-checkout-byok-20261129, integration/paynex-v2-auth-safe-20261130, feat/oxigendev-limited-merchant-access, feat/localproof-secure-device-observation, feat/localproof-durable-observation-queue]
 
@@ -97,7 +97,7 @@ jobs:
       - name: Run worker tests
         run: npm test
 
-  android-debug-apk:
+  localproof-module-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,17 +111,10 @@ jobs:
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-      - name: Build LocalProof debug APK
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Compile and test LocalProof module (no distributable APK)
         uses: gradle/gradle-build-action@v3
         with:
           gradle-version: "8.11.1"
           build-root-directory: android
-          arguments: --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: paynex-localproof-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+          arguments: --no-daemon :app:testDebugUnitTest :app:compileDebugKotlin

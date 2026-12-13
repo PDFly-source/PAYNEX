@@ -1,6 +1,8 @@
 package com.paynex.owner
 
 import android.os.Bundle
+import org.json.JSONObject
+import org.json.JSONArray
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -140,7 +142,7 @@ private fun PremiumWorkspace() {
                                 when {
                                     apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
                                     apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
-                                    apiPanel.data.isNotBlank() -> Text(apiPanel.data, color = Color(0xFFD5E5F6), fontSize = 10.sp)
+                                    apiPanel.data.isNotBlank() -> ApiJsonViewer(apiPanel.data)
                                 }
                             }
                         }
@@ -172,6 +174,47 @@ private fun PremiumWorkspace() {
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun ApiJsonViewer(payload: String) {
+    val obj = remember(payload) { runCatching { JSONObject(payload) }.getOrNull() }
+    val array = remember(payload) { runCatching { JSONArray(payload) }.getOrNull() }
+    if (obj != null) {
+        val keys = remember(payload) { obj.keys().asSequence().toList() }
+        Column(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+            Text("LIVE WORKER DATA  ·  ${keys.size} FIELDS", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                items(keys) { key ->
+                    val value = obj.opt(key)
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1727)),
+                        shape = RoundedCornerShape(9.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(9.dp)) {
+                            Text(key.replace('_', ' ').uppercase(), color = Soft, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text(value?.toString() ?: "—", color = Color(0xFFD5E5F6), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    } else if (array != null) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+            Text("LIVE WORKER DATA  ·  ${array.length()} ROWS", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                items(array.length()) { index ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1727)),
+                        shape = RoundedCornerShape(9.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(array.opt(index).toString(), color = Color(0xFFD5E5F6), fontSize = 11.sp,
+                            modifier = Modifier.padding(9.dp))
+                    }
+                }
+            }
+        }
+    } else {
+        Text(payload, color = Color(0xFFFFB4AB), fontSize = 11.sp)
     }
 }
 

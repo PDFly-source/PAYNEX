@@ -222,7 +222,26 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                                     apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
                                     apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
                                     apiPanel.data.isNotBlank() -> {
-                                        ApiJsonViewer(apiPanel.data)
+                                        if (selectedId !in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
+                                            ApiJsonViewer(apiPanel.data)
+                                        }
+                                        if (selectedId in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
+                                            NativeReviewQueue(selectedId, apiPanel.data) { actionPath, payload ->
+                                                scope.launch {
+                                                    actionMessage = "Recording audited review…"
+                                                    try {
+                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                            val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
+                                                            PaynexApi.ownerRequest(workerBase, actionPath, method = "POST", token = token, body = payload)
+                                                        }
+                                                        actionMessage = "Review action recorded. Refreshing queue."
+                                                        refreshCounter++
+                                                    } catch (error: Exception) {
+                                                        actionMessage = error.message ?: "Review action failed."
+                                                    }
+                                                }
+                                            }
+                                        }
                                         PremiumCrudActions(selectedId, apiPanel.data) { actionPath, actionMethod, payload ->
                                             scope.launch {
                                                 actionMessage = "Updating securely…"
@@ -434,6 +453,104 @@ private fun ApiJsonViewer(payload: String) {
         }
     } else {
         Text(payload, color = Color(0xFFFFB4AB), fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun NativeReviewQueue(
+    moduleId: String,
+    payload: String,
+    onAction: (String, JSONObject) -> Unit
+) {
+    val isRisk = moduleId in setOf("risk-fraud-rules", "fraud-queue")
+    val rows = remember(payload, isRisk) {
+        runCatching {
+            val obj = JSONObject(payload)
+            obj.optJSONArray(if (isRisk) "flags" else "cases") ?: JSONArray()
+        }.getOrElse { JSONArray() }
+    }
+    var search by remember(moduleId) { mutableStateOf("") }
+    val filtered = remember(rows, search) {
+        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
+            val query = search.trim()
+            query.isBlank() || listOf(
+                "id", "transaction_id", "merchant_id", "business_name", "provider",
+                "reason_code", "flag_code", "severity", "status", "amount_minor", "currency"
+            ).joinToString(" ") { item.optString(it) }.contains(query, ignoreCase = true)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(
+            if (isRisk) "OPEN RISK REVIEW · ${filtered.size}/${rows.length()}" else "RECONCILIATION CASES · ${filtered.size}/${rows.length()}",
+            color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold
+        )
+        OutlinedTextField(
+            value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Search transaction, merchant, reason or status") }, singleLine = true
+        )
+        if (filtered.isEmpty()) {
+            Text("No matching open records returned by the API.", color = Soft, fontSize = 11.sp)
+        }
+        filtered.forEach { item ->
+            val id = item.optString("id")
+            if (id.isNotBlank()) {
+                var note by remember(id) { mutableStateOf("") }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1727)),
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            if (isRisk) item.optString("flag_code", "Risk flag") else item.optString("business_name", "Merchant case"),
+                            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                        )
+                        val amount = item.optLong("amount_minor", -1L)
+                        val amountText = if (!isRisk && amount >= 0L) {
+                            " · " + item.optString("currency", "") + " " + "%.2f".format(java.util.Locale.US, amount / 100.0)
+                        } else ""
+                        Text(
+                            "Transaction: ${item.optString("transaction_id", "—")}\n" +
+                                "Reason: ${item.optString(if (isRisk) "severity" else "reason_code", "—")} · Status: ${item.optString("status", "open")}" + amountText,
+                            color = Soft, fontSize = 10.sp
+                        )
+                        OutlinedTextField(
+                            value = note, onValueChange = { note = it.take(500) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Required audit note") }, minLines = 2
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            if (isRisk) {
+                                OutlinedButton(
+                                    onClick = { onAction("/api/admin/risk-flags/$id/review", JSONObject().put("note", note.trim())) },
+                                    enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
+                                ) { Text("Mark reviewed") }
+                                OutlinedButton(
+                                    onClick = { onAction("/api/admin/risk-flags/$id/dismiss", JSONObject().put("note", note.trim())) },
+                                    enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
+                                ) { Text("Dismiss") }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onAction("/api/admin/reconciliation/$id/investigate", JSONObject().put("note", note.trim())) },
+                                    enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
+                                ) { Text("Investigate") }
+                                OutlinedButton(
+                                    onClick = { onAction("/api/admin/reconciliation/$id/resolve", JSONObject().put("note", note.trim())) },
+                                    enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
+                                ) { Text("Resolve") }
+                                OutlinedButton(
+                                    onClick = { onAction("/api/admin/reconciliation/$id/ignore", JSONObject().put("note", note.trim())) },
+                                    enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
+                                ) { Text("Ignore") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            "Actions require a written audit note and use existing Owner admin endpoints. They do not verify bank settlement or mark a payment paid.",
+            color = Soft, fontSize = 9.sp
+        )
     }
 }
 

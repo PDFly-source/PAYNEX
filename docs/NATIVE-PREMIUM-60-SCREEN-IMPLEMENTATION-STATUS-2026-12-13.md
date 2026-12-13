@@ -39,9 +39,12 @@
 ## CI and release status
 
 - Previous verified runs: Android #170 and Worker CI #1137 — PASS on the previous PR head.
-- Continuation head: `c40c3b5083d3716034a3d9b457ffd914404de82d`.
-- Fresh Android workflow #173: [run 49115980790](https://github.com/PDFly-source/PAYNEX/actions/runs/49115980790) — in progress at time of writing.
-- Fresh Worker CI status must be checked for the continuation head before calling this revision verified.
+- Verified continuation head before latest overview enhancement: `eae327c6f64cd2c2f16a3b04bfc89131a0ebdbce`.
+- Android unified APK workflow #178 precursor: [run 49116502747](https://github.com/PDFly-source/PAYNEX/actions/runs/49116502747) — PASS; unit tests, Android 16 SDK, assemble, lint, APK structure check and artifact upload.
+- Worker CI [run 49116502746](https://github.com/PDFly-source/PAYNEX/actions/runs/49116502746) — PASS; worker tests, auth/syntax, migration validation and LocalProof debug APK.
+- Pages build [run 49116502750](https://github.com/PDFly-source/PAYNEX/actions/runs/49116502750) — build PASS; deploy job skipped.
+- APK artifact ID `16677296498`, ZIP size 12,841,623 bytes; contained `ownerApp-debug.apk` (13,716,826 bytes). APK SHA-256: `511f63ae0b90f000ba8c28164d4849cbeddde0fc35f9f784bfb090133dbee6f9`.
+- Additional native Owner Overview live-data panel was committed at `688cd51b86d7b88d88be987fe66fadfa04085baf`. Fresh Android workflow [run 49117272579](https://github.com/PDFly-source/PAYNEX/actions/runs/49117272579) is queued/running for that newer head; do not treat the previous APK artifact as containing this latest change.
 - No production deployment, production D1 migration/write, secret change, credential rotation or real-money test is authorized or performed by this continuation.
 
 ## Next implementation priorities

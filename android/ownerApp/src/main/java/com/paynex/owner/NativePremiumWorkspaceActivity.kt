@@ -34,12 +34,42 @@ class NativePremiumWorkspaceActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val workerBase = intent.getStringExtra("worker_base").orEmpty()
         val ownerToken = intent.getStringExtra("owner_access_token").orEmpty()
-        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken) }
+        val ownerSessionStore = NativeOwnerSessionStore(this)
+        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, ownerSessionStore = ownerSessionStore) }
     }
 }
 
+
+/** Refreshes the short-lived Owner access token using the encrypted, rotating refresh token. */
+private suspend fun refreshNativeOwnerAccessToken(
+    workerBase: String,
+    fallbackAccessToken: String,
+    sessionStore: NativeOwnerSessionStore,
+    mutex: kotlinx.coroutines.sync.Mutex
+): String = mutex.withLock {
+    val refreshToken = sessionStore.refreshToken()
+    if (refreshToken.isBlank()) {
+        require(fallbackAccessToken.isNotBlank()) { "A verified Owner session is required. Sign in again." }
+        return@withLock fallbackAccessToken
+    }
+    val session = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        PaynexApi.publicRequest(
+            workerBase,
+            "/api/native/owner/refresh",
+            "POST",
+            JSONObject().put("refresh_token", refreshToken)
+        )
+    }
+    val access = session.optString("access_token", "")
+    val nextRefresh = session.optString("refresh_token", "")
+    require(access.isNotBlank() && nextRefresh.isNotBlank()) { "Owner session refresh returned an invalid response." }
+    sessionStore.saveRefreshToken(nextRefresh)
+    access
+}
+
 @Composable
-private fun PremiumWorkspace(workerBase: String, ownerToken: String) {
+private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessionStore: NativeOwnerSessionStore) {
+    val refreshMutex = remember { kotlinx.coroutines.sync.Mutex() }
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var refreshCounter by remember { mutableIntStateOf(0) }
     var actionMessage by remember { mutableStateOf("") }
@@ -57,7 +87,8 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String) {
                 val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
                     require(ownerToken.isNotBlank()) { "A verified Owner session is required for this data." }
-                    PaynexApi.ownerRequest(workerBase, route, token = ownerToken)
+                    val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
+                    PaynexApi.ownerRequest(workerBase, route, token = token)
                 }
                 val json = response.toString(2)
                 apiPanel = ApiPanelState(data = if (json.length > 12000) json.take(12000) + " [response shortened]" else json)
@@ -183,7 +214,8 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String) {
                                                 actionMessage = "Updating securely…"
                                                 try {
                                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                        PaynexApi.ownerRequest(workerBase, actionPath, method = actionMethod, token = ownerToken, body = payload)
+                                                        val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
+                                                        PaynexApi.ownerRequest(workerBase, actionPath, method = actionMethod, token = token, body = payload)
                                                     }
                                                     actionMessage = "Updated successfully. Data is refreshing."
                                                     refreshCounter++
@@ -204,7 +236,8 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String) {
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                 require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
                                                 require(ownerToken.isNotBlank()) { "A verified Owner session is required." }
-                                                PaynexApi.ownerRequest(workerBase, selected.sourceArgument, method = "POST", token = ownerToken, body = payload)
+                                                val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
+                                                PaynexApi.ownerRequest(workerBase, selected.sourceArgument, method = "POST", token = token, body = payload)
                                             }
                                             actionMessage = "Created successfully. Data is refreshing."
                                             refreshCounter++

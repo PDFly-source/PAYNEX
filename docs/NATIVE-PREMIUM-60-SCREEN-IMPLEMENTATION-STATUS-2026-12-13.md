@@ -167,3 +167,14 @@
 - Parent-head Owner APK artifact ID `16683047862`; archive SHA-256 `875b321722f80d17a2d7da875ecba49d43780da238e34b08bd9ad6090b4f328a`. This artifact predates the session-context fix and must not be represented as containing it.
 - New commit-triggered validation is pending/not yet returned at this checkpoint.
 - This is source-level hardening; authenticated live API behaviour still needs a device/session test. PR remains Open + Draft. No production deployment, D1 writes/migrations, secrets changes, or real-money tests.
+
+
+## Owner-session refresh hardening — 13 December 2026, 16:04 UTC
+
+- Native Premium Workspace now uses the encrypted `NativeOwnerSessionStore` refresh token before Owner-scoped data reads, CRUD actions and create requests.
+- Refresh calls `POST /api/native/owner/refresh`, validates both returned tokens and persists the rotated refresh token using the existing encrypted store. A coroutine Mutex serializes refresh operations in this Activity.
+- The access token is not written to preferences or passed through another Intent; the original short-lived in-memory access token is used only as a fallback when no refresh token is present.
+- Implementation commits: `0aff63f89bbf5ba156f15aa4a7ec555c6aeb90c8` plus missing coroutine extension import `545ef51b1c45a1d97a8166338d09128809c3b6e0`.
+- This addresses session expiry for the Premium Workspace requests, but end-to-end refresh rotation/reuse and expired/revoked-session behaviour still require runtime tests.
+- Exact-fix-head Android CI for these two commits has not yet been returned. Prior Worker CI #1182 passed, but it predates this Android-only refresh change.
+- PR #88 remains open and Draft. No production deploy, production D1 write/migration, secrets change, or real-money testing.

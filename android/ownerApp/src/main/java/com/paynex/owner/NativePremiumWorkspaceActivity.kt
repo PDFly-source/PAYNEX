@@ -146,7 +146,23 @@ private fun PremiumWorkspace() {
                                 when {
                                     apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
                                     apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
-                                    apiPanel.data.isNotBlank() -> ApiJsonViewer(apiPanel.data)
+                                    apiPanel.data.isNotBlank() -> {
+                                        ApiJsonViewer(apiPanel.data)
+                                        PremiumCrudActions(selectedId, apiPanel.data) { actionPath, actionMethod, payload ->
+                                            scope.launch {
+                                                actionMessage = "Updating securely…"
+                                                try {
+                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        PaynexApi.ownerRequest(workerBase, actionPath, method = actionMethod, token = ownerToken, body = payload)
+                                                    }
+                                                    actionMessage = "Updated successfully. Data is refreshing."
+                                                    refreshCounter++
+                                                } catch (error: Exception) {
+                                                    actionMessage = error.message ?: "Update failed."
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox")) {
@@ -315,6 +331,113 @@ private fun ApiJsonViewer(payload: String) {
         }
     } else {
         Text(payload, color = Color(0xFFFFB4AB), fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun PremiumCrudActions(
+    moduleId: String,
+    payload: String,
+    onAction: (String, String, JSONObject) -> Unit
+) {
+    val resourceKey = when (moduleId) {
+        "products-services" -> "products"
+        "customers" -> "customers"
+        "discounts" -> "discounts"
+        "support-inbox", "issues-support" -> "tickets"
+        else -> ""
+    }
+    if (resourceKey.isBlank()) return
+    val rows = remember(payload, resourceKey) {
+        runCatching { JSONObject(payload).optJSONArray(resourceKey) ?: JSONArray() }.getOrElse { JSONArray() }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("RECORD ACTIONS  ·  ${rows.length()} ITEMS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        if (rows.length() == 0) {
+            Text("No records yet. Use the create form above when available.", color = Soft, fontSize = 11.sp)
+        }
+        for (index in 0 until rows.length()) {
+            val item = rows.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            if (id.isBlank()) continue
+            val status = item.optString("status", "unknown")
+            val title = when (moduleId) {
+                "products-services" -> item.optString("title", item.optString("kind", "Product"))
+                "customers" -> item.optString("display_name").ifBlank { item.optString("customer_ref", "Customer") }
+                "discounts" -> item.optString("code", "Discount")
+                else -> item.optString("subject", "Support ticket")
+            }
+            val nextStatus = when (moduleId) {
+                "support-inbox", "issues-support" -> when (status) {
+                    "open" -> "pending"
+                    "pending" -> "resolved"
+                    "resolved" -> "closed"
+                    else -> "open"
+                }
+                "customers" -> if (status == "active") "archived" else "active"
+                else -> if (status == "active") "disabled" else "active"
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1727)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Status: $status  ·  ID: ${id.take(8)}…", color = Soft, fontSize = 10.sp)
+                    if (moduleId == "support-inbox" || moduleId == "issues-support") {
+                        var reply by remember(id) { mutableStateOf("") }
+                        OutlinedTextField(
+                            value = reply,
+                            onValueChange = { reply = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Reply to ticket") },
+                            minLines = 2
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onAction(
+                                    "/api/admin/premium/support/tickets/$id",
+                                    "PATCH",
+                                    JSONObject().put("status", nextStatus)
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Set $nextStatus") }
+                            Button(
+                                onClick = {
+                                    if (reply.isNotBlank()) {
+                                        onAction(
+                                            "/api/admin/premium/support/tickets/$id",
+                                            "POST",
+                                            JSONObject().put("message", reply.trim())
+                                        )
+                                        reply = ""
+                                    }
+                                },
+                                enabled = reply.isNotBlank(),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Send reply") }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                val resource = when (moduleId) {
+                                    "products-services" -> "products"
+                                    "customers" -> "customers"
+                                    else -> "discounts"
+                                }
+                                onAction(
+                                    "/api/admin/premium/$resource/$id",
+                                    "PATCH",
+                                    JSONObject().put("status", nextStatus)
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Set status: $nextStatus") }
+                    }
+                }
+            }
+        }
     }
 }
 

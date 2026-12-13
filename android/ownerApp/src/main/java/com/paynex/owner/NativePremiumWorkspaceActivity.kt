@@ -293,9 +293,12 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
             val body = JSONObject().put("merchant_id", merchantId.trim())
             when (moduleId) {
                 "products-services" -> {
-                    body.put("title", primary.trim()).put("kind", secondary.ifBlank { "product" }.trim())
+                    val kind = secondary.ifBlank { "product" }.trim()
+                    body.put("title", primary.trim()).put("kind", kind)
                     body.put("amount_minor", third.trim().toLongOrNull() ?: 0)
-                    fourth.trim().toIntOrNull()?.let { body.put("duration_days", it) }
+                    if (kind == "subscription" || kind == "membership") {
+                        body.put("duration_days", fourth.trim().toIntOrNull() ?: 0)
+                    }
                 }
                 "customers" -> {
                     body.put("customer_ref", primary.trim()).put("display_name", secondary.trim())
@@ -313,8 +316,15 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
             }
             onSubmit(body)
         }, enabled = merchantId.isNotBlank() && primary.isNotBlank() &&
-            (moduleId != "products-services" || third.toLongOrNull()?.let { it > 0 } == true) &&
-            (moduleId != "discounts" || third.toIntOrNull()?.let { it > 0 } == true) &&
+            (moduleId != "products-services" || (
+                third.toLongOrNull()?.let { it > 0 } == true &&
+                secondary.ifBlank { "product" }.trim() in setOf("subscription", "product", "digital_product", "booking", "wallet_topup", "membership", "donation", "invoice", "custom") &&
+                (secondary.ifBlank { "product" }.trim() !in setOf("subscription", "membership") || fourth.toIntOrNull()?.let { it in 1..3660 } == true)
+            )) &&
+            (moduleId != "discounts" || (
+                secondary.ifBlank { "percent" }.trim() in setOf("percent", "fixed") &&
+                third.toIntOrNull()?.let { it > 0 && (secondary.ifBlank { "percent" }.trim() != "percent" || it <= 100) } == true
+            )) &&
             (moduleId != "support-inbox" || secondary.isNotBlank()),
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink),
             modifier = Modifier.fillMaxWidth()) {

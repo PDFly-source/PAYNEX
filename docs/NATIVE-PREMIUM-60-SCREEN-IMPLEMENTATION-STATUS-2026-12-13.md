@@ -123,3 +123,14 @@
 - Added JVM tests for unlimited/default, positive, negative and fractional values.
 - Commits: `bf8515dab1528f9d288ccf233dea12b274c9b7c4`, `3552e11d887ebbef513b94ba366a147c2193f293`, `1d9676787318c4d39fbe0054a68f6c9a1bf38bb8`.
 - CI for the resulting head must pass before the APK is considered verified. PR remains Draft; no production deployment.
+
+
+## Continuation checkpoint — 13 December 2026, 15:49 UTC
+
+- PR #88 remains open and Draft; latest reviewed head is `51c6dc24932641cda26c45db3eeb18c8fee8b67b`.
+- Exact-head Worker CI run `49129745334`: Worker test job passed. The separate LocalProof Android debug APK job initially failed during Gradle dependency resolution because multiple artifacts (including Guava, protobuf, Kotlin stdlib and ASM) could not be resolved from configured repositories. This was an infrastructure/dependency-resolution failure, not a reported source compilation or test assertion failure.
+- Requested a retry of failed jobs. At the latest status read, the LocalProof Android job was running; do not claim it passed until a completed run and artifact are verified.
+- Exact-head unified Owner Android run `49129745370`: still running at the latest status read. Its unit tests, assemble, lint, APK structure verification and artifact upload are not yet certified for this head.
+- GitHub Pages build run `49129745287` completed successfully; this is not production deployment authorization.
+- No production deployment, production D1 migration/write, secret change, credential rotation, or real-money test was performed.
+- Next engineering work remains module-specific native list/detail/edit forms, role-separated workspaces and server-enforced authorization tests, analytics/report screens, payment verification E2E, auth/session E2E, LocalProof runtime regression, and physical Android 16 acceptance. The 60 route catalog must not be represented as 60 completed native modules.

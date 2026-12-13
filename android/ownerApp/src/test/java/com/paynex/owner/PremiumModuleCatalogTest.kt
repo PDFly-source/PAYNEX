@@ -88,4 +88,16 @@ class PremiumModuleCatalogTest {
         assertNull(analyticsCount(org.json.JSONObject().put("decimalString", "12"), "decimalString"))
         assertNull(analyticsCount(null, "merchants_active"))
     }
+
+    @Test fun premiumRecordFilterSearchesAcrossCommonFieldsAndIsCaseInsensitive() {
+        val rows = org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", "abc-123").put("display_name", "Alice Example").put("status", "active"))
+            .put(org.json.JSONObject().put("id", "def-456").put("title", "Gold Subscription").put("status", "disabled"))
+            .put(org.json.JSONObject().put("id", "ghi-789").put("code", "SAVE20"))
+        assertEquals(3, filterPremiumRecords(rows, "").size)
+        assertEquals("abc-123", filterPremiumRecords(rows, "ALICE").single().optString("id"))
+        assertEquals("def-456", filterPremiumRecords(rows, "subscription").single().optString("id"))
+        assertEquals("ghi-789", filterPremiumRecords(rows, "save20").single().optString("id"))
+        assertTrue(filterPremiumRecords(rows, "missing").isEmpty())
+    }
 }

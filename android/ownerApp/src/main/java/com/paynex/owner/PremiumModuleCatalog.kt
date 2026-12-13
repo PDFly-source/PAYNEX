@@ -31,7 +31,7 @@ object PremiumModuleCatalog {
         PremiumModule("receipts-tax", "Receipts & Tax Details", "⌸", "Merchant", "Receipts, invoice references and tax fields.", "table", "/api/admin/billing/invoices"),
         PremiumModule("merchant-integrations", "Merchant Integrations", "⛓", "Merchant", "Provider and webhook connections.", "crud", "/api/admin/premium/integrations"),
         PremiumModule("merchant-onboarding", "Merchant Onboarding & Readiness", "◉", "Merchant", "Mode A/B/C onboarding state per merchant.", "table", "/api/admin/mode-onboarding"),
-        PremiumModule("support-inbox", "Customer Support Inbox", "▤", "Merchant", "Inbound support conversations.", "crud", "/api/admin/premium/support/tickets"),
+        PremiumModule("support-inbox", "Customer Support Inbox", "▤", "Merchant", "Inbound support conversations.", "crud", "/api/admin/premium/support"),
         PremiumModule("storefront-branding", "Storefront & Checkout Branding", "◐", "Merchant", "Brand assets and checkout appearance.", "crud", "/api/admin/premium/branding"),
         PremiumModule("upi-collection", "UPI Collection", "₹", "Collect", "Create UPI requests, QR codes and payment intents.", "external", "/personal"),
         PremiumModule("payment-links", "Payment Links", "⚯", "Collect", "Mint, list and disable fixed-amount links.", "external", "/v2-payments"),

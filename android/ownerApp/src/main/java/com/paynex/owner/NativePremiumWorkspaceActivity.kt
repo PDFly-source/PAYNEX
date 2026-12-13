@@ -408,13 +408,30 @@ private fun PremiumCrudActions(
     val rows = remember(payload, resourceKey) {
         runCatching { JSONObject(payload).optJSONArray(resourceKey) ?: JSONArray() }.getOrElse { JSONArray() }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("RECORD ACTIONS  ·  ${rows.length()} ITEMS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        if (rows.length() == 0) {
-            Text("No records yet. Use the create form above when available.", color = Soft, fontSize = 11.sp)
+    var recordQuery by remember(moduleId) { mutableStateOf("") }
+    val filteredRows = remember(rows, recordQuery) {
+        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
+            val searchable = listOf("id", "title", "kind", "display_name", "customer_ref", "code",
+                "subject", "label", "url", "status").joinToString(" ") { item.optString(it) }
+            searchable.contains(recordQuery.trim(), ignoreCase = true)
         }
-        for (index in 0 until rows.length()) {
-            val item = rows.optJSONObject(index) ?: continue
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("RECORD ACTIONS  ·  ${filteredRows.size}/${rows.length()} ITEMS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        if (rows.length() > 0) {
+            OutlinedTextField(
+                value = recordQuery,
+                onValueChange = { recordQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Filter records by name, ID or status") },
+                singleLine = true
+            )
+        }
+        if (filteredRows.isEmpty()) {
+            Text(if (rows.length() == 0) "No records returned by the API." else "No records match this filter.",
+                color = Soft, fontSize = 11.sp)
+        }
+        for (item in filteredRows) {
             val id = item.optString("id")
             if (id.isBlank()) continue
             val status = item.optString("status", "unknown")
@@ -607,11 +624,12 @@ private fun OwnerAnalyticsPanel(rawJson: String) {
 internal fun analyticsCount(counts: JSONObject?, key: String): Long? {
     if (counts == null || !counts.has(key) || counts.isNull(key)) return null
     val raw = counts.opt(key)
-    val value = when (raw) {
-        is Number -> raw.toLong()
-        else -> return null
-    }
-    return value.takeIf { it >= 0L }
+    if (raw !is Number) return null
+    // Counts are integer quantities. Reject fractional, non-finite and out-of-range
+    // numeric values instead of truncating them into a plausible-looking count.
+    val numeric = raw.toDouble()
+    if (!numeric.isFinite() || numeric < 0.0 || numeric % 1.0 != 0.0 || numeric > Long.MAX_VALUE.toDouble()) return null
+    return raw.toString().toLongOrNull()?.takeIf { it >= 0L }
 }
 
 @Composable

@@ -32,8 +32,7 @@ class PremiumModuleCatalogTest {
             "/api/admin/premium/support/tickets", "/api/admin/premium/disputes",
             "/api/admin/premium/webhooks", "/api/admin/premium/devices",
             "/api/admin/premium/branding", "/api/admin/premium/integrations",
-            "/api/admin/premium/mandates", "/api/admin/premium/loyalty", "/api/admin/premium/settlements",
-            "/api/admin/premium/settlements"
+            "/api/admin/premium/mandates", "/api/admin/premium/loyalty", "/api/admin/premium/settlements"
         )
         PremiumModuleCatalog.modules.map { it.sourceArgument }
             .filter { it.startsWith("/api/") }

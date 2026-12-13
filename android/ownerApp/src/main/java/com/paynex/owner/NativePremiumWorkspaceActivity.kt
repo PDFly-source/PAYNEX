@@ -345,6 +345,9 @@ private fun PremiumCrudActions(
         "customers" -> "customers"
         "discounts" -> "discounts"
         "support-inbox", "issues-support" -> "tickets"
+        "merchant-integrations" -> "integrations"
+        "webhook-management", "webhook-delivery" -> "endpoints"
+        "localproof", "device-fleet", "device-security" -> "devices"
         else -> ""
     }
     if (resourceKey.isBlank()) return
@@ -418,6 +421,30 @@ private fun PremiumCrudActions(
                                 modifier = Modifier.weight(1f)
                             ) { Text("Send reply") }
                         }
+                    } else if (moduleId == "merchant-integrations") {
+                        OutlinedButton(
+                            onClick = {
+                                val next = if (status == "active") "inactive" else "active"
+                                onAction("/api/admin/premium/integrations/$id", "PATCH", JSONObject().put("status", next))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (status == "active") "Deactivate integration" else "Activate integration") }
+                    } else if (moduleId == "webhook-management" || moduleId == "webhook-delivery") {
+                        OutlinedButton(
+                            onClick = {
+                                val enabled = !item.optBoolean("enabled", false)
+                                onAction("/api/admin/premium/webhooks/$id", "PATCH", JSONObject().put("enabled", enabled))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (item.optBoolean("enabled", false)) "Disable endpoint" else "Enable endpoint") }
+                    } else if (moduleId == "localproof" || moduleId == "device-fleet" || moduleId == "device-security") {
+                        OutlinedButton(
+                            onClick = {
+                                onAction("/api/admin/premium/devices/$id/revoke", "POST", JSONObject().put("confirm", "REVOKE"))
+                            },
+                            enabled = status != "revoked",
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (status == "revoked") "Device revoked" else "Revoke device") }
                     } else {
                         OutlinedButton(
                             onClick = {

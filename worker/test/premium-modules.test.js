@@ -287,3 +287,18 @@ test("premium integer fields reject fractional and unsafe numeric values", async
   assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO offer_catalog")).length, 0);
   assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO merchant_discounts")).length, 0);
 });
+
+test("premium discount optional integer limits reject fractional and unsafe values", async () => {
+  const db = createDb({ "FROM merchants WHERE id=?": { id: merchantId } });
+  const cookie = await sessionCookie(db);
+  for (const body of [
+    { merchant_id: merchantId, code: "MINHALF", kind: "fixed", value: 10, min_amount_minor: 10.5 },
+    { merchant_id: merchantId, code: "MAXHALF", kind: "fixed", value: 10, max_redemptions: 2.5 },
+    { merchant_id: merchantId, code: "MINBIG", kind: "fixed", value: 10, min_amount_minor: Number.MAX_SAFE_INTEGER + 1 },
+    { merchant_id: merchantId, code: "MAXBIG", kind: "fixed", value: 10, max_redemptions: Number.MAX_SAFE_INTEGER + 1 }
+  ]) {
+    const response = await call(db, "/api/admin/premium/discounts", { method: "POST", cookie, body });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO merchant_discounts")).length, 0);
+});

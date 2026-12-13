@@ -46,6 +46,29 @@ class PremiumModuleCatalogTest {
             .forEach { assertFalse(it.sourceArgument.startsWith("/api/")) }
     }
 
+    @Test fun nativePremiumFormsRejectInvalidMerchantIdsAndAmounts() {
+        assertFalse(NativePremiumFormValidation.isValid("products-services", "not-a-uuid", "Plan", "subscription", "100", "30"))
+        assertFalse(NativePremiumFormValidation.isValid("products-services", "123e4567-e89b-12d3-a456-426614174000", "Plan", "subscription", "0", "30"))
+        assertFalse(NativePremiumFormValidation.isValid("products-services", "123e4567-e89b-12d3-a456-426614174000", "Plan", "subscription", "100", "0"))
+    }
+
+    @Test fun nativePremiumFormsValidateDiscountCustomerAndTicketFields() {
+        val merchant = "123e4567-e89b-12d3-a456-426614174000"
+        assertFalse(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE", "percent", "101", ""))
+        assertTrue(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE10", "percent", "10", ""))
+        assertFalse(NativePremiumFormValidation.isValid("customers", merchant, "cust-01", "Customer", "not-an-email", ""))
+        assertTrue(NativePremiumFormValidation.isValid("support-inbox", merchant, "Help needed", "Please help", "urgent", ""))
+        assertFalse(NativePremiumFormValidation.isValid("support-inbox", merchant, "Hi", "", "unknown", ""))
+    }
+
+    @Test fun integrationAndLoyaltyFormsValidateWithoutMoneySemantics() {
+        val merchant = "123e4567-e89b-12d3-a456-426614174000"
+        assertTrue(NativePremiumFormValidation.isValid("merchant-integrations", merchant, "CRM", "crm", "https://example.com/hook", ""))
+        assertFalse(NativePremiumFormValidation.isValid("merchant-integrations", merchant, "CRM", "crm", "http://example.com", ""))
+        assertTrue(NativePremiumFormValidation.isValid("loyalty-rewards", merchant, "cust-01", "-10", "Manual correction", ""))
+        assertFalse(NativePremiumFormValidation.isValid("loyalty-rewards", merchant, "cust-01", "0", "No change", ""))
+    }
+
     @Test fun allEightRecentlyAddedModulesArePresent() {
         val expected = setOf("settlement-payouts", "upi-mandates", "payment-recovery", "fraud-queue",
             "kyc-vault", "multi-store", "loyalty-rewards", "tax-insights")

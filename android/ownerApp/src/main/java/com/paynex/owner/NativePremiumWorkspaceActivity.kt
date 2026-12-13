@@ -604,7 +604,7 @@ private fun OwnerAnalyticsPanel(rawJson: String) {
     }
 }
 
-private fun analyticsCount(counts: JSONObject?, key: String): Long? {
+internal fun analyticsCount(counts: JSONObject?, key: String): Long? {
     if (counts == null || !counts.has(key) || counts.isNull(key)) return null
     val raw = counts.opt(key)
     val value = when (raw) {

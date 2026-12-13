@@ -115,3 +115,11 @@
 - Search remains client-side over records returned by the authenticated API; it does not imply server-side pagination or access to records outside the caller's authorization.
 - Change commits: `df66468db47077ca3f30f2eb9f034fdb8324b5f2` and `76e3902da0a062fcaea9481c0e52f898a11b50dc`.
 - Fresh CI is required for this latest head. Production remains untouched.
+
+## Discount redemption-limit native field — 13 December 2026
+
+- Added the optional maximum-redemptions field to the native discount form and request payload.
+- Client validation accepts omitted or non-negative integer limits and rejects negative, fractional or malformed values. Worker validation remains authoritative.
+- Added JVM tests for unlimited/default, positive, negative and fractional values.
+- Commits: `bf8515dab1528f9d288ccf233dea12b274c9b7c4`, `3552e11d887ebbef513b94ba366a147c2193f293`, `1d9676787318c4d39fbe0054a68f6c9a1bf38bb8`.
+- CI for the resulting head must pass before the APK is considered verified. PR remains Draft; no production deployment.

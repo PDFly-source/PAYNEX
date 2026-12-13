@@ -92,3 +92,11 @@
 - This protects minor-unit amounts, discount values and integer limits from precision/truncation surprises.
 - Commits: `53f6fae3191fa44a05c82a1d732d4073e5f5c112` (Worker parser) and `2e42baaa4632c5c9b89afc311f62b6511564a230` (regression tests).
 - CI triggered for the new PR head; Android, Worker and Pages workflows were queued at last check. No production deployment or payment-state mutation.
+
+## Discount optional integer validation — 13 December 2026
+
+- Hardened optional `min_amount_minor` and `max_redemptions`: omitted values retain the documented zero default; supplied values must be non-negative safe integers.
+- Fractional, unsafe, negative or otherwise invalid supplied limits now return HTTP 400 rather than silently defaulting to zero.
+- Added Worker regression coverage for fractional and unsafe optional discount limits, including an assertion that invalid requests create no discount rows.
+- Code commits: `837ce2fa0ca4bf2fcc0efd761843b707ec20d1a8` and `a44d494fb8fee976fc73e97e8b7ce83a2211f1a2`.
+- Verification remains dependent on CI for the final PR head. No production deployment or live payment-state mutation.

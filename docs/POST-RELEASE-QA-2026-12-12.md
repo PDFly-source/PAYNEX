@@ -277,3 +277,69 @@ configuration change and was **not** performed.
 22.19.0 or newer, so `wrangler tail paynex-api` exits before connecting.
 
 Production remains `a8dd0ec`; no deployment, no production write, no migration `0039`.
+
+## Workers Observability deployed to production (13 December 2026, 03:25:54Z)
+
+Owner supplied the exact release confirmation `DEPLOY-PRODUCTION` in chat and named commit
+`05385e34d4ca591ac457565980106bfbc6526a09`.
+
+| Item | Value |
+|---|---|
+| Workflow run | https://github.com/PDFly-source/PAYNEX/actions/runs/49060827935 (workflow_dispatch, success) |
+| Deployment ID | 8506347030 |
+| Release commit | `05385e34d4ca591ac457565980106bfbc6526a09` |
+| Previous production | `a8dd0ec026aa48f727c036db35d166afd5851099` |
+| Worker version | `f860a4a0-0499-485d-b3aa-3512c6092a5e` (previous `3a89cd1d-6aa3-47b1-ab15-7f0883d28e62`) |
+| Started / finished | 03:18:23Z / 03:25:54Z |
+| Environment gate | 5-minute timer plus required reviewer; approval recorded on the owner's behalf under the supplied confirmation |
+
+### Deployment content
+
+Diff from `a8dd0ec` to `05385e34d4ca`: six files. Runtime changes are the production
+`[observability]` block in `worker/wrangler.toml` (enabled, head_sampling_rate 1) and a
+four-line saved-views label in `dashboard/workspace.html` from the accepted PR #79 QA cycle.
+The remaining files are CI-only (release gate verification for the `0038` objects) and
+documentation. No payment, ledger, schema, migration or secret change.
+
+### Post-deployment verification
+
+| Endpoint | Result |
+|---|---|
+| `/health` | 200, `ok:true`, collection-only, pending_until_authorised_verification |
+| `/workspace` | 200 |
+| `/workspace.html` | 200 |
+| `/admin` | 200 |
+| `/dashboard` | 200 |
+| `/api/config` | 200 |
+| `/api/admin/health` | 401 without a session |
+| `/api/admin/premium/summary` | 401 without a session |
+| `/api/v1/payment-links` | 401 without a key |
+| Google authorize endpoint with the production redirect URI | 302, redirect accepted |
+
+### Workers Logs
+
+Ingestion confirmed: the telemetry query returned events for `cloudflare-workers` immediately
+after the deploy, which was impossible before because the Worker had no observability block.
+
+- Window 2026-12-13T03:25:00Z to 04:05:00Z: **7 events, all level `info`, 0 errors, 0 exceptions, 0 warnings**.
+- Status mix: 200 x3, 401 x2, 307 x1, plus one entry without a response status.
+- Sampling: `head_sampling_rate = 1`, so every request is retained; the low volume reflects real
+  production traffic plus the verification probes, not sampling loss.
+- Privacy: the payload contains no `authorization`, `cookie`, request or response body, password,
+  UPI URI or token material. Events carry method, URL, status, timing and Cloudflare request
+  metadata only. The Worker has zero `console.*` calls, so application code emits nothing.
+- Sanitised examples (timestamp, request line, status): `03:26:11Z GET /api/config 200`,
+  `03:26:11Z GET /dashboard 307`, `03:26:12Z GET /api/admin/health 401`,
+  `03:26:13Z GET /api/admin/premium/summary 401`.
+
+### Rollback
+
+Revert `05385e34d4ca` and re-release through the guarded workflow, or roll the Worker back to
+version `3a89cd1d-6aa3-47b1-ab15-7f0883d28e62`. Observability is additive; rolling back only
+stops log ingestion and restores the four-line dashboard label.
+
+### Remaining limitations
+
+- No historical logs exist before 03:25:54Z; the pre-release period cannot be reconstructed.
+- Log retention follows the Cloudflare plan and is not verified here.
+- Stack traces only appear when an exception actually occurs; none occurred in this window.

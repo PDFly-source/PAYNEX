@@ -134,3 +134,14 @@
 - GitHub Pages build run `49129745287` completed successfully; this is not production deployment authorization.
 - No production deployment, production D1 migration/write, secret change, credential rotation, or real-money test was performed.
 - Next engineering work remains module-specific native list/detail/edit forms, role-separated workspaces and server-enforced authorization tests, analytics/report screens, payment verification E2E, auth/session E2E, LocalProof runtime regression, and physical Android 16 acceptance. The 60 route catalog must not be represented as 60 completed native modules.
+
+
+## Unified Owner APK verification — 13 December 2026, 15:50 UTC
+
+- Exact-head Android workflow run `49129745370` completed successfully for commit `51c6dc24932641cda26c45db3eeb18c8fee8b67b`.
+- Completed steps: Android 16 SDK setup, Gradle dependency setup, test/assemble task, exactly-one-application-APK structure verification, artifact upload and lint-report diagnostics.
+- Artifact: `paynex-all-in-one-debug-apk-api36`, artifact ID `16682424645`, ZIP size 12,866,659 bytes, SHA-256 `70977a6222fb948522c77993ce6854ccc22aa1d3b286ea2bd15b8045b97467a3`.
+- Downloaded archive was inspected: it contains exactly one file, `ownerApp-debug.apk`, 13,749,594 bytes.
+- This is a CI-built debug APK, not a signed production release and not proof of physical Android 16 runtime acceptance.
+- Worker test job in run `49129745334` passed. Its separate LocalProof Android debug APK job was still running at the latest status check; no LocalProof artifact is claimed.
+- PR #88 remains Open and Draft. Production deployment, production D1 writes/migrations, secret changes and real-money testing remain unauthorized and untouched.

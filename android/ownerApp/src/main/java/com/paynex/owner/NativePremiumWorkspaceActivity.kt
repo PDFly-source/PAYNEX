@@ -128,6 +128,35 @@ private fun PremiumWorkspace() {
                         MetricTile("RENDERER", "NATIVE", Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(12.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Panel),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("LIVE OWNER OVERVIEW", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("Authenticated Worker data", color = Soft, fontSize = 11.sp)
+                                }
+                                Text(
+                                    "↻ REFRESH",
+                                    color = Cyan,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { refreshCounter++ }.padding(8.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            when {
+                                apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
+                                apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                                apiPanel.data.isNotBlank() -> ApiJsonViewer(apiPanel.data)
+                                else -> Text("Connect with an Owner session to load live collections, transactions and platform health.", color = Soft, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
                 if (selectedId != "overview") {
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp),

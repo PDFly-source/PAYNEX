@@ -156,3 +156,14 @@
 - Unified Owner Android workflow `49130217448` was still executing its test/assemble step at this checkpoint. No APK artifact for this exact head is claimed yet.
 - Previous-head Owner APK remains a successful debug build only; physical device validation remains outstanding.
 - PR #88 remains open and Draft. No production deployment, production D1 write/migration, secrets change, credential rotation, or real-money test.
+
+
+## Native workspace session-context hardening — 13 December 2026, 15:59 UTC
+
+- Fixed the Compose activity-context dependency: `worker_base` and `owner_access_token` are now read directly from the Activity intent in `onCreate` and passed as explicit immutable parameters into `PremiumWorkspace`.
+- This avoids relying on `LocalContext.current as? NativePremiumWorkspaceActivity`, which can fail when Compose supplies a wrapped context.
+- Change commit: `ab83cb8b601d44cdf6abaccdc2f9709fd89ae2f0`.
+- Parent-head validation before this fix: unified Owner Android workflow #242 PASS (run `49130587989`); Worker CI #1181 PASS (run `49130588024`), including LocalProof debug APK.
+- Parent-head Owner APK artifact ID `16683047862`; archive SHA-256 `875b321722f80d17a2d7da875ecba49d43780da238e34b08bd9ad6090b4f328a`. This artifact predates the session-context fix and must not be represented as containing it.
+- New commit-triggered validation is pending/not yet returned at this checkpoint.
+- This is source-level hardening; authenticated live API behaviour still needs a device/session test. PR remains Open + Draft. No production deployment, D1 writes/migrations, secrets changes, or real-money tests.

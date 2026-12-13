@@ -452,6 +452,49 @@ private fun PremiumCrudActions(
                                 modifier = Modifier.weight(1f)
                             ) { Text("Send reply") }
                         }
+                    } else if (moduleId == "customers") {
+                        var displayName by remember(id) { mutableStateOf(item.optString("display_name")) }
+                        var phone by remember(id) { mutableStateOf(item.optString("phone")) }
+                        var notes by remember(id) { mutableStateOf("") }
+                        OutlinedTextField(
+                            value = displayName,
+                            onValueChange = { displayName = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Display name") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = phone,
+                            onValueChange = { phone = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Phone") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Internal notes") },
+                            minLines = 2
+                        )
+                        Button(
+                            onClick = {
+                                val body = JSONObject()
+                                if (displayName.isNotBlank()) body.put("display_name", displayName.trim())
+                                if (phone.isNotBlank()) body.put("phone", phone.trim())
+                                if (notes.isNotBlank()) body.put("notes", notes.trim())
+                                onAction("/api/admin/premium/customers/$id", "PATCH", body)
+                            },
+                            enabled = displayName.isNotBlank() || phone.isNotBlank() || notes.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Save customer changes") }
+                        OutlinedButton(
+                            onClick = {
+                                val next = if (status == "active") "archived" else "active"
+                                onAction("/api/admin/premium/customers/$id", "PATCH", JSONObject().put("status", next))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (status == "active") "Archive customer" else "Activate customer") }
                     } else if (moduleId == "merchant-integrations") {
                         OutlinedButton(
                             onClick = {
@@ -477,13 +520,9 @@ private fun PremiumCrudActions(
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (status == "revoked") "Device revoked" else "Revoke device") }
                     } else {
+                        val resource = if (moduleId == "products-services") "products" else "discounts"
                         OutlinedButton(
                             onClick = {
-                                val resource = when (moduleId) {
-                                    "products-services" -> "products"
-                                    "customers" -> "customers"
-                                    else -> "discounts"
-                                }
                                 onAction(
                                     "/api/admin/premium/$resource/$id",
                                     "PATCH",

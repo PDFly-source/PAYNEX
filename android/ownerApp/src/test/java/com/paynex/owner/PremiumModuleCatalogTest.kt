@@ -74,4 +74,16 @@ class PremiumModuleCatalogTest {
             "kyc-vault", "multi-store", "loyalty-rewards", "tax-insights")
         assertTrue(PremiumModuleCatalog.modules.map { it.id }.containsAll(expected))
     }
+    
+    @Test fun analyticsNeverTurnsMissingOrInvalidFieldsIntoZero() {
+        val counts = org.json.JSONObject().put("merchants_active", 7)
+            .put("transactions_total", 0).put("risk_flags_open", -1)
+            .put("refunds_pending", "unknown")
+        assertEquals(7L, analyticsCount(counts, "merchants_active"))
+        assertEquals(0L, analyticsCount(counts, "transactions_total"))
+        assertNull(analyticsCount(counts, "merchants_pending"))
+        assertNull(analyticsCount(counts, "risk_flags_open"))
+        assertNull(analyticsCount(counts, "refunds_pending"))
+        assertNull(analyticsCount(null, "merchants_active"))
+    }
 }

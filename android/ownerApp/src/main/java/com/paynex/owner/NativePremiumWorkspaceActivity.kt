@@ -644,8 +644,12 @@ internal fun filterPremiumRecords(rows: JSONArray, query: String): List<JSONObje
     val normalized = query.trim()
     return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
         if (normalized.isEmpty()) return@filter true
-        val searchable = listOf("id", "title", "kind", "display_name", "customer_ref", "code",
-            "subject", "label", "url", "status").joinToString(" ") { item.optString(it) }
+        val searchable = listOf(
+            "id", "merchant_id", "title", "kind", "display_name", "customer_ref",
+            "requester_ref", "email", "phone", "code", "subject", "channel",
+            "priority", "label", "url", "status", "created_at", "updated_at",
+            "amount_minor", "message_count"
+        ).joinToString(" ") { item.optString(it) }
         searchable.contains(normalized, ignoreCase = true)
     }
 }

@@ -204,3 +204,14 @@
 - Change commits: `261cd6e7c6a3389470f303ea0f17e4777afd435f`, `962642ee0dd771586d271c924db48f38a293a6c0`, `aadf42ece351eb0c9f4d811c976adba0a1e282dd`.
 - Fresh CI must pass on the resulting head before the single combined APK is treated as verified. The previous Owner artifact on run #250 was built before this workflow/documentation correction, though the Owner source set already included LocalProof.
 - Still required: inspect the next combined APK's DEX/manifest to confirm LocalProof listener and UI classes are packaged; physical Android 16 install/permission/background/offline tests; Owner auth/session runtime tests; and the remaining module-specific UI/CRUD. No production deploy, D1 writes/migrations, secret changes or real-money tests.
+
+
+## Combined APK verification and LocalProof navigation — 13 December 2026
+
+- Worker CI #1191 passed: Worker regression tests, release gate, local migration dry-runs and LocalProof source module compile/unit tests. The LocalProof source module no longer publishes a second APK.
+- Unified Owner Android run #256 passed all steps and uploaded the single Owner APK artifact (artifact ID 16684417257). Artifact ZIP SHA-256: `82b2e481d5d9e7a77add8ba5f611c9de00b60629617460fbe6d55b3d133c2897`. ZIP contains exactly one file: `ownerApp-debug.apk`, 13,749,594 bytes. Extracted APK SHA-256: `adb06cffa1b468d350049f58b0f89a02c122c2f449077deaf79cdde3b3f84b88`.
+- Extracted APK inspection found Owner launcher and both LocalProof classes (`com/paynex/localproof/MainActivity`, `LocalProofNotificationListener`) in DEX. This artifact was built from source head `a408659c7c0f301671dbbab9b705e1327efe6416` and predates the subsequent stricter DEX/manifest CI assertion and navigation callback change; use it as packaging evidence, not the final updated navigation build.
+- Added CI verification to assert exactly one APK in the output directory and assert Owner + LocalProof DEX classes and manifest registrations. This change is commit `21c519ed2a27a78d83f5ba689e5ef05ed4380baf`.
+- Fixed the Premium Workspace LocalProof route and sidebar item to open the embedded LocalProof device console directly, handing off the Worker URL and merchant key which is re-encrypted with LocalProof's own Android Keystore alias. No companion APK is needed. Commit `0e4de7a48529151812f546e968ae9176788e651f`.
+- Exact latest source-head Android run #259 is in progress: https://github.com/PDFly-source/PAYNEX/actions/runs/49134143307. Do not call the latest navigation change verified until this run passes and its APK is inspected.
+- Remaining product gaps are still substantial: 60 catalog routes are navigation entries, not 60 completed native modules. Module-specific screens/actions, full CRUD where backend routes exist, authenticated runtime, physical Android 16 acceptance, signed release and security review remain open. No production deployment, production D1 writes/migrations, secrets changes or real-money tests.

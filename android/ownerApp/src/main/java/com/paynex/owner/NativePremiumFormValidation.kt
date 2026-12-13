@@ -34,7 +34,8 @@ internal object NativePremiumFormValidation {
                 val value = third.trim().toIntOrNull()
                 primary.trim().uppercase().matches(Regex("^[A-Z0-9_-]{3,40}$")) &&
                     kind in setOf("percent", "fixed") && value != null && value > 0 &&
-                    (kind != "percent" || value <= 100)
+                    (kind != "percent" || value <= 100) &&
+                    (fourth.isBlank() || fourth.trim().toLongOrNull()?.let { it >= 0L } == true)
             }
             "support-inbox" -> primary.trim().length >= 3 && secondary.isNotBlank() &&
                 third.ifBlank { "normal" }.trim() in setOf("low", "normal", "high", "urgent")

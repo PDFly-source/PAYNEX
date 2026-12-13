@@ -100,3 +100,10 @@
 - Added Worker regression coverage for fractional and unsafe optional discount limits, including an assertion that invalid requests create no discount rows.
 - Code commits: `837ce2fa0ca4bf2fcc0efd761843b707ec20d1a8` and `a44d494fb8fee976fc73e97e8b7ce83a2211f1a2`.
 - Verification remains dependent on CI for the final PR head. No production deployment or live payment-state mutation.
+
+## Android JVM test failure diagnosis and fix — 13 December 2026
+
+- Android workflow run `49125397924` failed at `:ownerApp:testDebugUnitTest`; Kotlin compilation completed, but two new tests threw `RuntimeException` at JSON construction/access.
+- Root cause: local JVM tests were using Android's mockable `org.json` stubs without a real JSON implementation. The production Android runtime still uses the platform implementation.
+- Added test-only dependency `org.json:json:20240303` so JVM tests execute real JSON parsing methods.
+- No production dependency or app runtime behavior changed. Re-run Android CI on the new head before treating the fix as verified.

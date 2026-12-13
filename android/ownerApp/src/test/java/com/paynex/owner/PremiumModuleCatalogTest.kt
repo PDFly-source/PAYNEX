@@ -84,6 +84,8 @@ class PremiumModuleCatalogTest {
         assertNull(analyticsCount(counts, "merchants_pending"))
         assertNull(analyticsCount(counts, "risk_flags_open"))
         assertNull(analyticsCount(counts, "refunds_pending"))
+        assertNull(analyticsCount(org.json.JSONObject().put("fractional", 1.5), "fractional"))
+        assertNull(analyticsCount(org.json.JSONObject().put("decimalString", "12"), "decimalString"))
         assertNull(analyticsCount(null, "merchants_active"))
     }
 }

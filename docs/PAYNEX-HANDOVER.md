@@ -1,3 +1,6 @@
+> **Historical record.** This document preserves the state as it was written at the time.
+> It is not current status. The dated current status follows below.
+
 # Current verified deployment status — 13 December 2026, 04:40Z
 
 > This section supersedes older "current state" statements in this historical handover. The detailed chronology below is retained as history.
@@ -17,9 +20,7 @@ For the detailed observability deployment, endpoint, privacy and rollback eviden
 
 ---
 
-> **Historical record.** This document preserves the state as it was written at the time.
-> It is not current status. For current verified status see
-> `docs/POST-MERGE-STATUS-2026-12-11.md`.
+---
 
 # PAYNEX — Project Handover
 **Last reviewed:** 10 December 2026  

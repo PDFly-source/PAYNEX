@@ -259,6 +259,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
     var secondary by remember(moduleId) { mutableStateOf("") }
     var third by remember(moduleId) { mutableStateOf("") }
     var fourth by remember(moduleId) { mutableStateOf("") }
+    var fifth by remember(moduleId) { mutableStateOf("") }
     val heading = when (moduleId) {
         "products-services" -> "Create product or service"
         "customers" -> "Add customer"
@@ -289,6 +290,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 OutlinedTextField(secondary.ifBlank { "percent" }, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Kind: percent or fixed") }, singleLine = true)
                 OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Value") }, singleLine = true)
                 OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Minimum order amount in minor units (optional)") }, singleLine = true)
+                OutlinedTextField(fifth, { fifth = it }, Modifier.fillMaxWidth(), label = { Text("Maximum redemptions (0 = unlimited)") }, singleLine = true)
             }
             "support-inbox" -> {
                 OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Subject") }, singleLine = true)
@@ -326,6 +328,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                     body.put("code", primary.trim()).put("kind", secondary.ifBlank { "percent" }.trim())
                     body.put("value", third.trim().toIntOrNull() ?: 0)
                     if (fourth.isNotBlank()) body.put("min_amount_minor", fourth.trim().toLongOrNull() ?: -1L)
+                    if (fifth.isNotBlank()) body.put("max_redemptions", fifth.trim().toLongOrNull() ?: -1L)
                 }
                 "support-inbox" -> {
                     body.put("subject", primary.trim()).put("message", secondary.trim())
@@ -342,7 +345,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 }
             }
             onSubmit(body)
-        }, enabled = NativePremiumFormValidation.isValid(moduleId, merchantId, primary, secondary, third, fourth),
+        }, enabled = NativePremiumFormValidation.isValid(moduleId, merchantId, primary, secondary, third, fourth, fifth),
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink),
             modifier = Modifier.fillMaxWidth()) {
             Text("Create securely")

@@ -178,3 +178,17 @@
 - This addresses session expiry for the Premium Workspace requests, but end-to-end refresh rotation/reuse and expired/revoked-session behaviour still require runtime tests.
 - Exact-fix-head Android CI for these two commits has not yet been returned. Prior Worker CI #1182 passed, but it predates this Android-only refresh change.
 - PR #88 remains open and Draft. No production deploy, production D1 write/migration, secrets change, or real-money testing.
+
+
+## Exact-head APK and CI verification — 13 December 2026, 16:07 UTC
+
+- Verified PR head: `fc118b2270ec7dbf574bd59508c364668dac4b4d`.
+- Unified Owner Android workflow #250, run [49131652267](https://github.com/PDFly-source/PAYNEX/actions/runs/49131652267): PASS. Android 16 SDK setup, Gradle setup, unit test/assemble, exactly-one-application-APK verification, artifact upload and lint diagnostics all completed successfully.
+- Owner artifact `paynex-all-in-one-debug-apk-api36`, ID `16682914792`, ZIP size 12,870,175 bytes; ZIP SHA-256 `440b1cf198068006b51be50cbe5ca92216633d3d46f00baf202182ffaa6e6164`.
+- Downloaded Owner ZIP inspected: exactly one file, `ownerApp-debug.apk`, 13,749,594 bytes. Extracted APK SHA-256 `634694e923eea5aa8d479388adb47f93cb399fbdc0c3e8ad8d32f15bae907c6f`.
+- Worker CI #1186, run [49131652246](https://github.com/PDFly-source/PAYNEX/actions/runs/49131652246): PASS. Worker tests, release gate, syntax/auth checks, migration dry-runs/validation through 0033–0036, and LocalProof Android build all completed successfully.
+- LocalProof artifact `paynex-localproof-debug-apk`, ID `16682979305`, ZIP size 2,951,222 bytes; ZIP SHA-256 `9d490121e8fde11433759128172be8061d3ff517b3c567fbec3d705ee39bc207`.
+- Downloaded LocalProof ZIP inspected: exactly one file, `app-debug.apk`, 3,030,012 bytes. Extracted APK SHA-256 `3e8010d4fcd6e0300c5d2e50afd864d648ff35eac0d1555fda7891ffc1faf509`.
+- These are debug APKs, not signed production releases. CI success does not establish physical Android 16 runtime acceptance or live account/session behaviour.
+- Remaining gates: refresh-token rotation/reuse/expiry/revocation runtime tests; role isolation and full module-specific CRUD/UI; device acceptance including sign-in, process death and LocalProof notification/offline regression. The 60 route IDs remain a navigation foundation, not 60 completed native modules.
+- PR #88 remains Open + Draft. No production deployment, production D1 writes/migrations, secrets changes, credential rotation, or real-money testing was performed.

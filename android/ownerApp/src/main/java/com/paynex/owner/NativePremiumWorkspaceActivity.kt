@@ -288,6 +288,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Coupon code") }, singleLine = true)
                 OutlinedTextField(secondary.ifBlank { "percent" }, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Kind: percent or fixed") }, singleLine = true)
                 OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Value") }, singleLine = true)
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Minimum order amount in minor units (optional)") }, singleLine = true)
             }
             "support-inbox" -> {
                 OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Subject") }, singleLine = true)
@@ -324,6 +325,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 "discounts" -> {
                     body.put("code", primary.trim()).put("kind", secondary.ifBlank { "percent" }.trim())
                     body.put("value", third.trim().toIntOrNull() ?: 0)
+                    if (fourth.isNotBlank()) body.put("min_amount_minor", fourth.trim().toLongOrNull() ?: -1L)
                 }
                 "support-inbox" -> {
                     body.put("subject", primary.trim()).put("message", secondary.trim())

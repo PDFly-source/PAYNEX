@@ -145,3 +145,14 @@
 - This is a CI-built debug APK, not a signed production release and not proof of physical Android 16 runtime acceptance.
 - Worker test job in run `49129745334` passed. Its separate LocalProof Android debug APK job was still running at the latest status check; no LocalProof artifact is claimed.
 - PR #88 remains Open and Draft. Production deployment, production D1 writes/migrations, secret changes and real-money testing remain unauthorized and untouched.
+
+
+## Latest-head CI refresh — 13 December 2026, 15:53 UTC
+
+- Documentation/head commit: `747c2615192850ce635e76619318324b3e71fd98`.
+- Worker CI run `49130217406` completed successfully: Worker tests, release-gate checks, migration dry-runs/validation and LocalProof debug APK build all passed.
+- Latest-head LocalProof artifact: `paynex-localproof-debug-apk`, artifact ID `16682598161`, ZIP size 2,951,224 bytes, SHA-256 `a2636038d3df50482ca844f9d1996a3d9e1c0e078735445e59789957e660a4cc`.
+- Pages workflow `49130217439` completed successfully; it is not evidence of an authorized production application deployment.
+- Unified Owner Android workflow `49130217448` was still executing its test/assemble step at this checkpoint. No APK artifact for this exact head is claimed yet.
+- Previous-head Owner APK remains a successful debug build only; physical device validation remains outstanding.
+- PR #88 remains open and Draft. No production deployment, production D1 write/migration, secrets change, credential rotation, or real-money test.

@@ -569,33 +569,49 @@ private fun PremiumCrudActions(
 
 @Composable
 private fun OwnerAnalyticsPanel(rawJson: String) {
-    val root = remember(rawJson) { runCatching { JSONObject(rawJson) }.getOrNull() }
-    val counts = root?.optJSONObject("counts")
+    val counts = remember(rawJson) {
+        runCatching { JSONObject(rawJson).optJSONObject("counts") }.getOrNull()
+    }
+    // A missing API field is unknown, not zero. Never manufacture a metric value.
     val metrics = listOf(
-        "Active merchants" to (counts?.optInt("merchants_active") ?: 0),
-        "Pending merchants" to (counts?.optInt("merchants_pending") ?: 0),
-        "Transactions" to (counts?.optInt("transactions_total") ?: 0),
-        "Open risk flags" to (counts?.optInt("risk_flags_open") ?: 0),
-        "Open reconciliation" to (counts?.optInt("reconciliation_open") ?: 0),
-        "Pending refunds" to (counts?.optInt("refunds_pending") ?: 0)
+        "Active merchants" to analyticsCount(counts, "merchants_active"),
+        "Pending merchants" to analyticsCount(counts, "merchants_pending"),
+        "Transactions" to analyticsCount(counts, "transactions_total"),
+        "Open risk flags" to analyticsCount(counts, "risk_flags_open"),
+        "Open reconciliation" to analyticsCount(counts, "reconciliation_open"),
+        "Pending refunds" to analyticsCount(counts, "refunds_pending")
     )
-    val maxValue = (metrics.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+    val maxValue = (metrics.mapNotNull { it.second }.maxOrNull() ?: 1L).coerceAtLeast(1L)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("LIVE OPERATIONAL METRICS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         metrics.forEach { (label, value) ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(label, color = Soft, fontSize = 11.sp)
-                    Text(value.toString(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(value?.toString() ?: "—", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
-                Box(Modifier.fillMaxWidth().height(7.dp).background(Color(0xFF26394D), RoundedCornerShape(8.dp))) {
-                    Box(Modifier.fillMaxWidth(value.toFloat() / maxValue.toFloat()).height(7.dp)
-                        .background(Brush.horizontalGradient(listOf(Cyan, Violet)), RoundedCornerShape(8.dp)))
+                if (value != null) {
+                    Box(Modifier.fillMaxWidth().height(7.dp).background(Color(0xFF26394D), RoundedCornerShape(8.dp))) {
+                        Box(Modifier.fillMaxWidth((value.toFloat() / maxValue.toFloat()).coerceIn(0f, 1f)).height(7.dp)
+                            .background(Brush.horizontalGradient(listOf(Cyan, Violet)), RoundedCornerShape(8.dp)))
+                    }
+                } else {
+                    Text("Not returned by the API", color = Soft, fontSize = 9.sp)
                 }
             }
         }
-        Text("Counts are live API values, not forecasts or bank-confirmed payment totals.", color = Soft, fontSize = 9.sp)
+        Text("Counts are live API values. Missing fields stay unavailable; these are not bank-confirmed payment totals.", color = Soft, fontSize = 9.sp)
     }
+}
+
+private fun analyticsCount(counts: JSONObject?, key: String): Long? {
+    if (counts == null || !counts.has(key) || counts.isNull(key)) return null
+    val raw = counts.opt(key)
+    val value = when (raw) {
+        is Number -> raw.toLong()
+        else -> return null
+    }
+    return value.takeIf { it >= 0L }
 }
 
 @Composable

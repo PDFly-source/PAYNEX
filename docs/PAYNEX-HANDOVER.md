@@ -12,7 +12,7 @@
 - Production Workers Observability is enabled with `head_sampling_rate = 1`; ingestion was verified after deployment.
 - Latest read-only health review at 04:40Z: `/health`, `/workspace`, `/workspace.html`, `/admin`, `/dashboard`, and `/api/config` returned 200. Protected admin/payment APIs returned 401 without credentials.
 - Observability window reviewed: 03:25Z–04:40Z; 152 events total, comprising 143 cron invocations and 9 agent-generated HTTP probes. The 9 probes returned 200×4, 401×3, 404×1 and 307×1. Zero errors, exceptions or warnings were observed. These probes are not customer-traffic measurements.
-- Retention: Cloudflare documentation states a maximum of 7 days; the effective retention configured for this account/plan remains unverified.
+- Retention: Under Cloudflare's Observability pricing effective 1 December 2026, the shared Workers Logs allowance lists seven-day retention on Free and Paid plans. Workers Logs documentation also sets a seven-day maximum. The account's actual plan/allowance and billable usage have not been verified in the Cloudflare dashboard, so PAYNEX records seven days as the documented retention, not as an account-specific observed setting.
 - No production data writes, payment changes, migration 0039, secret changes or further deployment were performed in the stabilization review.
 - Staging: the 10 December staging deployment details later in this document are historical only. Staging's current deployed commit/version was not re-verified in the 13 December 04:40Z read-only review; do not treat the 10 December version as current.
 

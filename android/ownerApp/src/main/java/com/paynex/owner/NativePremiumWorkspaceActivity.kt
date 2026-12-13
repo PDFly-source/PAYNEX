@@ -28,6 +28,23 @@ private val Panel = Color(0xFF121F32)
 private val Cyan = Color(0xFF5DE1E6)
 private val Violet = Color(0xFF9B8CFF)
 private val Soft = Color(0xFFA8B8CC)
+internal fun premiumReviewQueueRoute(moduleId: String, baseRoute: String, status: String): String {
+    if (moduleId !in setOf("reconciliation", "bank-reconciliation")) return baseRoute
+    val safeStatus = status.takeIf { it in setOf("open", "investigating", "resolved", "ignored") } ?: "open"
+    return "$baseRoute?status=$safeStatus"
+}
+
+internal fun premiumReviewActionPath(moduleId: String, recordId: String, action: String): String? {
+    if (!recordId.matches(Regex("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))) return null
+    return when (moduleId) {
+        "reconciliation", "bank-reconciliation" ->
+            if (action in setOf("investigate", "resolve", "ignore")) "/api/admin/reconciliation/$recordId/$action" else null
+        "risk-fraud-rules", "fraud-queue" ->
+            if (action in setOf("review", "dismiss")) "/api/admin/risk-flags/$recordId/$action" else null
+        else -> null
+    }
+}
+
 private data class ApiPanelState(val loading: Boolean = false, val data: String = "", val error: String = "")
 
 class NativePremiumWorkspaceActivity : ComponentActivity() {
@@ -96,7 +113,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
     val categories = listOf("All") + PremiumModuleCatalog.categories
     LaunchedEffect(selectedId, workerBase, ownerToken, refreshCounter, reviewStatus) {
         val baseRoute = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
-        val route = if (selectedId == "reconciliation" || selectedId == "bank-reconciliation") baseRoute + "?status=" + reviewStatus else baseRoute
+        val route = premiumReviewQueueRoute(selectedId, baseRoute, reviewStatus)
         if (route.startsWith("/api/admin/")) {
             apiPanel = ApiPanelState(loading = true)
             try {
@@ -533,24 +550,24 @@ private fun NativeReviewQueue(
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             if (isRisk) {
                                 OutlinedButton(
-                                    onClick = { onAction("/api/admin/risk-flags/$id/review", JSONObject().put("note", note.trim())) },
+                                    onClick = { premiumReviewActionPath(moduleId, id, "review")?.let { onAction(it, JSONObject().put("note", note.trim())) } },
                                     enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
                                 ) { Text("Mark reviewed") }
                                 OutlinedButton(
-                                    onClick = { onAction("/api/admin/risk-flags/$id/dismiss", JSONObject().put("note", note.trim())) },
+                                    onClick = { premiumReviewActionPath(moduleId, id, "dismiss")?.let { onAction(it, JSONObject().put("note", note.trim())) } },
                                     enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
                                 ) { Text("Dismiss") }
                             } else {
                                 OutlinedButton(
-                                    onClick = { onAction("/api/admin/reconciliation/$id/investigate", JSONObject().put("note", note.trim())) },
+                                    onClick = { premiumReviewActionPath(moduleId, id, "investigate")?.let { onAction(it, JSONObject().put("note", note.trim())) } },
                                     enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
                                 ) { Text("Investigate") }
                                 OutlinedButton(
-                                    onClick = { onAction("/api/admin/reconciliation/$id/resolve", JSONObject().put("note", note.trim())) },
+                                    onClick = { premiumReviewActionPath(moduleId, id, "resolve")?.let { onAction(it, JSONObject().put("note", note.trim())) } },
                                     enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
                                 ) { Text("Resolve") }
                                 OutlinedButton(
-                                    onClick = { onAction("/api/admin/reconciliation/$id/ignore", JSONObject().put("note", note.trim())) },
+                                    onClick = { premiumReviewActionPath(moduleId, id, "ignore")?.let { onAction(it, JSONObject().put("note", note.trim())) } },
                                     enabled = note.isNotBlank(), modifier = Modifier.weight(1f)
                                 ) { Text("Ignore") }
                             }

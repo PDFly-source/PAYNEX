@@ -28,6 +28,18 @@ private val Panel = Color(0xFF121F32)
 private val Cyan = Color(0xFF5DE1E6)
 private val Violet = Color(0xFF9B8CFF)
 private val Soft = Color(0xFFA8B8CC)
+internal fun filterNativeReviewRecords(rows: JSONArray, query: String): List<JSONObject> {
+    val normalized = query.trim()
+    return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
+        if (normalized.isEmpty()) return@filter true
+        val searchable = listOf(
+            "id", "transaction_id", "merchant_id", "business_name", "provider",
+            "reason_code", "flag_code", "severity", "status", "amount_minor", "currency"
+        ).joinToString(" ") { item.optString(it) }
+        searchable.contains(normalized, ignoreCase = true)
+    }
+}
+
 internal fun premiumReviewQueueRoute(moduleId: String, baseRoute: String, status: String): String {
     if (moduleId !in setOf("reconciliation", "bank-reconciliation")) return baseRoute
     val safeStatus = status.takeIf { it in setOf("open", "investigating", "resolved", "ignored") } ?: "open"
@@ -491,15 +503,7 @@ private fun NativeReviewQueue(
         }.getOrElse { JSONArray() }
     }
     var search by remember(moduleId) { mutableStateOf("") }
-    val filtered = remember(rows, search) {
-        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
-            val query = search.trim()
-            query.isBlank() || listOf(
-                "id", "transaction_id", "merchant_id", "business_name", "provider",
-                "reason_code", "flag_code", "severity", "status", "amount_minor", "currency"
-            ).joinToString(" ") { item.optString(it) }.contains(query, ignoreCase = true)
-        }
-    }
+    val filtered = remember(rows, search) { filterNativeReviewRecords(rows, search) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(
             if (isRisk) "OPEN RISK REVIEW · ${filtered.size}/${rows.length()}" else "RECONCILIATION CASES · ${filtered.size}/${rows.length()}",

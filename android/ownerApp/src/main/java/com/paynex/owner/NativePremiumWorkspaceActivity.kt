@@ -506,11 +506,12 @@ private fun PremiumCrudActions(
                     } else if (moduleId == "webhook-management" || moduleId == "webhook-delivery") {
                         OutlinedButton(
                             onClick = {
-                                val enabled = !item.optBoolean("enabled", false)
+                                val currentlyEnabled = item.optBoolean("enabled", false) || item.optInt("enabled", 0) == 1
+                                val enabled = !currentlyEnabled
                                 onAction("/api/admin/premium/webhooks/$id", "PATCH", JSONObject().put("enabled", enabled))
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (item.optBoolean("enabled", false)) "Disable endpoint" else "Enable endpoint") }
+                        ) { Text(if (item.optBoolean("enabled", false) || item.optInt("enabled", 0) == 1) "Disable endpoint" else "Enable endpoint") }
                     } else if (moduleId == "localproof" || moduleId == "device-fleet" || moduleId == "device-security") {
                         OutlinedButton(
                             onClick = {

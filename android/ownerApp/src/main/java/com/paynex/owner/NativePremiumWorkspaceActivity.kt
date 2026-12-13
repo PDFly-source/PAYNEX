@@ -172,6 +172,10 @@ private fun PremiumWorkspace() {
                                 color = Soft, fontSize = 10.sp)
                             if (selected.sourceArgument.startsWith("/api/admin/")) {
                                 Spacer(Modifier.height(12.dp))
+                                if (selectedId == "reports" && apiPanel.data.isNotBlank()) {
+                                    OwnerAnalyticsPanel(apiPanel.data)
+                                    Spacer(Modifier.height(12.dp))
+                                }
                                 when {
                                     apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
                                     apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
@@ -560,6 +564,37 @@ private fun PremiumCrudActions(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OwnerAnalyticsPanel(rawJson: String) {
+    val root = remember(rawJson) { runCatching { JSONObject(rawJson) }.getOrNull() }
+    val counts = root?.optJSONObject("counts")
+    val metrics = listOf(
+        "Active merchants" to (counts?.optInt("merchants_active") ?: 0),
+        "Pending merchants" to (counts?.optInt("merchants_pending") ?: 0),
+        "Transactions" to (counts?.optInt("transactions_total") ?: 0),
+        "Open risk flags" to (counts?.optInt("risk_flags_open") ?: 0),
+        "Open reconciliation" to (counts?.optInt("reconciliation_open") ?: 0),
+        "Pending refunds" to (counts?.optInt("refunds_pending") ?: 0)
+    )
+    val maxValue = (metrics.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("LIVE OPERATIONAL METRICS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        metrics.forEach { (label, value) ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(label, color = Soft, fontSize = 11.sp)
+                    Text(value.toString(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.fillMaxWidth().height(7.dp).background(Color(0xFF26394D), RoundedCornerShape(8.dp))) {
+                    Box(Modifier.fillMaxWidth(value.toFloat() / maxValue.toFloat()).height(7.dp)
+                        .background(Brush.horizontalGradient(listOf(Cyan, Violet)), RoundedCornerShape(8.dp)))
+                }
+            }
+        }
+        Text("Counts are live API values, not forecasts or bank-confirmed payment totals.", color = Soft, fontSize = 9.sp)
     }
 }
 

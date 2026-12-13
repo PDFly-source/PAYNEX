@@ -1,3 +1,7 @@
+> **SUPERSEDED STATUS SNAPSHOT (13 December 2026, 04:40Z):** This 11 December audit is preserved as historical evidence and is not the current production state. Current production is commit `05385e34d4ca591ac457565980106bfbc6526a09`, Worker version `f860a4a0-0499-485d-b3aa-3512c6092a5e`, deployment `8506347030`, workflow run [49060827935](https://github.com/PDFly-source/PAYNEX/actions/runs/49060827935). Workers Observability is enabled and post-deployment ingestion is verified. See [the 12–13 December post-release QA record](POST-RELEASE-QA-2026-12-12.md) for current evidence. The production and staging details below describe the 11 December audit and must not be read as today's deployment state.
+
+---
+
 # PAYNEX post-merge status and release blockers
 
 **Audit date:** 11 December 2026

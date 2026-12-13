@@ -295,6 +295,10 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                                     }
                                 }
                             }
+                            if (selected.sourceArgument.isBlank() || !selected.sourceArgument.startsWith("/api/admin/")) {
+                                Spacer(Modifier.height(14.dp))
+                                ModuleCapabilityNotice(selectedId, selected.sourceArgument)
+                            }
                             if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox", "merchant-integrations", "loyalty-rewards")) {
                                 Spacer(Modifier.height(16.dp))
                                 ModuleCreateForm(selectedId) { payload ->
@@ -447,6 +451,50 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink),
             modifier = Modifier.fillMaxWidth()) {
             Text("Create securely")
+        }
+    }
+}
+
+
+/**
+ * Honest capability notice for modules that have no owner-scoped Worker endpoint.
+ *
+ * These screens intentionally show no records, counters or sample values: an empty
+ * panel with a clear reason is truthful, a fabricated one is not. Every line names
+ * the capability that would have to exist before the module can show real data.
+ */
+@Composable
+private fun ModuleCapabilityNotice(moduleId: String, sourceArgument: String) {
+    val capability = when (moduleId) {
+        "merchant-workspace" -> "An owner-scoped merchant workspace endpoint. The existing merchant APIs require a merchant API key, which the Owner app never holds."
+        "merchant-payment-methods" -> "An owner-scoped UPI/payment-method read endpoint per merchant. UPI configuration is currently merchant-key scoped only."
+        "checkout-studio" -> "An owner-scoped checkout configuration endpoint. Hosted checkout is served by the public web route, not by an owner API."
+        "upi-collection" -> "An owner-scoped UPI collection endpoint (QR, intent, amount validation). Collection today runs through merchant keys and the personal lane."
+        "payment-links" -> "An owner-scoped payment-link endpoint. Link creation is merchant-key scoped (/api/v1/payment-links)."
+        "qr-upi-intent" -> "An owner-scoped QR/intent builder endpoint. QR rendering exists natively, but there is no owner API to mint a link to encode."
+        "developer-workspace" -> "An owner-scoped developer sandbox endpoint. API keys are merchant-key scoped and are never created from the Owner app."
+        "api-logs" -> "A stored request-log or diagnostics endpoint. The Worker does not persist per-request API logs for owner read access."
+        "payment-verification" -> "A provider verification status endpoint. Evidence and observation exist, but there is no authoritative bank-verification API."
+        "data-export" -> "A server-side export endpoint. Exports must be generated server-side; the app will not assemble them from partial reads."
+        "backup-restore" -> "A D1 backup artefact endpoint. Backups are an operator runbook action, not an in-app capability."
+        "payment-recovery" -> "A recovery/reminder queue endpoint. Sweeps run server-side; no owner read route exists yet."
+        "tax-insights" -> "A tax/journal reporting endpoint. Journal verification exists (/api/admin/billing/journal/verify) but no aggregated tax read route."
+        else -> "An owner-scoped Worker endpoint for this module."
+    }
+    val mappedTo = sourceArgument.ifBlank { "no API route mapped" }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1B12)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("CAPABILITY NOT AVAILABLE YET", color = Color(0xFFFFB4AB), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("No data is shown for this module because the backend cannot supply it yet.",
+                color = Color(0xFFFFD8D2), fontSize = 12.sp)
+            Text("Current mapping: $mappedTo", color = Soft, fontSize = 10.sp)
+            Text("Required: $capability", color = Soft, fontSize = 10.sp)
+            Text("This screen never shows sample metrics, fake records or invented payment state.",
+                color = Soft, fontSize = 10.sp)
         }
     }
 }

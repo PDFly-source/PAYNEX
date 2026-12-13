@@ -10,14 +10,42 @@ android {
         applicationId = "com.paynex.owner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "1.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+
+    // Release signing. The keystore is never committed: CI decodes it from an
+    // encrypted repository secret into a temporary file and passes its path here.
+    // Without those variables a release build stays unsigned instead of silently
+    // falling back to the debug key.
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("PAYNEX_RELEASE_KEYSTORE_FILE")
+            if (!storePath.isNullOrBlank() && file(storePath).exists()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("PAYNEX_RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PAYNEX_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("PAYNEX_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            isDebuggable = false
+            val storePath = System.getenv("PAYNEX_RELEASE_KEYSTORE_FILE")
+            if (!storePath.isNullOrBlank() && file(storePath).exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
     buildFeatures { compose = true }
 
     // Compile LocalProof into the Owner application. This produces one APK and one

@@ -150,4 +150,18 @@ class PremiumModuleCatalogTest {
         assertNull(premiumReviewActionPath("reconciliation", "not-a-uuid", "resolve"))
     }
 
+
+    @Test fun nativeReviewQueueFilterSearchesTransactionAndReasonFields() {
+        val rows = org.json.JSONArray()
+            .put(org.json.JSONObject().put("id", "case-1").put("transaction_id", "txn-abc")
+                .put("business_name", "OxigenDev").put("reason_code", "pending_confirmation_timeout"))
+            .put(org.json.JSONObject().put("id", "flag-2").put("flag_code", "payment_confirmation_delayed")
+                .put("severity", "medium").put("status", "open"))
+        assertEquals(2, filterNativeReviewRecords(rows, "").size)
+        assertEquals("case-1", filterNativeReviewRecords(rows, "OXIGENDEV").single().optString("id"))
+        assertEquals("case-1", filterNativeReviewRecords(rows, "txn-abc").single().optString("id"))
+        assertEquals("flag-2", filterNativeReviewRecords(rows, "DELAYED").single().optString("id"))
+        assertTrue(filterNativeReviewRecords(rows, "not-found").isEmpty())
+    }
+
 }

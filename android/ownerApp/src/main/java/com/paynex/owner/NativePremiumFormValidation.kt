@@ -14,7 +14,8 @@ internal object NativePremiumFormValidation {
         primary: String,
         secondary: String,
         third: String,
-        fourth: String
+        fourth: String,
+        fifth: String = ""
     ): Boolean {
         if (!merchantId.trim().matches(merchantIdPattern) || primary.isBlank()) return false
         return when (moduleId) {
@@ -35,7 +36,8 @@ internal object NativePremiumFormValidation {
                 primary.trim().uppercase().matches(Regex("^[A-Z0-9_-]{3,40}$")) &&
                     kind in setOf("percent", "fixed") && value != null && value > 0 &&
                     (kind != "percent" || value <= 100) &&
-                    (fourth.isBlank() || fourth.trim().toLongOrNull()?.let { it >= 0L } == true)
+                    (fourth.isBlank() || fourth.trim().toLongOrNull()?.let { it >= 0L } == true) &&
+                    (fifth.isBlank() || fifth.trim().toLongOrNull()?.let { it >= 0L } == true)
             }
             "support-inbox" -> primary.trim().length >= 3 && secondary.isNotBlank() &&
                 third.ifBlank { "normal" }.trim() in setOf("low", "normal", "high", "urgent")

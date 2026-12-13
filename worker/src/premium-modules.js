@@ -22,8 +22,10 @@ const makeId = () => crypto.randomUUID();
 const txt = (value, max) => String(value === undefined || value === null ? "" : value).trim().slice(0, max);
 const intOrNull = (value) => {
   if (value === undefined || value === null || value === "") return null;
+  // Money minor-units, limits and counters must be exact integers. Never silently
+  // truncate a fractional request or accept values beyond JS's safe integer range.
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+  return Number.isSafeInteger(parsed) ? parsed : null;
 };
 const oneOf = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
 

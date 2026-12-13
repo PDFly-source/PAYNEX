@@ -224,7 +224,11 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                             when {
                                 apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
                                 apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
-                                apiPanel.data.isNotBlank() -> ApiJsonViewer(apiPanel.data)
+                                apiPanel.data.isNotBlank() -> {
+                                    OwnerAnalyticsPanel(apiPanel.data)
+                                    Spacer(Modifier.height(8.dp))
+                                    ApiJsonViewer(apiPanel.data)
+                                }
                                 else -> Text("Connect with an Owner session to load live collections, transactions and platform health.", color = Soft, fontSize = 12.sp)
                             }
                         }

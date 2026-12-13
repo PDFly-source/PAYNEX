@@ -42,7 +42,15 @@ class MainActivity : androidx.activity.ComponentActivity() {
  private fun login(){
   val cardBg=Color.rgb(17,28,52); val fieldBg=Color.rgb(10,18,35); val lineC=Color.rgb(38,52,78)
   val okC=Color.rgb(91,227,154); val errC=Color.rgb(255,122,122); val inkC=Color.rgb(11,26,2)
-  val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false}
+  val scroll=ScrollView(this).apply{
+   isFillViewport=true;setBackgroundColor(bg);isVerticalScrollBarEnabled=false
+   // Android 15/16 enforces edge-to-edge for targetSdk 35+. Keep login content
+   // clear of the status and navigation bars on tall and cutout displays.
+   setOnApplyWindowInsetsListener{v,insets->
+    v.setPadding(v.paddingLeft,insets.systemWindowInsetTop,v.paddingRight,insets.systemWindowInsetBottom)
+    insets
+   }
+  }
   root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(20),d(20),d(20),d(28));setBackgroundColor(bg)}
   fun round(color:Int,radius:Int=d(18),stroke:Int=0)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=radius.toFloat();if(stroke!=0)setStroke(d(1),stroke)}
   fun section(title:String,subtitle:String):LinearLayout{
@@ -214,11 +222,40 @@ class MainActivity : androidx.activity.ComponentActivity() {
   action("Open LocalProof","Requires a merchant workspace connection"){current="LocalProof";render()}
  }
  private fun connect(){
-  val b=base.text.toString().trim();val k=key.text.toString().trim()
+  val b=base.text.toString().trim().ifBlank{defaultBase}
+  val k=key.text.toString().trim()
+  val enteredUpi=upi.text.toString().trim()
   OwnerCore.validateHttpsBase(b)?.let{toast(it);return}
-  if(k.isBlank()){toast("An active API key is required");return}
-  prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k)).putString("upi_id",upi.text.toString().trim()).apply()
-  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;current="Merchant";prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
+  if(k.isBlank()){toast("An active merchant API key is required");return}
+  if(enteredUpi.isNotBlank() && !OwnerCore.isValidUpiId(enteredUpi)){toast("Enter a valid receiving UPI ID, such as name@bank");return}
+  toast("Checking merchant credentials…")
+  thread{
+   try{
+    // Verify the key before persisting it. If a UPI ID was entered, save it through
+    // the authenticated merchant endpoint and re-read the server's authoritative profile.
+    val s=PaynexApi.request(b,"/api/v1/summary",key=k)
+    if(enteredUpi.isNotBlank()){
+     PaynexApi.request(b,"/api/v1/merchant/upi","POST",k,JSONObject().put("upi_id",enteredUpi).put("account_type","personal"))
+    }
+    val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k)
+    runOnUiThread{
+     summary=s
+     upiProfile=u
+     prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k))
+      .putString("upi_id",u.optString("upi_id",""))
+      .putLong("auth_at",System.currentTimeMillis()).apply()
+     current="Merchant"
+     toast("Merchant workspace connected securely")
+     workspace()
+    }
+   }catch(e:Exception){
+    runOnUiThread{
+     val message=if(e is PaynexHttpException) OwnerCore.describeApiError(e.statusCode,e.message?: "")
+      else e.message?: "Connection failed. Check the Worker URL and network."
+     toast(message)
+    }
+   }
+  }
  }
  private fun workspace(){
   if(ownerAccessToken.isBlank() && OwnerCore.sessionState(prefs.getLong("auth_at",0L),System.currentTimeMillis())!=SessionState.ACTIVE){
@@ -226,7 +263,13 @@ class MainActivity : androidx.activity.ComponentActivity() {
    toast("Local merchant session expired. Reconnect to continue.")
    login();return
   }
-  root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)}
+  root=LinearLayout(this).apply{
+   orientation=LinearLayout.VERTICAL;setBackgroundColor(bg)
+   setOnApplyWindowInsetsListener{v,insets->
+    v.setPadding(v.paddingLeft,insets.systemWindowInsetTop,v.paddingRight,insets.systemWindowInsetBottom)
+    insets
+   }
+  }
   val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(18),d(18),d(18),d(10))}
   head.addView(txt("PAYNEX  /  ALL-IN-ONE",20f,lime,true));head.addView(txt("Your payment operations",12f,muted));root.addView(head)
   val nav=HorizontalScrollView(this);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
@@ -234,8 +277,26 @@ class MainActivity : androidx.activity.ComponentActivity() {
   nav.addView(row);root.addView(nav)
   val sc=ScrollView(this);content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(16),d(12),d(16),d(28))};sc.addView(content);root.addView(sc,LinearLayout.LayoutParams(-1,0,1f));setContentView(root);render()
  }
- private fun card(t:String,b:String){val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(15),d(14),d(15),d(14));setBackgroundColor(panel);addView(txt(t,12f,muted,true));addView(txt(b,20f,fg,true))};val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(10);content.addView(box,p)}
- private fun action(t:String,sub:String,run:()->Unit){val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(14),d(13),d(14),d(13));setBackgroundColor(panel);addView(txt(t,15f,fg,true));addView(txt(sub,11f,muted));setOnClickListener{run()}};val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(8);content.addView(box,p)}
+ private fun surface(stroke:Int=Color.rgb(42,62,91))=android.graphics.drawable.GradientDrawable().apply{
+  setColor(panel);cornerRadius=d(18).toFloat();setStroke(d(1),stroke)
+ }
+ private fun card(t:String,b:String){
+  val box=LinearLayout(this).apply{
+   orientation=LinearLayout.VERTICAL;setPadding(d(17),d(16),d(17),d(16));background=surface()
+   addView(txt(t,11f,lime,true))
+   addView(txt(b,18f,fg,true).apply{setPadding(0,d(7),0,0)})
+  }
+  val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(11);content.addView(box,p)
+ }
+ private fun action(t:String,sub:String,run:()->Unit){
+  val box=LinearLayout(this).apply{
+   orientation=LinearLayout.VERTICAL;setPadding(d(16),d(15),d(16),d(15));background=surface(Color.rgb(35,55,82))
+   addView(txt(t,15f,fg,true))
+   addView(txt(sub,12f,muted).apply{setPadding(0,d(5),0,0)})
+   isClickable=true;isFocusable=true;setOnClickListener{run()}
+  }
+  val p=LinearLayout.LayoutParams(-1,-2);p.bottomMargin=d(9);content.addView(box,p)
+ }
  private fun render(){
   content.removeAllViews();content.addView(txt(current,25f,fg,true));content.addView(txt("Connected workspace • live Worker data",11f,muted))
   when(current){
@@ -257,7 +318,19 @@ class MainActivity : androidx.activity.ComponentActivity() {
    "Reconcile"->{if(ownerAccessToken.isBlank()){card("OWNER SESSION REQUIRED","Sign in with native Google Auth or Admin Key Auth.");action("Sign in",""){login()}}else{card("RECONCILIATION","Global reconciliation requires server-authorized Owner scope. UTR or screenshot alone is not bank confirmation.");action("Verify Owner session","Check current native session"){loadOwner("/api/admin/session")}}}
    "Sign out"->{card("SIGN OUT","Revokes the PAYNEX Owner session and clears this device's encrypted refresh token.");action("Sign out of this device","Revoke session and clear local credentials"){signOut()}}
    "Merchants","Admin"->{if(ownerAccessToken.isBlank()){card("OWNER SESSION REQUIRED","Merchant API keys cannot access global administration.");action("Sign in",""){login()}}else{card("OWNER CONTROL CENTER",ownerEmail+" • "+ownerAuthMethod);action("Platform overview","Key platform totals"){loadOwner("/api/admin/overview")};action("Worker health","Environment and database status"){loadOwner("/api/admin/health")};action("Verify server session","Bearer session check"){loadOwner("/api/admin/session")};action("Merchant applications","Review submitted gateway applications"){loadOwner("/api/admin/applications?status=submitted")};action("Merchant management","Pending merchant approvals"){loadOwner("/api/admin/merchants?status=pending")};action("KYC document review","Review uploaded merchant evidence"){loadOwner("/api/admin/kyc-documents")};action("Mode onboarding","Review merchant UPI and provider modes"){loadOwner("/api/admin/mode-onboarding")};action("Reconciliation cases","Open reconciliation cases"){loadOwner("/api/admin/reconciliation?status=open")};action("Refund approvals","Requested refunds awaiting review"){loadOwner("/api/admin/refunds?status=requested")};action("Risk flags","Open transaction risk alerts"){loadOwner("/api/admin/risk-flags")};action("Platform audit","Recent platform audit events"){loadOwner("/api/admin/audit")};action("Billing invoices","Platform billing invoices"){loadOwner("/api/admin/billing/invoices")};action("Billing journal integrity","Verify journal chain and balances"){loadOwner("/api/admin/billing/journal/verify")};action("Admin sessions","Review and revoke admin sessions"){loadOwner("/api/admin/sessions")}}}
-   "Merchant"->{card("MERCHANT WORKSPACE","Merchant-scoped access only • "+OwnerCore.maskKey(apiKey()));card("TRANSACTIONS",summary.optJSONObject("transactions")?.optInt("total",0)?.toString()?: "—");action("Payment collection","UPI QR, intent and hosted links"){current="Collect";render()};action("API Keys","Merchant key management"){current="API Keys";render()};action("Reconnect merchant workspace","Replace the merchant-scoped API key"){login()}}
+   "Merchant"->{
+    val tx=summary.optJSONObject("transactions")?:JSONObject()
+    val connected=apiKey().isNotBlank()
+    card("MERCHANT WORKSPACE",if(connected)"CONNECTED • LIVE WORKER DATA" else "NOT CONNECTED")
+    card("MERCHANT API KEY",OwnerCore.maskKey(apiKey()))
+    card("TRANSACTIONS",tx.optInt("total").toString()+" total • "+tx.optInt("pending")+" pending • "+tx.optInt("verified")+" verified")
+    card("RECEIVING UPI",upiProfile.optString("upi_id").ifBlank{"Not configured"})
+    card("COLLECTION ELIGIBILITY",OwnerCore.collectionEligibilityLine(upiProfile.optString("account_type","personal"),upiProfile.optBoolean("ownership_verified",false),upiProfile.optBoolean("public_collection_eligible",false)))
+    action("Collect payments","Create a UPI QR, intent or hosted payment link"){current="Collect";render()}
+    action("Transactions and orders","Review merchant-scoped payment activity"){current="Transactions";render()}
+    action("API key management","Create, inspect and revoke merchant keys"){current="API Keys";render()}
+    action("Reconnect merchant workspace","Verify a new merchant key and optionally save its receiving UPI ID"){login()}
+   }
   }
  }
  private fun openLocalProof(){

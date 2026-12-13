@@ -1,3 +1,22 @@
+# Current verified deployment status — 13 December 2026, 04:40Z
+
+> This section supersedes older "current state" statements in this historical handover. The detailed chronology below is retained as history.
+
+- Production commit: `05385e34d4ca591ac457565980106bfbc6526a09`.
+- Production Worker: `paynex-api`, version `f860a4a0-0499-485d-b3aa-3512c6092a5e`.
+- Deployment: `8506347030`; workflow run [49060827935](https://github.com/PDFly-source/PAYNEX/actions/runs/49060827935).
+- Previous production Worker version: `3a89cd1d-6aa3-47b1-ab15-7f0883d28e62`.
+- Production Workers Observability is enabled with `head_sampling_rate = 1`; ingestion was verified after deployment.
+- Latest read-only health review at 04:40Z: `/health`, `/workspace`, `/workspace.html`, `/admin`, `/dashboard`, and `/api/config` returned 200. Protected admin/payment APIs returned 401 without credentials.
+- Observability window reviewed: 03:25Z–04:40Z; 152 events total, comprising 143 cron invocations and 9 agent-generated HTTP probes. The 9 probes returned 200×4, 401×3, 404×1 and 307×1. Zero errors, exceptions or warnings were observed. These probes are not customer-traffic measurements.
+- Retention: Cloudflare documentation states a maximum of 7 days; the effective retention configured for this account/plan remains unverified.
+- No production data writes, payment changes, migration 0039, secret changes or further deployment were performed in the stabilization review.
+- Staging: the 10 December staging deployment details later in this document are historical only. Staging's current deployed commit/version was not re-verified in the 13 December 04:40Z read-only review; do not treat the 10 December version as current.
+
+For the detailed observability deployment, endpoint, privacy and rollback evidence, see [POST-RELEASE-QA-2026-12-12.md](POST-RELEASE-QA-2026-12-12.md).
+
+---
+
 > **Historical record.** This document preserves the state as it was written at the time.
 > It is not current status. For current verified status see
 > `docs/POST-MERGE-STATUS-2026-12-11.md`.

@@ -261,3 +261,29 @@ test("no premium module route can write to payment, order or ledger tables", asy
   const forbidden = db.log.filter((entry) => /(INSERT|UPDATE|DELETE)[^;]*\b(transactions|orders|payment_attempts|payment_links|ledger_journals|ledger_entries|merchant_payment_confirmations)\b/i.test(entry.sql));
   assert.deepEqual(forbidden.map((entry) => entry.sql), []);
 });
+
+test("premium integer fields reject fractional and unsafe numeric values", async () => {
+  const db = createDb({ "FROM merchants WHERE id=?": { id: merchantId } });
+  const cookie = await sessionCookie(db);
+
+  const fractionalProduct = await call(db, "/api/admin/premium/products", {
+    method: "POST", cookie,
+    body: { merchant_id: merchantId, kind: "product", title: "Test item", amount_minor: 100.5 }
+  });
+  assert.equal(fractionalProduct.status, 400);
+
+  const unsafeProduct = await call(db, "/api/admin/premium/products", {
+    method: "POST", cookie,
+    body: { merchant_id: merchantId, kind: "product", title: "Test item", amount_minor: Number.MAX_SAFE_INTEGER + 1 }
+  });
+  assert.equal(unsafeProduct.status, 400);
+
+  const fractionalDiscount = await call(db, "/api/admin/premium/discounts", {
+    method: "POST", cookie,
+    body: { merchant_id: merchantId, code: "HALF", kind: "fixed", value: 1.5 }
+  });
+  assert.equal(fractionalDiscount.status, 400);
+
+  assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO offer_catalog")).length, 0);
+  assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO merchant_discounts")).length, 0);
+});

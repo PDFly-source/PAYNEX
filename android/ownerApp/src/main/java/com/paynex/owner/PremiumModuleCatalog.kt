@@ -27,7 +27,7 @@ object PremiumModuleCatalog {
         PremiumModule("checkout-studio", "Checkout Studio", "⌸", "Merchant", "Design and preview hosted checkout.", "external", "/checkout"),
         PremiumModule("team-access", "Team & Access", "⚇", "Merchant", "Roles, limited access and invitations.", "merchants", "/api/admin/merchants"),
         PremiumModule("bank-reconciliation", "Bank Reconciliation", "⇄", "Merchant", "Statement import and match review.", "table", "/api/admin/reconciliation"),
-        PremiumModule("issues-support", "Issues & Support", "✉", "Merchant", "Support threads and issue tracking.", "crud", "/api/admin/premium/support/tickets"),
+        PremiumModule("issues-support", "Issues & Support", "✉", "Merchant", "Support threads and issue tracking.", "crud", "/api/admin/premium/support"),
         PremiumModule("receipts-tax", "Receipts & Tax Details", "⌸", "Merchant", "Receipts, invoice references and tax fields.", "table", "/api/admin/billing/invoices"),
         PremiumModule("merchant-integrations", "Merchant Integrations", "⛓", "Merchant", "Provider and webhook connections.", "crud", "/api/admin/premium/integrations"),
         PremiumModule("merchant-onboarding", "Merchant Onboarding & Readiness", "◉", "Merchant", "Mode A/B/C onboarding state per merchant.", "table", "/api/admin/mode-onboarding"),

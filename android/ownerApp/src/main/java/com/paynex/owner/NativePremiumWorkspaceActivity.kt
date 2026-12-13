@@ -194,7 +194,7 @@ private fun PremiumWorkspace() {
                                     }
                                 }
                             }
-                            if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox")) {
+                            if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox", "merchant-integrations", "loyalty-rewards")) {
                                 Spacer(Modifier.height(16.dp))
                                 ModuleCreateForm(selectedId) { payload ->
                                     scope.launch {
@@ -259,7 +259,9 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
         "products-services" -> "Create product or service"
         "customers" -> "Add customer"
         "discounts" -> "Create discount"
-        else -> "Open support ticket"
+        "support-inbox" -> "Open support ticket"
+        "merchant-integrations" -> "Register integration"
+        else -> "Adjust loyalty points"
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(heading.uppercase(), color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -283,10 +285,20 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 OutlinedTextField(secondary.ifBlank { "percent" }, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Kind: percent or fixed") }, singleLine = true)
                 OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Value") }, singleLine = true)
             }
-            else -> {
+            "support-inbox" -> {
                 OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Subject") }, singleLine = true)
                 OutlinedTextField(secondary, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Opening message") }, minLines = 3)
                 OutlinedTextField(third.ifBlank { "normal" }, { third = it }, Modifier.fillMaxWidth(), label = { Text("Priority") }, singleLine = true)
+            }
+            "merchant-integrations" -> {
+                OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Integration label") }, singleLine = true)
+                OutlinedTextField(secondary.ifBlank { "custom" }, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Kind: webhook, erp, accounting, crm, analytics, messaging, custom") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS endpoint hint (optional)") }, singleLine = true)
+            }
+            else -> {
+                OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Customer reference") }, singleLine = true)
+                OutlinedTextField(secondary, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Points change (+/- integer)") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Reason") }, minLines = 2)
             }
         }
         Button(onClick = {
@@ -309,9 +321,18 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                     body.put("code", primary.trim()).put("kind", secondary.ifBlank { "percent" }.trim())
                     body.put("value", third.trim().toIntOrNull() ?: 0)
                 }
-                else -> {
+                "support-inbox" -> {
                     body.put("subject", primary.trim()).put("message", secondary.trim())
                     body.put("priority", third.ifBlank { "normal" }.trim())
+                }
+                "merchant-integrations" -> {
+                    body.put("label", primary.trim()).put("kind", secondary.ifBlank { "custom" }.trim())
+                    if (third.isNotBlank()) body.put("endpoint_hint", third.trim())
+                }
+                else -> {
+                    body.put("customer_ref", primary.trim())
+                    body.put("delta_points", secondary.trim().toIntOrNull() ?: 0)
+                    body.put("reason", third.trim())
                 }
             }
             onSubmit(body)
@@ -325,7 +346,9 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 secondary.ifBlank { "percent" }.trim() in setOf("percent", "fixed") &&
                 third.toIntOrNull()?.let { it > 0 && (secondary.ifBlank { "percent" }.trim() != "percent" || it <= 100) } == true
             )) &&
-            (moduleId != "support-inbox" || secondary.isNotBlank()),
+            (moduleId != "support-inbox" || secondary.isNotBlank()) &&
+            (moduleId != "merchant-integrations" || (secondary.ifBlank { "custom" }.trim() in setOf("webhook", "erp", "accounting", "crm", "analytics", "messaging", "custom") && (third.isBlank() || third.startsWith("https://", true)))) &&
+            (moduleId != "loyalty-rewards" || (secondary.toIntOrNull()?.let { it != 0 && kotlin.math.abs(it) <= 100000 } == true && third.trim().length >= 3)),
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink),
             modifier = Modifier.fillMaxWidth()) {
             Text("Create securely")

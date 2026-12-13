@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -43,12 +44,15 @@ private fun PremiumWorkspace() {
     val workerBase = hostActivity?.intent?.getStringExtra("worker_base").orEmpty()
     val ownerToken = hostActivity?.intent?.getStringExtra("owner_access_token").orEmpty()
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
+    var refreshCounter by remember { mutableIntStateOf(0) }
+    var actionMessage by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     var selectedId by remember { mutableStateOf("overview") }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("All") }
     val selected = PremiumModuleCatalog.find(selectedId) ?: PremiumModuleCatalog.modules.first()
     val categories = listOf("All") + PremiumModuleCatalog.categories
-    LaunchedEffect(selectedId, workerBase, ownerToken) {
+    LaunchedEffect(selectedId, workerBase, ownerToken, refreshCounter) {
         val route = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
         if (route.startsWith("/api/admin/")) {
             apiPanel = ApiPanelState(loading = true)
@@ -145,6 +149,26 @@ private fun PremiumWorkspace() {
                                     apiPanel.data.isNotBlank() -> ApiJsonViewer(apiPanel.data)
                                 }
                             }
+                            if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox")) {
+                                Spacer(Modifier.height(16.dp))
+                                ModuleCreateForm(selectedId) { payload ->
+                                    scope.launch {
+                                        actionMessage = "Submitting securely…"
+                                        try {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
+                                                require(ownerToken.isNotBlank()) { "A verified Owner session is required." }
+                                                PaynexApi.ownerRequest(workerBase, selected.sourceArgument, method = "POST", token = ownerToken, body = payload)
+                                            }
+                                            actionMessage = "Created successfully. Data is refreshing."
+                                            refreshCounter++
+                                        } catch (error: Exception) {
+                                            actionMessage = error.message ?: "Create request failed."
+                                        }
+                                    }
+                                }
+                                if (actionMessage.isNotBlank()) Text(actionMessage, color = if (actionMessage.contains("success", true)) Cyan else Color(0xFFFFB4AB), fontSize = 11.sp)
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -177,6 +201,82 @@ private fun PremiumWorkspace() {
     }
 }
 
+
+
+@Composable
+private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
+    var merchantId by remember(moduleId) { mutableStateOf("") }
+    var primary by remember(moduleId) { mutableStateOf("") }
+    var secondary by remember(moduleId) { mutableStateOf("") }
+    var third by remember(moduleId) { mutableStateOf("") }
+    var fourth by remember(moduleId) { mutableStateOf("") }
+    val heading = when (moduleId) {
+        "products-services" -> "Create product or service"
+        "customers" -> "Add customer"
+        "discounts" -> "Create discount"
+        else -> "Open support ticket"
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(heading.uppercase(), color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("Merchant ID is required. Requests use the authenticated Owner API.", color = Soft, fontSize = 10.sp)
+        OutlinedTextField(merchantId, { merchantId = it }, Modifier.fillMaxWidth(), label = { Text("Merchant ID") }, singleLine = true)
+        when (moduleId) {
+            "products-services" -> {
+                OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
+                OutlinedTextField(secondary.ifBlank { "product" }, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Kind") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Amount in minor units") }, singleLine = true)
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Duration days (optional)") }, singleLine = true)
+            }
+            "customers" -> {
+                OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Customer reference") }, singleLine = true)
+                OutlinedTextField(secondary, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Display name") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Email (optional)") }, singleLine = true)
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Phone (optional)") }, singleLine = true)
+            }
+            "discounts" -> {
+                OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Coupon code") }, singleLine = true)
+                OutlinedTextField(secondary.ifBlank { "percent" }, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Kind: percent or fixed") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Value") }, singleLine = true)
+            }
+            else -> {
+                OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Subject") }, singleLine = true)
+                OutlinedTextField(secondary, { secondary = it }, Modifier.fillMaxWidth(), label = { Text("Opening message") }, minLines = 3)
+                OutlinedTextField(third.ifBlank { "normal" }, { third = it }, Modifier.fillMaxWidth(), label = { Text("Priority") }, singleLine = true)
+            }
+        }
+        Button(onClick = {
+            val body = JSONObject().put("merchant_id", merchantId.trim())
+            when (moduleId) {
+                "products-services" -> {
+                    body.put("title", primary.trim()).put("kind", secondary.ifBlank { "product" }.trim())
+                    body.put("amount_minor", third.trim().toLongOrNull() ?: 0)
+                    fourth.trim().toIntOrNull()?.let { body.put("duration_days", it) }
+                }
+                "customers" -> {
+                    body.put("customer_ref", primary.trim()).put("display_name", secondary.trim())
+                    if (third.isNotBlank()) body.put("email", third.trim())
+                    if (fourth.isNotBlank()) body.put("phone", fourth.trim())
+                }
+                "discounts" -> {
+                    body.put("code", primary.trim()).put("kind", secondary.ifBlank { "percent" }.trim())
+                    body.put("value", third.trim().toIntOrNull() ?: 0)
+                }
+                else -> {
+                    body.put("subject", primary.trim()).put("message", secondary.trim())
+                    body.put("priority", third.ifBlank { "normal" }.trim())
+                }
+            }
+            onSubmit(body)
+        }, enabled = merchantId.isNotBlank() && primary.isNotBlank() &&
+            (moduleId != "products-services" || third.toLongOrNull()?.let { it > 0 } == true) &&
+            (moduleId != "discounts" || third.toIntOrNull()?.let { it > 0 } == true) &&
+            (moduleId != "support-inbox" || secondary.isNotBlank()),
+            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink),
+            modifier = Modifier.fillMaxWidth()) {
+            Text("Create securely")
+        }
+    }
+}
 
 @Composable
 private fun ApiJsonViewer(payload: String) {

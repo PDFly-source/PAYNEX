@@ -129,4 +129,25 @@ class PremiumModuleCatalogTest {
         assertFalse(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE10", "percent", "10", "", "2.5"))
     }
 
+
+    @Test fun reconciliationQueueFiltersStatusesAndRejectsUnknownStates() {
+        val route = PremiumModuleCatalog.find("reconciliation")!!.sourceArgument
+        assertEquals("$route?status=open", premiumReviewQueueRoute("reconciliation", route, "open"))
+        assertEquals("$route?status=resolved", premiumReviewQueueRoute("bank-reconciliation", route, "resolved"))
+        assertEquals("$route?status=open", premiumReviewQueueRoute("reconciliation", route, "all"))
+        assertEquals(route, premiumReviewQueueRoute("fraud-queue", route, "open"))
+    }
+
+    @Test fun reviewActionsOnlyBuildAllowlistedPathsForUUIDRecords() {
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        assertEquals("/api/admin/reconciliation/$id/investigate", premiumReviewActionPath("reconciliation", id, "investigate"))
+        assertEquals("/api/admin/reconciliation/$id/resolve", premiumReviewActionPath("bank-reconciliation", id, "resolve"))
+        assertEquals("/api/admin/reconciliation/$id/ignore", premiumReviewActionPath("reconciliation", id, "ignore"))
+        assertEquals("/api/admin/risk-flags/$id/review", premiumReviewActionPath("fraud-queue", id, "review"))
+        assertEquals("/api/admin/risk-flags/$id/dismiss", premiumReviewActionPath("risk-fraud-rules", id, "dismiss"))
+        assertNull(premiumReviewActionPath("reconciliation", id, "confirm-paid"))
+        assertNull(premiumReviewActionPath("unknown", id, "resolve"))
+        assertNull(premiumReviewActionPath("reconciliation", "not-a-uuid", "resolve"))
+    }
+
 }

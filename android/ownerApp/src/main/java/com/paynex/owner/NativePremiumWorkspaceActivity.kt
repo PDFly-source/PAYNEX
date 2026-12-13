@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -33,16 +32,14 @@ private data class ApiPanelState(val loading: Boolean = false, val data: String 
 class NativePremiumWorkspaceActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { PremiumWorkspace() }
+        val workerBase = intent.getStringExtra("worker_base").orEmpty()
+        val ownerToken = intent.getStringExtra("owner_access_token").orEmpty()
+        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken) }
     }
 }
 
 @Composable
-private fun PremiumWorkspace() {
-    val appContext = LocalContext.current
-    val hostActivity = appContext as? NativePremiumWorkspaceActivity
-    val workerBase = hostActivity?.intent?.getStringExtra("worker_base").orEmpty()
-    val ownerToken = hostActivity?.intent?.getStringExtra("owner_access_token").orEmpty()
+private fun PremiumWorkspace(workerBase: String, ownerToken: String) {
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var refreshCounter by remember { mutableIntStateOf(0) }
     var actionMessage by remember { mutableStateOf("") }

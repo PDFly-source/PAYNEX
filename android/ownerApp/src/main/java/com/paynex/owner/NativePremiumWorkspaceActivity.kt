@@ -336,7 +336,12 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 }
             }
             onSubmit(body)
-        }, enabled = merchantId.isNotBlank() && primary.isNotBlank() &&
+        }, enabled = merchantId.trim().matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")) &&
+            primary.isNotBlank() &&
+            (moduleId != "customers" || primary.trim().length in 2..80) &&
+            (moduleId != "customers" || third.isBlank() || third.trim().matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) &&
+            (moduleId != "discounts" || primary.trim().uppercase().matches(Regex("^[A-Z0-9_-]{3,40}$"))) &&
+            (moduleId != "support-inbox" || (primary.trim().length >= 3 && third.ifBlank { "normal" }.trim() in setOf("low", "normal", "high", "urgent"))) &&
             (moduleId != "products-services" || (
                 third.toLongOrNull()?.let { it > 0 } == true &&
                 secondary.ifBlank { "product" }.trim() in setOf("subscription", "product", "digital_product", "booking", "wallet_topup", "membership", "donation", "invoice", "custom") &&
@@ -347,7 +352,7 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
                 third.toIntOrNull()?.let { it > 0 && (secondary.ifBlank { "percent" }.trim() != "percent" || it <= 100) } == true
             )) &&
             (moduleId != "support-inbox" || secondary.isNotBlank()) &&
-            (moduleId != "merchant-integrations" || (secondary.ifBlank { "custom" }.trim() in setOf("webhook", "erp", "accounting", "crm", "analytics", "messaging", "custom") && (third.isBlank() || third.startsWith("https://", true)))) &&
+            (moduleId != "merchant-integrations" || (secondary.ifBlank { "custom" }.trim() in setOf("webhook", "erp", "accounting", "crm", "analytics", "messaging", "custom") && (third.isBlank() || third.trim().startsWith("https://", true)) && primary.trim().length >= 2) &&
             (moduleId != "loyalty-rewards" || (secondary.toIntOrNull()?.let { it != 0 && kotlin.math.abs(it) <= 100000 } == true && third.trim().length >= 3)),
             colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Ink),
             modifier = Modifier.fillMaxWidth()) {
@@ -430,6 +435,9 @@ private fun PremiumCrudActions(
                 "products-services" -> item.optString("title", item.optString("kind", "Product"))
                 "customers" -> item.optString("display_name").ifBlank { item.optString("customer_ref", "Customer") }
                 "discounts" -> item.optString("code", "Discount")
+                "merchant-integrations" -> item.optString("label", item.optString("kind", "Integration"))
+                "webhook-management", "webhook-delivery" -> item.optString("url", "Webhook endpoint")
+                "localproof", "device-fleet", "device-security" -> item.optString("label", "LocalProof device")
                 else -> item.optString("subject", "Support ticket")
             }
             val nextStatus = when (moduleId) {

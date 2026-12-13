@@ -409,13 +409,7 @@ private fun PremiumCrudActions(
         runCatching { JSONObject(payload).optJSONArray(resourceKey) ?: JSONArray() }.getOrElse { JSONArray() }
     }
     var recordQuery by remember(moduleId) { mutableStateOf("") }
-    val filteredRows = remember(rows, recordQuery) {
-        (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
-            val searchable = listOf("id", "title", "kind", "display_name", "customer_ref", "code",
-                "subject", "label", "url", "status").joinToString(" ") { item.optString(it) }
-            searchable.contains(recordQuery.trim(), ignoreCase = true)
-        }
-    }
+    val filteredRows = remember(rows, recordQuery) { filterPremiumRecords(rows, recordQuery) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("RECORD ACTIONS  ·  ${filteredRows.size}/${rows.length()} ITEMS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         if (rows.length() > 0) {
@@ -639,5 +633,17 @@ private fun MetricTile(label: String, value: String, modifier: Modifier = Modifi
             Text(label, color = Soft, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             Text(value, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+
+/** Shared deterministic filter used by the native CRUD list and unit tests. */
+internal fun filterPremiumRecords(rows: JSONArray, query: String): List<JSONObject> {
+    val normalized = query.trim()
+    return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { item ->
+        if (normalized.isEmpty()) return@filter true
+        val searchable = listOf("id", "title", "kind", "display_name", "customer_ref", "code",
+            "subject", "label", "url", "status").joinToString(" ") { item.optString(it) }
+        searchable.contains(normalized, ignoreCase = true)
     }
 }

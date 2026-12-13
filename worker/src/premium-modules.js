@@ -192,8 +192,12 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
       const value = intOrNull(body.value);
       if (!value || value <= 0) return bad("value must be a positive integer");
       if (kind === "percent" && value > 100) return bad("percent discounts cannot exceed 100");
-      const minAmount = intOrNull(body.min_amount_minor) || 0;
-      const maxRedemptions = intOrNull(body.max_redemptions) || 0;
+      const minAmountInput = body.min_amount_minor;
+      const maxRedemptionsInput = body.max_redemptions;
+      const minAmount = minAmountInput === undefined || minAmountInput === null || minAmountInput === "" ? 0 : intOrNull(minAmountInput);
+      const maxRedemptions = maxRedemptionsInput === undefined || maxRedemptionsInput === null || maxRedemptionsInput === "" ? 0 : intOrNull(maxRedemptionsInput);
+      if (minAmount === null || minAmount < 0) return bad("min_amount_minor must be a non-negative safe integer");
+      if (maxRedemptions === null || maxRedemptions < 0) return bad("max_redemptions must be a non-negative safe integer");
       const expiresAt = txt(body.expires_at, 40) || null;
       const existing = await env.DB.prepare("SELECT id FROM merchant_discounts WHERE merchant_id=? AND code=?").bind(merchantId, code).first();
       if (existing) return json({ error: "A discount with this code already exists" }, 409, origin);

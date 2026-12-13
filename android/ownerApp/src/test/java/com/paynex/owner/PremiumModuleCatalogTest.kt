@@ -29,7 +29,7 @@ class PremiumModuleCatalogTest {
             "/api/admin/billing/invoices", "/api/admin/billing/journal/verify",
             "/api/admin/commercial-settings", "/api/admin/premium/customers",
             "/api/admin/premium/products", "/api/admin/premium/discounts",
-            "/api/admin/premium/support", "/api/admin/premium/disputes",
+            "/api/admin/premium/support/tickets", "/api/admin/premium/disputes",
             "/api/admin/premium/webhooks", "/api/admin/premium/devices",
             "/api/admin/premium/branding", "/api/admin/premium/integrations",
             "/api/admin/premium/mandates", "/api/admin/premium/loyalty", "/api/admin/premium/settlements",

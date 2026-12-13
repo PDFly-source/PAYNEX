@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -24,6 +25,7 @@ private val Panel = Color(0xFF121F32)
 private val Cyan = Color(0xFF5DE1E6)
 private val Violet = Color(0xFF9B8CFF)
 private val Soft = Color(0xFFA8B8CC)
+private data class ApiPanelState(val loading: Boolean = false, val data: String = "", val error: String = "")
 
 class NativePremiumWorkspaceActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,11 +36,35 @@ class NativePremiumWorkspaceActivity : ComponentActivity() {
 
 @Composable
 private fun PremiumWorkspace() {
+    val appContext = LocalContext.current
+    val hostActivity = appContext as? NativePremiumWorkspaceActivity
+    val workerBase = hostActivity?.intent?.getStringExtra("worker_base").orEmpty()
+    val ownerToken = hostActivity?.intent?.getStringExtra("owner_access_token").orEmpty()
+    var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var selectedId by remember { mutableStateOf("overview") }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("All") }
     val selected = PremiumModuleCatalog.find(selectedId) ?: PremiumModuleCatalog.modules.first()
     val categories = listOf("All") + PremiumModuleCatalog.categories
+    LaunchedEffect(selectedId, workerBase, ownerToken) {
+        val route = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
+        if (route.startsWith("/api/admin/")) {
+            apiPanel = ApiPanelState(loading = true)
+            try {
+                val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
+                    require(ownerToken.isNotBlank()) { "A verified Owner session is required for this data." }
+                    PaynexApi.ownerRequest(workerBase, route, token = ownerToken)
+                }
+                val json = response.toString(2)
+                apiPanel = ApiPanelState(data = if (json.length > 12000) json.take(12000) + " [response shortened]" else json)
+            } catch (error: Exception) {
+                apiPanel = ApiPanelState(error = error.message ?: "Unable to load this module.")
+            }
+        } else {
+            apiPanel = ApiPanelState()
+        }
+    }
     val visible = PremiumModuleCatalog.modules.filter {
         (category == "All" || it.category == category) &&
             (query.isBlank() || (it.title + " " + it.description + " " + it.category).contains(query, true))
@@ -109,6 +135,14 @@ private fun PremiumWorkspace() {
                             Text("Data source mapping: ${selected.contentKind}" +
                                 if (selected.sourceArgument.isNotBlank()) " · ${selected.sourceArgument}" else "",
                                 color = Soft, fontSize = 10.sp)
+                            if (selected.sourceArgument.startsWith("/api/admin/")) {
+                                Spacer(Modifier.height(12.dp))
+                                when {
+                                    apiPanel.loading -> CircularProgressIndicator(color = Cyan, modifier = Modifier.size(22.dp))
+                                    apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                                    apiPanel.data.isNotBlank() -> Text(apiPanel.data, color = Color(0xFFD5E5F6), fontSize = 10.sp)
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))

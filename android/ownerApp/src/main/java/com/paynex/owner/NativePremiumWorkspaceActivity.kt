@@ -36,7 +36,20 @@ class NativePremiumWorkspaceActivity : ComponentActivity() {
         val workerBase = intent.getStringExtra("worker_base").orEmpty()
         val ownerToken = intent.getStringExtra("owner_access_token").orEmpty()
         val ownerSessionStore = NativeOwnerSessionStore(this)
-        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, ownerSessionStore = ownerSessionStore) }
+        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, ownerSessionStore = ownerSessionStore, onOpenLocalProof = { openLocalProofConsole() }) }
+    }
+
+    private fun openLocalProofConsole() {
+        val workerBase = intent.getStringExtra("worker_base").orEmpty()
+        val merchantKey = intent.getStringExtra("merchant_api_key").orEmpty()
+        if (workerBase.isNotBlank() && merchantKey.isNotBlank()) {
+            // Re-encrypt with LocalProof's own Android Keystore alias; never store the raw key.
+            getSharedPreferences("localproof", MODE_PRIVATE).edit()
+                .putString("base", workerBase)
+                .putString("api_key_enc", com.paynex.localproof.SecretStore.encrypt(merchantKey))
+                .apply()
+        }
+        startActivity(android.content.Intent(this, com.paynex.localproof.MainActivity::class.java))
     }
 }
 
@@ -69,7 +82,7 @@ private suspend fun refreshNativeOwnerAccessToken(
 }
 
 @Composable
-private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessionStore: NativeOwnerSessionStore) {
+private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessionStore: NativeOwnerSessionStore, onOpenLocalProof: () -> Unit) {
     val refreshMutex = remember { kotlinx.coroutines.sync.Mutex() }
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var refreshCounter by remember { mutableIntStateOf(0) }
@@ -120,7 +133,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                     "◎" to "localproof", "⚙" to "settings").forEach { (glyph, id) ->
                     Box(Modifier.padding(vertical = 6.dp).size(48.dp)
                         .background(if (selectedId == id) Color(0xFF1B3448) else Color.Transparent, RoundedCornerShape(15.dp))
-                        .clickable { selectedId = id }, contentAlignment = Alignment.Center) {
+                        .clickable { if (id == "localproof") onOpenLocalProof() else selectedId = id }, contentAlignment = Alignment.Center) {
                         Text(glyph, color = if (selectedId == id) Cyan else Soft, fontSize = 22.sp)
                     }
                 }
@@ -260,7 +273,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                     items(visible, key = { it.id }) { module ->
                         Card(colors = CardDefaults.cardColors(containerColor =
                             if (module.id == selectedId) Color(0xFF1A3448) else Panel),
-                            shape = RoundedCornerShape(15.dp), modifier = Modifier.fillMaxWidth().clickable { selectedId = module.id }) {
+                            shape = RoundedCornerShape(15.dp), modifier = Modifier.fillMaxWidth().clickable { if (module.id == "localproof") onOpenLocalProof() else selectedId = module.id }) {
                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(38.dp).background(Color(0xFF20384D), RoundedCornerShape(12.dp)),
                                     contentAlignment = Alignment.Center) {

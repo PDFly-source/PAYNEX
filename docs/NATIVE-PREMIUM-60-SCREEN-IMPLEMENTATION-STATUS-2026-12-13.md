@@ -107,3 +107,11 @@
 - Root cause: local JVM tests were using Android's mockable `org.json` stubs without a real JSON implementation. The production Android runtime still uses the platform implementation.
 - Added test-only dependency `org.json:json:20240303` so JVM tests execute real JSON parsing methods.
 - No production dependency or app runtime behavior changed. Re-run Android CI on the new head before treating the fix as verified.
+
+## Native record search coverage — continuation
+
+- Expanded the local native record filter across merchant ID, requester reference, email, phone, channel, priority, amount, message count and created/updated timestamps in addition to ID/title/status fields.
+- Added JVM regression tests for support requester, urgent priority, merchant ID, amount and date searches.
+- Search remains client-side over records returned by the authenticated API; it does not imply server-side pagination or access to records outside the caller's authorization.
+- Change commits: `df66468db47077ca3f30f2eb9f034fdb8324b5f2` and `76e3902da0a062fcaea9481c0e52f898a11b50dc`.
+- Fresh CI is required for this latest head. Production remains untouched.

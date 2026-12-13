@@ -399,11 +399,13 @@ private fun PremiumCrudActions(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = onAction(
-                                    "/api/admin/premium/support/tickets/$id",
-                                    "PATCH",
-                                    JSONObject().put("status", nextStatus)
-                                ),
+                                onClick = {
+                                    onAction(
+                                        "/api/admin/premium/support/tickets/$id",
+                                        "PATCH",
+                                        JSONObject().put("status", nextStatus)
+                                    )
+                                },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Set $nextStatus") }
                             Button(

@@ -49,4 +49,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
+    // Android's mockable android.jar stubs org.json methods in local JVM tests.
+    // Use the real JSON implementation so parser/filter tests execute instead of throwing "not mocked".
+    testImplementation("org.json:json:20240303")
 }

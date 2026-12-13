@@ -100,4 +100,18 @@ class PremiumModuleCatalogTest {
         assertEquals("ghi-789", filterPremiumRecords(rows, "save20").single().optString("id"))
         assertTrue(filterPremiumRecords(rows, "missing").isEmpty())
     }
+
+    @Test fun nativeRecordFilterIncludesMerchantAndSupportFields() {
+        val rows = org.json.JSONArray()
+            .put(org.json.JSONObject().put("merchant_id", "merchant-123").put("requester_ref", "buyer@example.test")
+                .put("channel", "email").put("priority", "urgent").put("message_count", 3))
+            .put(org.json.JSONObject().put("merchant_id", "merchant-456").put("phone", "+910000000000")
+                .put("amount_minor", 5900).put("created_at", "2026-12-13"))
+        assertEquals(1, filterPremiumRecords(rows, "buyer@example.test").size)
+        assertEquals(1, filterPremiumRecords(rows, "urgent").size)
+        assertEquals(1, filterPremiumRecords(rows, "merchant-456").size)
+        assertEquals(1, filterPremiumRecords(rows, "5900").size)
+        assertEquals(1, filterPremiumRecords(rows, "2026-12-13").size)
+    }
+
 }

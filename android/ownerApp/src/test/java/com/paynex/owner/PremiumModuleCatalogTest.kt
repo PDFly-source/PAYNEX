@@ -114,4 +114,12 @@ class PremiumModuleCatalogTest {
         assertEquals(1, filterPremiumRecords(rows, "2026-12-13").size)
     }
 
+    @Test fun discountFormValidatesOptionalRedemptionLimit() {
+        val merchant = "123e4567-e89b-12d3-a456-426614174000"
+        assertTrue(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE10", "percent", "10", "500", "0"))
+        assertTrue(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE10", "percent", "10", "", "25"))
+        assertFalse(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE10", "percent", "10", "", "-1"))
+        assertFalse(NativePremiumFormValidation.isValid("discounts", merchant, "SAVE10", "percent", "10", "", "2.5"))
+    }
+
 }

@@ -89,12 +89,14 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
     var actionMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var selectedId by remember { mutableStateOf("overview") }
+    var reviewStatus by remember { mutableStateOf("open") }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("All") }
     val selected = PremiumModuleCatalog.find(selectedId) ?: PremiumModuleCatalog.modules.first()
     val categories = listOf("All") + PremiumModuleCatalog.categories
-    LaunchedEffect(selectedId, workerBase, ownerToken, refreshCounter) {
-        val route = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
+    LaunchedEffect(selectedId, workerBase, ownerToken, refreshCounter, reviewStatus) {
+        val baseRoute = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
+        val route = if (selectedId == "reconciliation" || selectedId == "bank-reconciliation") baseRoute + "?status=" + reviewStatus else baseRoute
         if (route.startsWith("/api/admin/")) {
             apiPanel = ApiPanelState(loading = true)
             try {
@@ -226,7 +228,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                                             ApiJsonViewer(apiPanel.data)
                                         }
                                         if (selectedId in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
-                                            NativeReviewQueue(selectedId, apiPanel.data) { actionPath, payload ->
+                                            NativeReviewQueue(selectedId, apiPanel.data, reviewStatus, { reviewStatus = it }) { actionPath, payload ->
                                                 scope.launch {
                                                     actionMessage = "Recording audited review…"
                                                     try {
@@ -460,6 +462,8 @@ private fun ApiJsonViewer(payload: String) {
 private fun NativeReviewQueue(
     moduleId: String,
     payload: String,
+    reviewStatus: String,
+    onStatusChange: (String) -> Unit,
     onAction: (String, JSONObject) -> Unit
 ) {
     val isRisk = moduleId in setOf("risk-fraud-rules", "fraud-queue")
@@ -488,6 +492,14 @@ private fun NativeReviewQueue(
             value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth(),
             label = { Text("Search transaction, merchant, reason or status") }, singleLine = true
         )
+        if (!isRisk) {
+            Text("CASE STATUS", color = Soft, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("open", "investigating", "resolved", "ignored").forEach { state ->
+                    FilterChip(selected = reviewStatus == state, onClick = { onStatusChange(state) }, label = { Text(state.replaceFirstChar { it.uppercase() }, fontSize = 10.sp) })
+                }
+            }
+        }
         if (filtered.isEmpty()) {
             Text("No matching open records returned by the API.", color = Soft, fontSize = 11.sp)
         }

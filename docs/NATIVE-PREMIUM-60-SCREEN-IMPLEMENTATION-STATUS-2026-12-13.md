@@ -84,3 +84,11 @@
 - Tightened analytics count parsing: only finite, non-negative integer values are accepted; fractional, invalid and out-of-range values remain unavailable rather than being truncated.
 - Added analytics test cases for fractional and string-encoded numbers.
 - These are code and unit-test changes only. CI is required before marking them verified; no production deployment or live payment operation was performed.
+
+## Additional Worker input hardening — 13 December 2026
+
+- Premium module integer parsing now accepts only JavaScript safe integers. Fractional values and values outside the safe integer range are rejected instead of being silently truncated.
+- Added Worker regression tests covering fractional product amount, unsafe product amount and fractional fixed-discount value; tests assert no corresponding business rows are written.
+- This protects minor-unit amounts, discount values and integer limits from precision/truncation surprises.
+- Commits: `53f6fae3191fa44a05c82a1d732d4073e5f5c112` (Worker parser) and `2e42baaa4632c5c9b89afc311f62b6511564a230` (regression tests).
+- CI triggered for the new PR head; Android, Worker and Pages workflows were queued at last check. No production deployment or payment-state mutation.

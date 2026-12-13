@@ -9,6 +9,13 @@ class PremiumModuleCatalogTest {
         assertEquals(60, PremiumModuleCatalog.modules.map { it.id }.distinct().size)
     }
 
+    @Test fun localProofRouteIsInsideTheSingleOwnerNavigationCatalog() {
+        val module = PremiumModuleCatalog.find("localproof")
+        assertNotNull(module)
+        assertEquals("Trust & Verification", module!!.category)
+        assertEquals("/api/admin/premium/devices", module.sourceArgument)
+    }
+
     @Test fun everyModuleHasNativeNavigationMetadata() {
         PremiumModuleCatalog.modules.forEach {
             assertTrue(it.id.matches(Regex("[a-z0-9-]+")))

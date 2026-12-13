@@ -147,6 +147,38 @@ Workers Scripts edit permissions. Store it as a separate secret, not as
 Saved views stay browser-only (`localStorage`, per module, capped at 8). Account-level
 persistence would need migration `0039` and is not approved, so nothing was added.
 
+## Workers Observability enablement (approved 13 December 2026, 08:40Z)
+
+Owner approved enabling Workers Observability on the production Worker and its
+deployment, scoped to configuration only.
+
+Change under review: `worker/wrangler.toml` gains
+
+    [observability]
+    enabled = true
+    head_sampling_rate = 1
+
+placed above `[triggers]` in the production block. Staging configuration is untouched.
+
+Privacy basis: `worker/src` contains zero `console.*` calls (verified by grep over all
+modules), so no request bodies, authorization headers, UPI references, customer details
+or payment payloads are emitted by application code. Workers Logs therefore retains
+platform request metadata, status, timing and exception records only. The non-custodial
+payment rules are unchanged: no route confirms payment from a log, screenshot or UTR.
+
+Validation before deployment: production gate checker OK, migration coverage OK (38
+files, 22 verified objects), wrangler pin OK (148 invocations at 4.173.0), Pages
+validation OK (12 pages), Worker suite 402/402.
+
+Rollback: revert the single `[observability]` commit and re-run the guarded release, or
+roll the Worker back to the previously released version `3a89cd1d-6aa3-47b1-ab15-7f0883d28e62`
+from run 49004243343. Neither path touches data, migrations or secrets.
+
+Deployment status: prepared and awaiting the exact `DEPLOY-PRODUCTION` dispatch
+confirmation from the owner, because the guarded workflow requires that literal input and
+no other approval can substitute for it.
+
+
 ## Remaining work
 
 1. Cloudflare observability token (spec above) to inspect per-request production logs.

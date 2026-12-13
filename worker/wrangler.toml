@@ -20,6 +20,15 @@ PAYTM_ENABLED = "false" # Enable only after Paytm onboarding and staging credent
 PAYTM_ENVIRONMENT = "staging"
 PAYTM_OWNER_MERCHANT_ID = "" # Restricts Paytm PG to PAYNEX-owned subscriptions only
 
+# Workers Observability (production only). Request metadata, status, timing and
+# exceptions are retained so the owner can review production traffic. The Worker
+# contains no console.* logging at all (verified: 0 calls in worker/src), so no
+# request bodies, authorization headers, UPI references, customer details or
+# payment payloads are emitted by application code.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [triggers]
 crons = ["* * * * *", "0 2 1 * *"]
 

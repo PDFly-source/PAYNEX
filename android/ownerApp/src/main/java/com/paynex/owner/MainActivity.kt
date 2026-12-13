@@ -230,7 +230,7 @@ class MainActivity : androidx.activity.ComponentActivity() {
   val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(18),d(18),d(18),d(10))}
   head.addView(txt("PAYNEX  /  ALL-IN-ONE",20f,lime,true));head.addView(txt("Your payment operations",12f,muted));root.addView(head)
   val nav=HorizontalScrollView(this);val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-  listOf("Overview","Owner","Collect","Transactions","Orders","Links","Invoices","API Keys","LocalProof","Refunds","Reconcile","Reports","Webhooks","Security","Settings","Merchants","Admin","Sign out").forEach{n->row.addView(txt(n,12f,if(n==current)lime else muted,true).apply{setPadding(d(12),d(12),d(12),d(12));setOnClickListener{current=n;render()}})}
+  listOf("Overview","60-screen Native","Owner","Collect","Transactions","Orders","Links","Invoices","API Keys","LocalProof","Refunds","Reconcile","Reports","Webhooks","Security","Settings","Merchants","Admin","Sign out").forEach{n->row.addView(txt(n,12f,if(n==current)lime else muted,true).apply{setPadding(d(12),d(12),d(12),d(12));setOnClickListener{if(n=="60-screen Native"){startActivity(Intent(this@MainActivity,NativePremiumWorkspaceActivity::class.java).apply { putExtra("worker_base",baseUrl()); putExtra("merchant_api_key",apiKey()); putExtra("owner_access_token",ownerAccessToken); putExtra("owner_email",ownerEmail) })}else{current=n;render()}}})}
   nav.addView(row);root.addView(nav)
   val sc=ScrollView(this);content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(d(16),d(12),d(16),d(28))};sc.addView(content);root.addView(sc,LinearLayout.LayoutParams(-1,0,1f));setContentView(root);render()
  }

@@ -8,6 +8,7 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.PaynexOwner">
+        <activity android:name=".NativePremiumWorkspaceActivity" android:exported="false" android:label="PAYNEX Premium Workspace" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>

@@ -225,4 +225,17 @@ class PremiumModuleCatalogTest {
         assertNull(NativeMerchantModuleRoutes.path("backup-restore"))
     }
 
+    @Test fun merchantOnlySessionCannotBrowseOwnerAdminModules() {
+        val merchantModules = nativeModulesForSession(false)
+        assertTrue(merchantModules.isNotEmpty())
+        assertTrue(merchantModules.all { NativeMerchantModuleRoutes.path(it.id) != null })
+        assertFalse(merchantModules.any { it.category == "Owner" })
+        assertFalse(merchantModules.any { it.id in setOf("admin-control", "merchant-management", "backup-restore", "risk-fraud-rules") })
+    }
+
+    @Test fun ownerSessionRetainsAllSixtyNativeModules() {
+        assertEquals(60, nativeModulesForSession(true).size)
+        assertEquals(60, nativeModulesForSession(true).map { it.id }.distinct().size)
+    }
+
 }

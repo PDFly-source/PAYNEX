@@ -216,4 +216,13 @@ class PremiumModuleCatalogTest {
         assertTrue(NativeMerchantModuleRoutes.path("orders")!!.startsWith("/api/v1/"))
     }
 
+    @Test fun merchantOfferAndOperationalModulesMapToExistingRoutes() {
+        assertEquals("/api/v1/offers", NativeMerchantModuleRoutes.path("products-services"))
+        assertEquals("/api/v1/subscriptions", NativeMerchantModuleRoutes.path("billing-subscriptions"))
+        assertEquals("/api/v1/payment-attempts", NativeMerchantModuleRoutes.path("payment-verification"))
+        assertEquals("/api/v1/ledger/journals", NativeMerchantModuleRoutes.path("tax-insights"))
+        assertNull(NativeMerchantModuleRoutes.path("admin-control"))
+        assertNull(NativeMerchantModuleRoutes.path("backup-restore"))
+    }
+
 }

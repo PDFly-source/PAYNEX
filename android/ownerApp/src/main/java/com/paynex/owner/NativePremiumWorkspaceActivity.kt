@@ -154,8 +154,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
     // Owner sessions may see the complete catalog; merchant sessions see only modules
     // backed by the merchant-authenticated /api/v1 route map.
     val ownerSessionAvailable = ownerToken.isNotBlank() || ownerSessionStore.refreshToken().isNotBlank()
-    val roleModules = if (ownerSessionAvailable) PremiumModuleCatalog.modules
-        else PremiumModuleCatalog.modules.filter { NativeMerchantModuleRoutes.path(it.id) != null }
+    val roleModules = nativeModulesForSession(ownerSessionAvailable)
     val categories = listOf("All") + roleModules.map { it.category }.distinct()
     LaunchedEffect(roleModules) {
         if (roleModules.none { it.id == selectedId }) {

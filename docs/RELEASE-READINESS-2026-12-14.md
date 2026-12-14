@@ -75,3 +75,39 @@ No such capability is enabled by this release, and none is advertised in the app
 No production deploy, no dispatch, no rollback, no production D1 read or write, no
 migration run, no secret read, rotation or replacement, no merchant key or permission
 change, no payment or refund, no merge.
+
+---
+
+## Final verification — 2026-12-14 (later pass)
+
+**Code commit verified:** `e073736` on `feat/native-premium-create-forms-20261213` (PR #88, Draft, open, unmerged).
+
+| Check | Result | Evidence |
+|---|---|---|
+| Worker test suite | PASS, 412 tests (404 baseline + 8 new) | CI run `49208721627` |
+| Android CI (unit tests, assembleDebug, lintDebug, APK structure) | PASS | CI run `49208721621` |
+| GitHub Pages build | PASS | CI run `49208721617` |
+| Single APK output | PASS, exactly one `ownerApp-debug.apk` in the artifact | artifact `16715119939` |
+| APK package / version | `com.paynex.owner`, `1.0.0` | manifest read from the built APK |
+| APK size | 13,782,362 bytes | downloaded artifact |
+| APK SHA-256 | `6f85b85202ee0094600bfccf8457232e006b1c6e1dd9d6c9ebe7bb1be9566f2a` | computed locally from the downloaded APK |
+| LocalProof inside the APK | PASS: `LocalProofNotificationListener`, `ObservationDrainWorker`, `com.paynex.localproof.MainActivity` present, single LAUNCHER | dex and manifest inspection |
+| WebView usage | PASS at source level (0 hits); one `android/webkit/WebView` descriptor appears in a bundled framework type table, not as app UI | dex string-pool inspection |
+| 60-screen matrix | 59 PASS / 1 GAP | `docs/NATIVE-60-SCREEN-ACCEPTANCE-MATRIX.md` |
+
+### Still not done, and why
+
+- **Signed release APK: BLOCKED.** The available GitHub credential is a fine-grained
+  PAT with full repository admin but without the Actions Secrets or Workflows
+  permissions. It cannot create `.github/workflows/release-apk.yml` (push is rejected)
+  and cannot write the four `PAYNEX_RELEASE_*` secrets (HTTP 403). The signing config
+  is already in `android/ownerApp/build.gradle.kts` and refuses to fall back to the
+  debug key. Once the workflow file and secrets exist, one dispatch produces the
+  signed APK. The keystore itself was generated and delivered to the owner separately
+  and is not in the repository.
+- **Device / instrumentation tests: NOT TESTED.** No Android device or emulator is
+  reachable from this environment.
+- **Real UPI payment end-to-end: NOT TESTED.** Requires the owner's payment account
+  and explicit approval for a controlled transaction.
+- **Production deployment: NOT AUTHORIZED.** No production deploy, dispatch, rollback,
+  migration or D1 access was performed in this pass.

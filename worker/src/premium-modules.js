@@ -505,5 +505,151 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
     }, 200, origin);
   }
 
+
+  // ---------------------------------------------------------------- links (read-only)
+  if (resource === "links" && method === "GET") {
+    const status = oneOf(txt(q.get("status"), 20), ["active", "disabled", "expired"], "");
+    const merchantId = txt(q.get("merchant_id"), 64);
+    const where = [];
+    const binds = [];
+    if (status) { where.push("l.status = ?"); binds.push(status); }
+    if (merchantId) { where.push("l.merchant_id = ?"); binds.push(merchantId); }
+    const clause = where.length ? " WHERE " + where.join(" AND ") : "";
+    const list = rows(await env.DB.prepare(
+      "SELECT l.id, l.merchant_id, m.business_name, l.title, l.description, l.amount_minor, l.currency, l.status, l.expires_at, l.created_at" +
+      " FROM payment_links l LEFT JOIN merchants m ON m.id = l.merchant_id" + clause +
+      " ORDER BY l.created_at DESC LIMIT ? OFFSET ?"
+    ).bind(...binds, limit, offset).all());
+    const totals = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END),0) AS active FROM payment_links l" + clause
+    ).bind(...binds).first();
+    return json({ links: list, total: Number((totals && totals.n) || 0), active: Number((totals && totals.active) || 0), limit, offset }, 200, origin);
+  }
+
+  // ---------------------------------------------------------------- personal collection (read-only)
+  if (resource === "collection" && method === "GET") {
+    const profiles = rows(await env.DB.prepare(
+      "SELECT p.merchant_id, m.business_name, p.upi_id, p.payee_name, p.enabled, p.daily_cap_minor, p.monthly_cap_minor," +
+      " p.max_order_minor, p.max_open_orders, p.allowlist_only, p.sweep_interval_hours, p.last_sweep_at, p.created_at" +
+      " FROM personal_collection_profiles p LEFT JOIN merchants m ON m.id = p.merchant_id ORDER BY p.created_at DESC LIMIT ? OFFSET ?"
+    ).bind(limit, offset).all());
+    const linkCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END),0) AS enabled FROM personal_collection_checkout_links"
+    ).first();
+    const orderCount = await env.DB.prepare(
+      "SELECT status, COUNT(*) AS n FROM personal_collection_orders GROUP BY status"
+    ).all();
+    return json({
+      profiles,
+      checkout_links: { total: Number((linkCount && linkCount.n) || 0), enabled: Number((linkCount && linkCount.enabled) || 0) },
+      orders_by_status: rows(orderCount),
+      policy: {
+        mode: "direct_merchant_upi",
+        paynex_holds_funds: false,
+        bank_verified_supported: false,
+        note: "Collection happens directly into the merchant's own UPI account. PAYNEX never holds, pools or settles customer funds."
+      }
+    }, 200, origin);
+  }
+
+  // ---------------------------------------------------------------- checkout configuration (read-only)
+  if (resource === "checkout" && method === "GET") {
+    const preferences = rows(await env.DB.prepare(
+      "SELECT p.merchant_id, m.business_name, p.unique_paise_enabled, p.max_offset_paise, p.updated_at" +
+      " FROM merchant_checkout_preferences p LEFT JOIN merchants m ON m.id = p.merchant_id" +
+      " ORDER BY p.updated_at DESC LIMIT ? OFFSET ?"
+    ).bind(limit, offset).all());
+    const sessions = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN expires_at > datetime('now') THEN 1 ELSE 0 END),0) AS live FROM checkout_sessions"
+    ).first();
+    return json({
+      preferences,
+      sessions: { total: Number((sessions && sessions.n) || 0), live: Number((sessions && sessions.live) || 0) },
+      note: "Checkout preferences are merchant-owned. The Owner console shows configuration only and cannot change merchant pricing."
+    }, 200, origin);
+  }
+
+  // ---------------------------------------------------------------- api key inventory (metadata only)
+  if (resource === "keys" && method === "GET") {
+    const list = rows(await env.DB.prepare(
+      "SELECT k.id, k.merchant_id, m.business_name, k.label, k.last_used_at, k.revoked_at, k.created_at" +
+      " FROM api_keys k LEFT JOIN merchants m ON m.id = k.merchant_id ORDER BY k.created_at DESC LIMIT ? OFFSET ?"
+    ).bind(limit, offset).all());
+    const totals = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END),0) AS live FROM api_keys"
+    ).first();
+    return json({
+      keys: list,
+      total: Number((totals && totals.n) || 0),
+      live: Number((totals && totals.live) || 0),
+      note: "Only key metadata is returned. Key hashes and raw keys are never exposed, and the Owner console cannot create or revoke merchant keys."
+    }, 200, origin);
+  }
+
+  // ---------------------------------------------------------------- payment recovery (read-only)
+  if (resource === "recovery" && method === "GET") {
+    const runs = rows(await env.DB.prepare(
+      "SELECT r.id, r.merchant_id, m.business_name, r.trigger, r.status, r.started_at, r.finished_at, r.expired_orders," +
+      " r.matched, r.ambiguous, r.pending_orders, r.unmatched_credits, r.reminders_created" +
+      " FROM personal_sweep_runs r LEFT JOIN merchants m ON m.id = r.merchant_id ORDER BY r.started_at DESC LIMIT ? OFFSET ?"
+    ).bind(limit, offset).all());
+    const reminders = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN acknowledged_at IS NULL THEN 1 ELSE 0 END),0) AS open FROM personal_sweep_reminders"
+    ).first();
+    return json({
+      runs,
+      reminders: { total: Number((reminders && reminders.n) || 0), open: Number((reminders && reminders.open) || 0) },
+      note: "Sweep runs match incoming credits against open orders. A match is reconciliation evidence, not bank confirmation."
+    }, 200, origin);
+  }
+
+  // ---------------------------------------------------------------- export inventory (read-only)
+  if (resource === "exports" && method === "GET") {
+    const datasets = [
+      ["transactions", "transactions"],
+      ["orders", "orders"],
+      ["payment_links", "payment_links"],
+      ["payment_attempts", "payment_attempts"],
+      ["reconciliation_cases", "reconciliation_cases"],
+      ["refund_requests", "refund_requests"],
+      ["billing_invoices", "billing_invoices"],
+      ["audit_logs", "audit_logs"]
+    ];
+    const inventory = [];
+    for (const [name, table] of datasets) {
+      const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM " + table).first();
+      inventory.push({ dataset: name, rows: Number((row && row.n) || 0) });
+    }
+    await audit(env, {
+      actor,
+      action: "premium.exports.inspect",
+      resourceType: "export_inventory",
+      metadata: { datasets: inventory.length }
+    });
+    return json({
+      datasets: inventory,
+      note: "Row counts only. File generation and download are not enabled in the Owner console; use the audited statement and reconciliation tooling for regulated extracts."
+    }, 200, origin);
+  }
+
+  // ---------------------------------------------------------------- tax and commission signals (read-only)
+  if (resource === "tax" && method === "GET") {
+    const invoices = rows(await env.DB.prepare(
+      "SELECT status, COUNT(*) AS n, COALESCE(SUM(subtotal_minor),0) AS total_minor FROM billing_invoices GROUP BY status"
+    ).all());
+    const commission = await env.DB.prepare(
+      "SELECT COALESCE(SUM(amount_minor),0) AS total_minor, COUNT(*) AS n FROM commission_ledger"
+    ).first();
+    const journal = await env.DB.prepare(
+      "SELECT status, COUNT(*) AS n FROM billing_journal_state GROUP BY status"
+    ).all();
+    return json({
+      invoices_by_status: invoices,
+      commission_ledger: { total_minor: Number((commission && commission.total_minor) || 0), entries: Number((commission && commission.n) || 0) },
+      journal_state: rows(journal),
+      note: "Figures are bookkeeping derived from PAYNEX invoices and commission entries. They are not a tax filing and not a bank balance."
+    }, 200, origin);
+  }
+
   return json({ error: "Premium module route not found" }, 404, origin);
 }

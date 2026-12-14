@@ -227,7 +227,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                                 apiPanel.data.isNotBlank() -> {
                                     OwnerAnalyticsPanel(apiPanel.data)
                                     Spacer(Modifier.height(8.dp))
-                                    ApiJsonViewer(apiPanel.data)
+                                    NativeRecordTable(apiPanel.data)
                                 }
                                 else -> Text("Connect with an Owner session to load live collections, transactions and platform health.", color = Soft, fontSize = 12.sp)
                             }
@@ -258,7 +258,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                                     apiPanel.error.isNotBlank() -> Text(apiPanel.error, color = Color(0xFFFFB4AB), fontSize = 12.sp)
                                     apiPanel.data.isNotBlank() -> {
                                         if (selectedId !in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
-                                            ApiJsonViewer(apiPanel.data)
+                                            NativeRecordTable(apiPanel.data)
                                         }
                                         if (selectedId in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
                                             NativeReviewQueue(selectedId, apiPanel.data, reviewStatus, { reviewStatus = it }) { actionPath, payload ->
@@ -465,20 +465,10 @@ private fun ModuleCreateForm(moduleId: String, onSubmit: (JSONObject) -> Unit) {
  */
 @Composable
 private fun ModuleCapabilityNotice(moduleId: String, sourceArgument: String) {
+    // Only routes with no owner-scoped backend capability reach this notice. Every other
+    // module renders live Worker data.
     val capability = when (moduleId) {
-        "merchant-workspace" -> "An owner-scoped merchant workspace endpoint. The existing merchant APIs require a merchant API key, which the Owner app never holds."
-        "merchant-payment-methods" -> "An owner-scoped UPI/payment-method read endpoint per merchant. UPI configuration is currently merchant-key scoped only."
-        "checkout-studio" -> "An owner-scoped checkout configuration endpoint. Hosted checkout is served by the public web route, not by an owner API."
-        "upi-collection" -> "An owner-scoped UPI collection endpoint (QR, intent, amount validation). Collection today runs through merchant keys and the personal lane."
-        "payment-links" -> "An owner-scoped payment-link endpoint. Link creation is merchant-key scoped (/api/v1/payment-links)."
-        "qr-upi-intent" -> "An owner-scoped QR/intent builder endpoint. QR rendering exists natively, but there is no owner API to mint a link to encode."
-        "developer-workspace" -> "An owner-scoped developer sandbox endpoint. API keys are merchant-key scoped and are never created from the Owner app."
-        "api-logs" -> "A stored request-log or diagnostics endpoint. The Worker does not persist per-request API logs for owner read access."
-        "payment-verification" -> "A provider verification status endpoint. Evidence and observation exist, but there is no authoritative bank-verification API."
-        "data-export" -> "A server-side export endpoint. Exports must be generated server-side; the app will not assemble them from partial reads."
-        "backup-restore" -> "A D1 backup artefact endpoint. Backups are an operator runbook action, not an in-app capability."
-        "payment-recovery" -> "A recovery/reminder queue endpoint. Sweeps run server-side; no owner read route exists yet."
-        "tax-insights" -> "A tax/journal reporting endpoint. Journal verification exists (/api/admin/billing/journal/verify) but no aggregated tax read route."
+        "backup-restore" -> "A D1 backup artefact endpoint and an owner-approved restore procedure. Backup and restore are operator actions (docs/ROLLBACK-RUNBOOK-v1.0.0.md), not an in-app capability, and the app will not pretend to run them."
         else -> "An owner-scoped Worker endpoint for this module."
     }
     val mappedTo = sourceArgument.ifBlank { "no API route mapped" }
@@ -495,6 +485,93 @@ private fun ModuleCapabilityNotice(moduleId: String, sourceArgument: String) {
             Text("Required: $capability", color = Soft, fontSize = 10.sp)
             Text("This screen never shows sample metrics, fake records or invented payment state.",
                 color = Soft, fontSize = 10.sp)
+        }
+    }
+}
+
+
+/**
+ * Native renderer for owner API payloads. Lists are shown as real record cards with a
+ * working search filter; scalar payloads are shown as key/value rows. Nothing is
+ * synthesised: if the payload is empty the screen says so.
+ */
+@Composable
+private fun NativeRecordTable(payload: String) {
+    val parsed = remember(payload) { runCatching { JSONObject(payload) }.getOrNull() }
+    if (parsed == null) {
+        ApiJsonViewer(payload)
+        return
+    }
+    val arrayKey = remember(parsed) {
+        parsed.keys().asSequence().firstOrNull { parsed.opt(it) is JSONArray }
+    }
+    val scalars = remember(parsed) {
+        parsed.keys().asSequence().filter { key ->
+            val value = parsed.opt(key)
+            value !is JSONArray && value !is JSONObject
+        }.map { it to parsed.optString(it) }.filter { it.second.isNotBlank() }.toList()
+    }
+    var query by remember(payload) { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (scalars.isNotEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF16233A)), shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("SUMMARY", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    scalars.take(8).forEach { (key, value) ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(key.replace('_', ' '), color = Soft, fontSize = 11.sp)
+                            Text(value, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+        val rows = remember(parsed, arrayKey) {
+            if (arrayKey == null) JSONArray() else parsed.optJSONArray(arrayKey) ?: JSONArray()
+        }
+        if (arrayKey != null) {
+            val filtered = remember(rows, query) { filterPremiumRecords(rows, query) }
+            Text(
+                "${arrayKey.uppercase().replace('_', ' ')}  ·  ${filtered.size}/${rows.length()} RECORDS",
+                color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold
+            )
+            if (rows.length() > 0) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Search records") },
+                    singleLine = true
+                )
+            }
+            if (filtered.isEmpty()) {
+                Text(
+                    if (rows.length() == 0) "No records yet. Nothing has been created for this module." else "No records match that search.",
+                    color = Soft, fontSize = 12.sp
+                )
+            }
+            filtered.take(25).forEach { record ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF16233A)), shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        record.keys().asSequence().take(6).forEach { key ->
+                            val value = record.opt(key)
+                            if (value != null && value !is JSONArray && value !is JSONObject) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(key.replace('_', ' '), color = Soft, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                    Text(value.toString().take(42), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (filtered.size > 25) {
+                Text("Showing the first 25 of ${filtered.size} records.", color = Soft, fontSize = 10.sp)
+            }
+        } else if (scalars.isEmpty()) {
+            ApiJsonViewer(payload)
         }
     }
 }

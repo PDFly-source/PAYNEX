@@ -40,6 +40,25 @@ internal fun filterNativeReviewRecords(rows: JSONArray, query: String): List<JSO
     }
 }
 
+/** Verified merchant-key API routes; never use Owner endpoints with merchant credentials. */
+internal fun merchantNativeRoute(moduleId: String): String? = when (moduleId) {
+    "overview", "merchant-workspace", "merchant-overview" -> "/api/v1/summary"
+    "merchant-profile", "merchant-payment-methods", "upi-collection", "collection-config", "qr-upi-intent" -> "/api/v1/merchant/upi"
+    "products-services" -> "/api/v1/offers"
+    "payment-links" -> "/api/v1/payment-links"
+    "transactions" -> "/api/v1/transactions?limit=50&offset=0"
+    "orders" -> "/api/v1/orders"
+    "invoices" -> "/api/v1/billing/invoices"
+    "refund-workflows" -> "/api/v1/refunds"
+    "api-management", "developer-workspace" -> "/api/v1/api-keys"
+    "webhook-management" -> "/api/v1/webhooks"
+    "webhook-delivery" -> "/api/v1/webhook-deliveries"
+    "api-logs", "security-audit", "activity-history" -> "/api/v1/audit-logs"
+    "reports" -> "/api/v1/analytics"
+    "billing-subscriptions" -> "/api/v1/subscriptions"
+    else -> null
+}
+
 internal fun premiumReviewQueueRoute(moduleId: String, baseRoute: String, status: String): String {
     if (moduleId !in setOf("reconciliation", "bank-reconciliation")) return baseRoute
     val safeStatus = status.takeIf { it in setOf("open", "investigating", "resolved", "ignored") } ?: "open"
@@ -65,7 +84,8 @@ class NativePremiumWorkspaceActivity : ComponentActivity() {
         val workerBase = intent.getStringExtra("worker_base").orEmpty()
         val ownerToken = intent.getStringExtra("owner_access_token").orEmpty()
         val ownerSessionStore = NativeOwnerSessionStore(this)
-        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, ownerSessionStore = ownerSessionStore, onOpenLocalProof = { openLocalProofConsole() }) }
+        val merchantApiKey = intent.getStringExtra("merchant_api_key").orEmpty()
+        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, merchantApiKey = merchantApiKey, ownerSessionStore = ownerSessionStore, onOpenLocalProof = { openLocalProofConsole() }) }
     }
 
     private fun openLocalProofConsole() {
@@ -111,7 +131,7 @@ private suspend fun refreshNativeOwnerAccessToken(
 }
 
 @Composable
-private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessionStore: NativeOwnerSessionStore, onOpenLocalProof: () -> Unit) {
+private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApiKey: String, ownerSessionStore: NativeOwnerSessionStore, onOpenLocalProof: () -> Unit) {
     val refreshMutex = remember { kotlinx.coroutines.sync.Mutex() }
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var refreshCounter by remember { mutableIntStateOf(0) }

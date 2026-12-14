@@ -133,10 +133,11 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
             try {
                 val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
-                    if (merchantRoute != null && merchantApiKey.isNotBlank()) {
+                    if (merchantRoute != null) {
+                        require(merchantApiKey.isNotBlank()) { "This screen requires the merchant's own API key. No Owner/admin fallback is permitted." }
                         PaynexApi.request(workerBase, merchantRoute, key = merchantApiKey)
                     } else {
-                        require(ownerToken.isNotBlank()) { "A verified Owner session is required for this data. Connect the merchant workspace for merchant-scoped data." }
+                        require(ownerToken.isNotBlank()) { "A verified Owner session is required for this Owner-only data." }
                         val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
                         PaynexApi.ownerRequest(workerBase, route, token = token)
                     }

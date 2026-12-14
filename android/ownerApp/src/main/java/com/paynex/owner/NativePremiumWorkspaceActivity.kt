@@ -117,6 +117,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var refreshCounter by remember { mutableIntStateOf(0) }
     var actionMessage by remember { mutableStateOf("") }
+    var oneTimeApiKey by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var selectedId by remember { mutableStateOf("overview") }
     var reviewStatus by remember { mutableStateOf("open") }
@@ -285,7 +286,15 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                                                             val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                                 PaynexApi.request(workerBase, actionPath, actionMethod, merchantApiKey, payload)
                                                             }
-                                                            actionMessage = "Request completed: " + result.toString().take(700)
+                                                            if (selectedId in setOf("api-management", "developer-workspace") &&
+                                                                actionPath == "/api/v1/api-keys") {
+                                                                oneTimeApiKey = result.optString("api_key")
+                                                                actionMessage = if (oneTimeApiKey.isNotBlank())
+                                                                    "API key created. Reveal and copy it now; it cannot be retrieved again."
+                                                                else "API key request completed without a key in the response."
+                                                            } else {
+                                                                actionMessage = "Request completed successfully."
+                                                            }
                                                             refreshCounter++
                                                         } catch (error: Exception) {
                                                             actionMessage = error.message ?: "Merchant action failed."
@@ -311,7 +320,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                                                 }
                                             }
                                         }
-                                        PremiumCrudActions(selectedId, apiPanel.data) { actionPath, actionMethod, payload ->
+                                        if (NativeMerchantModuleRoutes.path(selectedId) == null) PremiumCrudActions(selectedId, apiPanel.data) { actionPath, actionMethod, payload ->
                                             scope.launch {
                                                 actionMessage = "Updating securely…"
                                                 try {
@@ -337,7 +346,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                                     BackupOperatorPanel()
                                 }
                             }
-                            if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox", "merchant-integrations", "loyalty-rewards")) {
+                            if (ownerSessionAvailable && selectedId in setOf("products-services", "customers", "discounts", "support-inbox", "merchant-integrations", "loyalty-rewards")) {
                                 Spacer(Modifier.height(16.dp))
                                 ModuleCreateForm(selectedId) { payload ->
                                     scope.launch {
@@ -386,6 +395,29 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                     }
                 }
             }
+        }
+        if (oneTimeApiKey.isNotBlank()) {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            AlertDialog(
+                onDismissRequest = { oneTimeApiKey = "" },
+                title = { Text("New merchant API key") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("This secret is displayed once. Copy it now and store it in your password manager.")
+                        Text(oneTimeApiKey, color = Cyan, fontWeight = FontWeight.Bold)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(oneTimeApiKey))
+                        oneTimeApiKey = ""
+                        actionMessage = "API key copied. It will not be shown again."
+                    }) { Text("Copy & close") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { oneTimeApiKey = "" }) { Text("Close without copying") }
+                }
+            )
         }
     }
 }

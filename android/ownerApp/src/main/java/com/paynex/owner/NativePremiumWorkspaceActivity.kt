@@ -181,10 +181,16 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("P", color = Cyan, fontSize = 27.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.height(20.dp))
-                Text("60", color = Violet, fontWeight = FontWeight.Bold)
+                Text(roleModules.size.toString(), color = Violet, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(18.dp))
-                listOf("⌂" to "overview", "₹" to "upi-collection", "⇄" to "transactions",
-                    "◎" to "localproof", "⚙" to "settings").forEach { (glyph, id) ->
+                val quickNav = listOf(
+                    ("⌂" to if (ownerSessionAvailable) "overview" else "merchant-workspace"),
+                    "₹" to "upi-collection",
+                    "⇄" to "transactions",
+                    "◎" to "localproof",
+                    "⚙" to "settings"
+                ).filter { (_, id) -> roleModules.any { it.id == id } }
+                quickNav.forEach { (glyph, id) ->
                     Box(Modifier.padding(vertical = 6.dp).size(48.dp)
                         .background(if (selectedId == id) Color(0xFF1B3448) else Color.Transparent, RoundedCornerShape(15.dp))
                         .clickable { if (id == "localproof") onOpenLocalProof() else selectedId = id }, contentAlignment = Alignment.Center) {

@@ -64,8 +64,9 @@ class NativePremiumWorkspaceActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val workerBase = intent.getStringExtra("worker_base").orEmpty()
         val ownerToken = intent.getStringExtra("owner_access_token").orEmpty()
+        val merchantApiKey = intent.getStringExtra("merchant_api_key").orEmpty()
         val ownerSessionStore = NativeOwnerSessionStore(this)
-        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, ownerSessionStore = ownerSessionStore, onOpenLocalProof = { openLocalProofConsole() }) }
+        setContent { PremiumWorkspace(workerBase = workerBase, ownerToken = ownerToken, merchantApiKey = merchantApiKey, ownerSessionStore = ownerSessionStore, onOpenLocalProof = { openLocalProofConsole() }) }
     }
 
     private fun openLocalProofConsole() {
@@ -111,7 +112,7 @@ private suspend fun refreshNativeOwnerAccessToken(
 }
 
 @Composable
-private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessionStore: NativeOwnerSessionStore, onOpenLocalProof: () -> Unit) {
+private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApiKey: String, ownerSessionStore: NativeOwnerSessionStore, onOpenLocalProof: () -> Unit) {
     val refreshMutex = remember { kotlinx.coroutines.sync.Mutex() }
     var apiPanel by remember { mutableStateOf(ApiPanelState()) }
     var refreshCounter by remember { mutableIntStateOf(0) }
@@ -123,17 +124,22 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
     var category by remember { mutableStateOf("All") }
     val selected = PremiumModuleCatalog.find(selectedId) ?: PremiumModuleCatalog.modules.first()
     val categories = listOf("All") + PremiumModuleCatalog.categories
-    LaunchedEffect(selectedId, workerBase, ownerToken, refreshCounter, reviewStatus) {
+    LaunchedEffect(selectedId, workerBase, ownerToken, merchantApiKey, refreshCounter, reviewStatus) {
         val baseRoute = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
         val route = premiumReviewQueueRoute(selectedId, baseRoute, reviewStatus)
-        if (route.startsWith("/api/admin/")) {
+        val merchantRoute = NativeMerchantModuleRoutes.path(selectedId)
+        if (route.startsWith("/api/admin/") || merchantRoute != null) {
             apiPanel = ApiPanelState(loading = true)
             try {
                 val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
-                    require(ownerToken.isNotBlank()) { "A verified Owner session is required for this data." }
-                    val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
-                    PaynexApi.ownerRequest(workerBase, route, token = token)
+                    if (merchantRoute != null && merchantApiKey.isNotBlank()) {
+                        PaynexApi.request(workerBase, merchantRoute, key = merchantApiKey)
+                    } else {
+                        require(ownerToken.isNotBlank()) { "A verified Owner session is required for this data. Connect the merchant workspace for merchant-scoped data." }
+                        val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
+                        PaynexApi.ownerRequest(workerBase, route, token = token)
+                    }
                 }
                 val json = response.toString(2)
                 apiPanel = ApiPanelState(data = if (json.length > 12000) json.take(12000) + " [response shortened]" else json)
@@ -247,7 +253,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                             Text("Data source mapping: ${selected.contentKind}" +
                                 if (selected.sourceArgument.isNotBlank()) " · ${selected.sourceArgument}" else "",
                                 color = Soft, fontSize = 10.sp)
-                            if (selected.sourceArgument.startsWith("/api/admin/")) {
+                            if (selected.sourceArgument.startsWith("/api/admin/") || NativeMerchantModuleRoutes.path(selectedId) != null) {
                                 Spacer(Modifier.height(12.dp))
                                 if (selectedId == "reports" && apiPanel.data.isNotBlank()) {
                                     OwnerAnalyticsPanel(apiPanel.data)
@@ -259,6 +265,22 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                                     apiPanel.data.isNotBlank() -> {
                                         if (selectedId !in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
                                             NativeRecordTable(apiPanel.data)
+                                            if (NativeMerchantModuleRoutes.path(selectedId) != null && merchantApiKey.isNotBlank()) {
+                                                MerchantModuleActions(selectedId) { actionPath, actionMethod, payload ->
+                                                    scope.launch {
+                                                        actionMessage = "Sending merchant-scoped request…"
+                                                        try {
+                                                            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                PaynexApi.request(workerBase, actionPath, actionMethod, merchantApiKey, payload)
+                                                            }
+                                                            actionMessage = "Request completed: " + result.toString().take(700)
+                                                            refreshCounter++
+                                                        } catch (error: Exception) {
+                                                            actionMessage = error.message ?: "Merchant action failed."
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                         if (selectedId in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
                                             NativeReviewQueue(selectedId, apiPanel.data, reviewStatus, { reviewStatus = it }) { actionPath, payload ->

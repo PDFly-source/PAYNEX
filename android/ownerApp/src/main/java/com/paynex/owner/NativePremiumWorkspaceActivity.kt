@@ -151,7 +151,14 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
             apiPanel = ApiPanelState()
         }
     }
-    val visible = PremiumModuleCatalog.modules.filter {
+    // A merchant-key-only session must never browse Owner/Admin modules or their routes.
+    // Owner sessions may see the complete catalog; merchant sessions see only modules
+    // backed by the merchant-authenticated /api/v1 route map.
+    val ownerSessionAvailable = ownerToken.isNotBlank() || ownerSessionStore.refreshToken().isNotBlank()
+    val roleModules = if (ownerSessionAvailable) PremiumModuleCatalog.modules
+        else PremiumModuleCatalog.modules.filter { NativeMerchantModuleRoutes.path(it.id) != null }
+    val categories = listOf("All") + roleModules.map { it.category }.distinct()
+    val visible = roleModules.filter {
         (category == "All" || it.category == category) &&
             (query.isBlank() || (it.title + " " + it.description + " " + it.category).contains(query, true))
     }

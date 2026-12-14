@@ -24,6 +24,11 @@ import org.json.JSONObject
  */
 internal object NativeMerchantModuleRoutes {
     private val routes = mapOf(
+        "products-services" to "/api/v1/offers",
+        "billing-subscriptions" to "/api/v1/subscriptions",
+        "payment-verification" to "/api/v1/payment-attempts",
+        "tax-insights" to "/api/v1/ledger/journals",
+        "payment-recovery" to "/api/v1/payment-attempts",
         "merchant-workspace" to "/api/v1/summary",
         "merchant-overview" to "/api/v1/summary",
         "merchant-profile" to "/api/v1/merchant/upi",
@@ -64,6 +69,22 @@ internal fun MerchantModuleActions(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("MERCHANT WORKSPACE ACTIONS")
         when (moduleId) {
+            "products-services" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Offer title") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Amount in paise") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Kind: product / digital_product / subscription / booking") }, singleLine = true)
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Duration days (subscriptions only)") }, singleLine = true)
+                Button(onClick = {
+                    val body = JSONObject().put("title", first.trim()).put("amount_minor", second.trim().toLongOrNull() ?: 0L)
+                        .put("currency", "INR").put("kind", third.trim().ifBlank { "product" })
+                    if (fourth.isNotBlank()) body.put("duration_days", fourth.trim().toIntOrNull() ?: 0)
+                    onAction("/api/v1/offers", "POST", body)
+                }, enabled = first.trim().length in 1..120 && (second.toLongOrNull() ?: 0L) in 1L..100000000L &&
+                    (third.isBlank() || third.trim() in setOf("subscription","product","digital_product","booking","wallet_topup","membership","donation","invoice","custom")) &&
+                    (third.trim() !in setOf("subscription","membership") || (fourth.toIntOrNull() ?: 0) in 1..3660),
+                    modifier = Modifier.fillMaxWidth()) { Text("Create offer and checkout link") }
+                Text("Creation uses the authenticated merchant's own offer catalogue and payment link. Subscription and membership offers require duration days.")
+            }
             "orders" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Order reference") }, singleLine = true)
                 OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Amount in paise") }, singleLine = true)

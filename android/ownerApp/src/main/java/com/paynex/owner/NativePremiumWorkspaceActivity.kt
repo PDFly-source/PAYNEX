@@ -124,17 +124,20 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("All") }
     val selected = PremiumModuleCatalog.find(selectedId) ?: PremiumModuleCatalog.modules.first()
-    LaunchedEffect(selectedId, workerBase, ownerToken, merchantApiKey, refreshCounter, reviewStatus) {
+    val ownerSessionAvailable = ownerToken.isNotBlank() || ownerSessionStore.refreshToken().isNotBlank()
+    LaunchedEffect(selectedId, workerBase, ownerToken, merchantApiKey, refreshCounter, reviewStatus, ownerSessionAvailable) {
         val baseRoute = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
-        val route = premiumReviewQueueRoute(selectedId, baseRoute, reviewStatus)
         val merchantRoute = NativeMerchantModuleRoutes.path(selectedId)
+        // Never send a merchant key to an Owner route. Merchant-only sessions use
+        // the exact /api/v1 path declared by the merchant route map.
+        val route = if (ownerSessionAvailable) premiumReviewQueueRoute(selectedId, baseRoute, reviewStatus)
+            else merchantRoute ?: baseRoute
         if (route.startsWith("/api/admin/") || merchantRoute != null) {
             apiPanel = ApiPanelState(loading = true)
             try {
                 val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
-                    val hasOwnerSession = ownerToken.isNotBlank() || ownerSessionStore.refreshToken().isNotBlank()
-                    if (hasOwnerSession) {
+                    if (ownerSessionAvailable) {
                         // Owner sessions always use Owner-scoped endpoints, even for modules
                         // that also have merchant-key equivalents. Never require a merchant key
                         // to administer the Owner's own platform workspace.
@@ -158,7 +161,6 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
     // A merchant-key-only session must never browse Owner/Admin modules or their routes.
     // Owner sessions may see the complete catalog; merchant sessions see only modules
     // backed by the merchant-authenticated /api/v1 route map.
-    val ownerSessionAvailable = ownerToken.isNotBlank() || ownerSessionStore.refreshToken().isNotBlank()
     val roleModules = nativeModulesForSession(ownerSessionAvailable)
     val categories = listOf("All") + roleModules.map { it.category }.distinct()
     LaunchedEffect(roleModules) {

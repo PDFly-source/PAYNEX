@@ -399,3 +399,23 @@ test("unknown premium resource still returns 404", async () => {
   const response = await call(db, "/api/admin/premium/does-not-exist", { cookie });
   assert.equal(response.status, 404);
 });
+
+test("backup status is read-only, honest and never returns artefacts", async () => {
+  const db = createDb();
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/backup", { cookie });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.in_app_backup, false);
+  assert.equal(body.in_app_restore, false);
+  assert.equal(body.operator_managed, true);
+  assert.equal(body.runbook, "docs/ROLLBACK-RUNBOOK-v1.0.0.md");
+  assert.ok(Array.isArray(body.operator_actions) && body.operator_actions.length === 3);
+  assert.ok(body.exportable_datasets && typeof body.exportable_datasets.audit_logs === "number");
+  const serialised = JSON.stringify(body);
+  assert.ok(!serialised.includes("https://"), "no download URLs");
+  for (const key of Object.keys(body)) {
+    assert.ok(!/file|url|token|password|secret/i.test(key), "no artefact key: " + key);
+  }
+  assert.equal(writes(db).length, 0);
+});

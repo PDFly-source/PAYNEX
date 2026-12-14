@@ -298,6 +298,10 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, ownerSessio
                             if (selected.sourceArgument.isBlank() || !selected.sourceArgument.startsWith("/api/admin/")) {
                                 Spacer(Modifier.height(14.dp))
                                 ModuleCapabilityNotice(selectedId, selected.sourceArgument)
+                                if (selectedId == "backup-restore") {
+                                    Spacer(Modifier.height(10.dp))
+                                    BackupOperatorPanel()
+                                }
                             }
                             if (selectedId in setOf("products-services", "customers", "discounts", "support-inbox", "merchant-integrations", "loyalty-rewards")) {
                                 Spacer(Modifier.height(16.dp))
@@ -495,6 +499,26 @@ private fun ModuleCapabilityNotice(moduleId: String, sourceArgument: String) {
  * working search filter; scalar payloads are shown as key/value rows. Nothing is
  * synthesised: if the payload is empty the screen says so.
  */
+
+@Composable
+private fun BackupOperatorPanel() {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1D0B)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("OPERATOR-MANAGED  ·  NO IN-APP RESTORE", color = Color(0xFFFFC46B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "PAYNEX never exposes backup files, database credentials or restore tokens through the API, and this screen cannot restore data. The dataset sizes below are read live so an operator can judge export scope.",
+                color = Soft, fontSize = 11.sp
+            )
+            listOf(
+                "1. Create the D1 export from the operator workstation before any migration or deploy.",
+                "2. Verify the export opens and contains the expected tables before calling it a backup.",
+                "3. Restore only with owner approval, into staging first, following the rollback runbook."
+            ).forEach { Text(it, color = Soft, fontSize = 11.sp) }
+            Text("Runbook: docs/ROLLBACK-RUNBOOK-v1.0.0.md", color = Cyan, fontSize = 10.sp)
+        }
+    }
+}
+
 @Composable
 private fun NativeRecordTable(payload: String) {
     val parsed = remember(payload) { runCatching { JSONObject(payload) }.getOrNull() }

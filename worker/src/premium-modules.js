@@ -651,5 +651,32 @@ export async function handlePremiumModulesRequest(request, env, origin, authenti
     }, 200, origin);
   }
 
+  // ---------------------------------------------------------------- backup status (read-only)
+  // Backup and restore stay operator actions. This resource reports the real, queryable
+  // state the owner console may show: exportable dataset sizes plus an explicit statement
+  // that the app performs no backup or restore. It never returns a backup file, a D1
+  // credential or a restore token.
+  if (resource === "backup" && method === "GET") {
+    const datasets = {};
+    for (const table of ["merchants", "payment_links", "payment_attempts", "orders", "ledger_entries", "audit_logs"]) {
+      const row = await env.DB.prepare(`SELECT COUNT(*) AS total FROM ${table}`).first();
+      datasets[table] = row ? Number(row.total) || 0 : 0;
+    }
+    return json({
+      in_app_backup: false,
+      in_app_restore: false,
+      operator_managed: true,
+      runbook: "docs/ROLLBACK-RUNBOOK-v1.0.0.md",
+      operator_actions: [
+        "Create the D1 export from the operator workstation before any migration or deploy.",
+        "Verify the export opens and contains the expected tables before treating it as a backup.",
+        "Restore only with owner approval, into a staging database first.",
+      ],
+      never_returned: ["backup files", "database credentials", "restore tokens"],
+      exportable_datasets: datasets,
+      policy: "PAYNEX never exposes backup artefacts through the API. Restore is a deliberate operator action."
+    }, 200, origin);
+  }
+
   return json({ error: "Premium module route not found" }, 404, origin);
 }

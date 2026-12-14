@@ -61,7 +61,7 @@ object PremiumModuleCatalog {
         PremiumModule("settings", "Settings", "⚙", "Platform", "Workspace preferences and safety gates.", "kv", "/api/admin/commercial-settings"),
         PremiumModule("notifications", "Notifications", "🔔", "Platform", "Platform alerts and delivery state.", "activity", "/api/admin/audit"),
         PremiumModule("system-health", "System Health", "⌁", "Platform", "Worker, database and auth readiness.", "kv", "/api/admin/health"),
-        PremiumModule("backup-restore", "Data Backup & Restore", "⛁", "Platform", "D1 backup artefacts and the restore runbook.", "composite", "backup"),
+        PremiumModule("backup-restore", "Data Backup & Restore", "⛁", "Platform", "Backup status, exportable dataset sizes and the operator restore runbook.", "composite", "/api/admin/premium/backup"),
         PremiumModule("release-controls", "Release & Feature Controls", "⏻", "Platform", "Phase gates and release policy.", "composite", "/api/admin/commercial-settings"),
         PremiumModule("billing-subscriptions", "Billing & Subscriptions", "▤", "Business", "PAYNEX SaaS invoices and commission.", "table", "/api/admin/billing/invoices"),
         PremiumModule("pricing-plan-builder", "Pricing & Plan Builder", "％", "Business", "Commercial settings and plan preview.", "kv", "/api/admin/commercial-settings"),

@@ -111,3 +111,17 @@ change, no payment or refund, no merge.
   and explicit approval for a controlled transaction.
 - **Production deployment: NOT AUTHORIZED.** No production deploy, dispatch, rollback,
   migration or D1 access was performed in this pass.
+
+---
+
+## 60/60 closure — backup and restore
+
+The last open route, `backup-restore`, now reports real status instead of showing a gap notice:
+
+- New read-only owner resource `GET /api/admin/premium/backup` (admin-authenticated, no writes).
+- Returns `in_app_backup: false`, `in_app_restore: false`, `operator_managed: true`, the three operator steps, the runbook path and live row counts for the exportable datasets.
+- Never returns a backup file, download URL, credential or restore token; a worker test asserts no artefact-shaped key and no `https://` value in the payload.
+- The native screen renders an `OPERATOR-MANAGED · NO IN-APP RESTORE` panel plus the live dataset sizes, so it is informative without implying the app can restore data.
+- Catalog guard updated: no route may lack an `/api/admin/` source, and `backup-restore` must map to `/api/admin/premium/backup`.
+
+Matrix after this change: **60 PASS / 0 GAP** (`scripts/generate-acceptance-matrix.py`).

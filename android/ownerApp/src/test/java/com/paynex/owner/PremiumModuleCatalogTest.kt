@@ -74,11 +74,12 @@ class PremiumModuleCatalogTest {
         }
     }
 
-    @Test fun onlyBackupRestoreRemainsWithoutAnOwnerEndpoint() {
-        val unmapped = PremiumModuleCatalog.modules
-            .filter { !it.sourceArgument.startsWith("/api/") }
-            .map { it.id }
-        assertEquals(listOf("backup-restore"), unmapped)
+    @Test fun everyRouteMapsToAnOwnerEndpointOrIsOperatorManaged() {
+        // 60/60 assessed. Backup is operator-managed but still reports real status through
+        // a read-only owner endpoint, so no route is left without a data source.
+        val unmapped = PremiumModuleCatalog.modules.filter { !it.sourceArgument.startsWith("/api/admin/") }
+        assertEquals(emptyList<String>(), unmapped.map { it.id })
+        assertEquals("/api/admin/premium/backup", PremiumModuleCatalog.find("backup-restore")!!.sourceArgument)
     }
 
     @Test fun nativePremiumFormsRejectInvalidMerchantIdsAndAmounts() {

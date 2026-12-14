@@ -123,7 +123,6 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("All") }
     val selected = PremiumModuleCatalog.find(selectedId) ?: PremiumModuleCatalog.modules.first()
-    val categories = listOf("All") + PremiumModuleCatalog.categories
     LaunchedEffect(selectedId, workerBase, ownerToken, merchantApiKey, refreshCounter, reviewStatus) {
         val baseRoute = PremiumModuleCatalog.find(selectedId)?.sourceArgument.orEmpty()
         val route = premiumReviewQueueRoute(selectedId, baseRoute, reviewStatus)
@@ -158,6 +157,12 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
     val roleModules = if (ownerSessionAvailable) PremiumModuleCatalog.modules
         else PremiumModuleCatalog.modules.filter { NativeMerchantModuleRoutes.path(it.id) != null }
     val categories = listOf("All") + roleModules.map { it.category }.distinct()
+    LaunchedEffect(roleModules) {
+        if (roleModules.none { it.id == selectedId }) {
+            selectedId = roleModules.firstOrNull()?.id ?: "overview"
+            category = "All"
+        }
+    }
     val visible = roleModules.filter {
         (category == "All" || it.category == category) &&
             (query.isBlank() || (it.title + " " + it.description + " " + it.category).contains(query, true))

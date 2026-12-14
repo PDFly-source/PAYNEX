@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 /**
- * Merchant-key routes are deliberately separate from /api/admin/*.
+ * Merchant-key routes are deliberately separate from Owner admin API paths.
  * Each path below is an established merchant-authenticated Worker route.
  * Never put these routes in the Owner-only catalog.
  */

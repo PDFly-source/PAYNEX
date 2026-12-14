@@ -83,7 +83,16 @@ internal fun MerchantModuleActions(
                     (third.isBlank() || third.trim() in setOf("subscription","product","digital_product","booking","wallet_topup","membership","donation","invoice","custom")) &&
                     (third.trim() !in setOf("subscription","membership") || (fourth.toIntOrNull() ?: 0) in 1..3660),
                     modifier = Modifier.fillMaxWidth()) { Text("Create offer and checkout link") }
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Offer ID to disable") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/offers/${fourth.trim()}/disable", "POST", JSONObject()) },
+                    enabled = fourth.trim().isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable offer and linked checkout") }
                 Text("Creation uses the authenticated merchant's own offer catalogue and payment link. Subscription and membership offers require duration days.")
+            }
+            "billing-subscriptions" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Active subscription ID to cancel") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/subscriptions/${first.trim()}/cancel", "POST", JSONObject()) },
+                    enabled = first.trim().isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Cancel subscription") }
+                Text("Cancellation affects only the selected merchant-owned subscription. No money is moved.")
             }
             "orders" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Order reference") }, singleLine = true)

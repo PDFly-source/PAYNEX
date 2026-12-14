@@ -39,18 +39,46 @@ class PremiumModuleCatalogTest {
             "/api/admin/premium/support/tickets", "/api/admin/premium/disputes",
             "/api/admin/premium/webhooks", "/api/admin/premium/devices",
             "/api/admin/premium/branding", "/api/admin/premium/integrations",
-            "/api/admin/premium/mandates", "/api/admin/premium/loyalty", "/api/admin/premium/settlements"
+            "/api/admin/premium/mandates", "/api/admin/premium/loyalty", "/api/admin/premium/settlements",
+            // Added 2026-12-14 with worker tests in worker/test/premium-modules.test.js:
+            // each of these is an admin-authenticated, read-only, bounded resource.
+            "/api/admin/premium/links", "/api/admin/premium/collection", "/api/admin/premium/checkout",
+            "/api/admin/premium/keys", "/api/admin/premium/recovery", "/api/admin/premium/exports",
+            "/api/admin/premium/tax"
         )
         PremiumModuleCatalog.modules.map { it.sourceArgument }
             .filter { it.startsWith("/api/") }
             .forEach { assertTrue("Unverified API route: $it", allowed.contains(it)) }
     }
 
-    @Test fun sensitiveMerchantFeaturesDoNotInventOwnerEndpoints() {
-        val unsupported = setOf("upi-collection", "payment-links", "qr-upi-intent",
-            "payment-verification", "data-export", "payment-recovery")
-        PremiumModuleCatalog.modules.filter { unsupported.contains(it.id) }
-            .forEach { assertFalse(it.sourceArgument.startsWith("/api/")) }
+    @Test fun sensitiveMerchantFeaturesUseOnlyVerifiedReadOnlyOwnerEndpoints() {
+        // These modules were previously unmapped. They may only point at the specific
+        // owner-scoped read endpoints that exist and are covered by worker tests. They
+        // must never point at merchant-key routes (/api/v1/...) or a public web path.
+        val expected = mapOf(
+            "upi-collection" to "/api/admin/premium/collection",
+            "payment-links" to "/api/admin/premium/links",
+            "qr-upi-intent" to "/api/admin/premium/collection",
+            "payment-verification" to "/api/admin/verification-attempts",
+            "data-export" to "/api/admin/premium/exports",
+            "payment-recovery" to "/api/admin/premium/recovery"
+        )
+        expected.forEach { (id, route) ->
+            val module = PremiumModuleCatalog.find(id)
+            assertNotNull("missing module $id", module)
+            assertEquals("unexpected mapping for $id", route, module!!.sourceArgument)
+        }
+        PremiumModuleCatalog.modules.forEach {
+            assertFalse("merchant-key route leaked into owner catalog: ${it.id}",
+                it.sourceArgument.startsWith("/api/v1/"))
+        }
+    }
+
+    @Test fun onlyBackupRestoreRemainsWithoutAnOwnerEndpoint() {
+        val unmapped = PremiumModuleCatalog.modules
+            .filter { !it.sourceArgument.startsWith("/api/") }
+            .map { it.id }
+        assertEquals(listOf("backup-restore"), unmapped)
     }
 
     @Test fun nativePremiumFormsRejectInvalidMerchantIdsAndAmounts() {

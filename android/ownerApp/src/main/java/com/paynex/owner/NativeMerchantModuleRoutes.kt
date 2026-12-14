@@ -1,0 +1,126 @@
+package com.paynex.owner
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+/**
+ * Merchant-key routes are deliberately separate from /api/admin/*.
+ * Each path below is an established merchant-authenticated Worker route.
+ * Never put these routes in the Owner-only catalog.
+ */
+internal object NativeMerchantModuleRoutes {
+    private val routes = mapOf(
+        "merchant-workspace" to "/api/v1/summary",
+        "merchant-overview" to "/api/v1/summary",
+        "merchant-profile" to "/api/v1/merchant/upi",
+        "merchant-payment-methods" to "/api/v1/merchant/upi",
+        "upi-collection" to "/api/v1/merchant/upi",
+        "collection-config" to "/api/v1/merchant/mode-onboarding",
+        "qr-upi-intent" to "/api/v1/merchant/upi",
+        "transactions" to "/api/v1/transactions?limit=50&offset=0",
+        "orders" to "/api/v1/orders",
+        "payment-links" to "/api/v1/payment-links",
+        "invoices" to "/api/v1/billing/invoices",
+        "receipts-tax" to "/api/v1/billing/invoices",
+        "refund-workflows" to "/api/v1/refunds",
+        "reports" to "/api/v1/analytics",
+        "api-management" to "/api/v1/api-keys",
+        "developer-workspace" to "/api/v1/api-keys",
+        "webhook-management" to "/api/v1/webhooks",
+        "webhook-delivery" to "/api/v1/webhook-deliveries?limit=50&offset=0",
+        "api-logs" to "/api/v1/audit-logs?limit=50",
+        "security-audit" to "/api/v1/audit-logs?limit=50",
+        "activity-history" to "/api/v1/audit-logs?limit=50"
+    )
+
+    fun path(moduleId: String): String? = routes[moduleId]
+}
+
+@Composable
+internal fun MerchantModuleActions(
+    moduleId: String,
+    onAction: (String, String, JSONObject) -> Unit
+) {
+    var first by remember(moduleId) { mutableStateOf("") }
+    var second by remember(moduleId) { mutableStateOf("") }
+    var third by remember(moduleId) { mutableStateOf("") }
+    var fourth by remember(moduleId) { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("MERCHANT WORKSPACE ACTIONS")
+        when (moduleId) {
+            "orders" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Order reference") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Amount in paise") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Currency (INR)") }, singleLine = true)
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Description (optional)") }, singleLine = true)
+                Button(onClick = {
+                    val amount = second.trim().toLongOrNull() ?: 0L
+                    val body = JSONObject().put("order_number", first.trim())
+                        .put("amount_minor", amount).put("currency", third.trim().ifBlank { "INR" }.uppercase())
+                    if (fourth.isNotBlank()) body.put("description", fourth.trim())
+                    onAction("/api/v1/orders", "POST", body)
+                }, enabled = first.isNotBlank() && (second.toLongOrNull() ?: 0L) >= 100L &&
+                    (third.isBlank() || third.trim().matches(Regex("[A-Za-z]{3}"))),
+                    modifier = Modifier.fillMaxWidth()) { Text("Create merchant order") }
+            }
+            "payment-links" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Payment link title") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Amount in paise") }, singleLine = true)
+                Button(onClick = {
+                    onAction("/api/v1/payment-links", "POST",
+                        JSONObject().put("title", first.trim()).put("amount_minor", second.trim().toLongOrNull() ?: 0L).put("currency", "INR"))
+                }, enabled = first.trim().length in 2..120 && (second.toLongOrNull() ?: 0L) in 100L..100000000L,
+                    modifier = Modifier.fillMaxWidth()) { Text("Create payment link") }
+                Text("Disable a link from its record using the existing merchant disable endpoint when a record ID is selected.")
+            }
+            "refund-workflows" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Verified transaction ID") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Reason for full refund request") }, minLines = 2)
+                Button(onClick = {
+                    onAction("/api/v1/refunds", "POST", JSONObject().put("transaction_id", first.trim()).put("reason", second.trim()))
+                }, enabled = first.isNotBlank() && second.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Text("Submit refund request")
+                }
+                Text("This creates a request only. It does not move money or mark a refund settled.")
+            }
+            "webhook-management" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS webhook URL") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Event types (comma separated)") }, singleLine = true)
+                Button(onClick = {
+                    onAction("/api/v1/webhooks", "POST",
+                        JSONObject().put("url", first.trim()).put("events", second.split(",").map { it.trim() }.filter { it.isNotBlank() }))
+                }, enabled = first.startsWith("https://") && second.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Text("Register webhook endpoint")
+                }
+            }
+            "webhook-delivery" -> {
+                Text("Failed delivery retry is available only for a delivery record that belongs to this merchant and whose endpoint remains enabled.")
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Delivery ID") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/webhook-deliveries/${first.trim()}/retry", "POST", JSONObject()) },
+                    enabled = first.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Retry delivery") }
+            }
+            "api-management", "developer-workspace" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("New API key label") }, singleLine = true)
+                Button(onClick = { onAction("/api/v1/api-keys", "POST", JSONObject().put("label", first.trim())) },
+                    enabled = first.trim().length in 2..80, modifier = Modifier.fillMaxWidth()) { Text("Create merchant API key") }
+                Text("The new key is shown once by the API response. Store it securely; it cannot be recovered later.")
+            }
+            else -> Text("This module is connected to the authenticated merchant API in read mode.")
+        }
+    }
+}

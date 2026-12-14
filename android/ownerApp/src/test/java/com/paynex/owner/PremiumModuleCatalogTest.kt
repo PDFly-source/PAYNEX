@@ -44,7 +44,7 @@ class PremiumModuleCatalogTest {
             // each of these is an admin-authenticated, read-only, bounded resource.
             "/api/admin/premium/links", "/api/admin/premium/collection", "/api/admin/premium/checkout",
             "/api/admin/premium/keys", "/api/admin/premium/recovery", "/api/admin/premium/exports",
-            "/api/admin/premium/tax"
+            "/api/admin/premium/tax", "/api/admin/premium/backup"
         )
         PremiumModuleCatalog.modules.map { it.sourceArgument }
             .filter { it.startsWith("/api/") }

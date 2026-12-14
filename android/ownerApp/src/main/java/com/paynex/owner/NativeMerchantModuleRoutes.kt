@@ -22,6 +22,10 @@ import org.json.JSONObject
  * Each path below is an established merchant-authenticated Worker route.
  * Never put these routes in the Owner-only catalog.
  */
+internal fun nativeModulesForSession(ownerSessionAvailable: Boolean): List<PremiumModule> =
+    if (ownerSessionAvailable) PremiumModuleCatalog.modules
+    else PremiumModuleCatalog.modules.filter { NativeMerchantModuleRoutes.path(it.id) != null }
+
 internal object NativeMerchantModuleRoutes {
     private val routes = mapOf(
         "products-services" to "/api/v1/offers",

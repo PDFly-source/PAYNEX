@@ -193,4 +193,27 @@ class PremiumModuleCatalogTest {
         assertTrue(filterNativeReviewRecords(rows, "not-found").isEmpty())
     }
 
+    @Test fun merchantModulesUseOnlyExistingMerchantKeyApiRoutes() {
+        val expected = mapOf(
+            "merchant-workspace" to "/api/v1/summary",
+            "merchant-profile" to "/api/v1/merchant/upi",
+            "upi-collection" to "/api/v1/merchant/upi",
+            "transactions" to "/api/v1/transactions?limit=50&offset=0",
+            "orders" to "/api/v1/orders",
+            "payment-links" to "/api/v1/payment-links",
+            "refund-workflows" to "/api/v1/refunds",
+            "webhook-management" to "/api/v1/webhooks",
+            "webhook-delivery" to "/api/v1/webhook-deliveries?limit=50&offset=0",
+            "api-management" to "/api/v1/api-keys",
+            "reports" to "/api/v1/analytics"
+        )
+        expected.forEach { (module, route) ->
+            assertEquals(route, NativeMerchantModuleRoutes.path(module))
+        }
+        assertNull(NativeMerchantModuleRoutes.path("admin-control"))
+        assertNull(NativeMerchantModuleRoutes.path("merchant-management"))
+        assertNull(NativeMerchantModuleRoutes.path("reconciliation"))
+        assertTrue(NativeMerchantModuleRoutes.path("orders")!!.startsWith("/api/v1/"))
+    }
+
 }

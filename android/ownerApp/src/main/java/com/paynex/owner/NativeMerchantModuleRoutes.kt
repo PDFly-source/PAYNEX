@@ -98,6 +98,26 @@ internal fun MerchantModuleActions(
                 }
                 Text("This creates a request only. It does not move money or mark a refund settled.")
             }
+            "merchant-profile", "merchant-payment-methods", "upi-collection", "qr-upi-intent" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Personal UPI ID (VPA)") }, singleLine = true)
+                Button(onClick = {
+                    onAction("/api/v1/merchant/upi", "POST",
+                        JSONObject().put("upi_id", first.trim()).put("account_type", "personal"))
+                }, enabled = first.trim().matches(Regex("^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}$")),
+                    modifier = Modifier.fillMaxWidth()) { Text("Save personal UPI profile") }
+                Text("Saving a changed UPI ID resets ownership verification. Personal UPI remains private/testing-only; this does not enable public collection.")
+            }
+            "payment-links" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Payment link ID to disable") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/payment-links/${first.trim()}/disable", "POST", JSONObject()) },
+                    enabled = first.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable payment link") }
+            }
+            "api-management", "developer-workspace" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("API key ID to revoke") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/api-keys/${first.trim()}/revoke", "POST", JSONObject()) },
+                    enabled = first.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Revoke merchant API key") }
+                Text("Revocation is irreversible for that key. Do not revoke the key currently used by this app unless another key is ready.")
+            }
             "webhook-management" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS webhook URL") }, singleLine = true)
                 OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Event types (comma separated)") }, singleLine = true)
@@ -107,6 +127,9 @@ internal fun MerchantModuleActions(
                 }, enabled = first.startsWith("https://") && second.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("Register webhook endpoint")
                 }
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Endpoint ID to disable") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/webhooks/${third.trim()}/disable", "POST", JSONObject()) },
+                    enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable webhook endpoint") }
             }
             "webhook-delivery" -> {
                 Text("Failed delivery retry is available only for a delivery record that belongs to this merchant and whose endpoint remains enabled.")

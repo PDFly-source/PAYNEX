@@ -126,6 +126,23 @@ internal fun MerchantModuleActions(
                 OutlinedButton(onClick = { onAction("/api/v1/payment-links/${third.trim()}/disable", "POST", JSONObject()) },
                     enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable payment link") }
             }
+            "payment-verification" -> {
+                Text("Merchant-side UPI confirmation is a separate attestation flow, not bank verification. Use only after personally seeing the exact credit in your bank/UPI app.")
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Direct UPI payment attempt ID") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Merchant reference (unique)") }, singleLine = true)
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Exact credited amount in paise") }, singleLine = true)
+                OutlinedTextField(fourth, { fourth = it }, Modifier.fillMaxWidth(), label = { Text("Credit time (ISO 8601)") }, singleLine = true)
+                OutlinedTextField(fifth, { fifth = it }, Modifier.fillMaxWidth(), label = { Text("Type CONFIRM after checking your bank app") }, singleLine = true)
+                Button(onClick = {
+                    onAction("/api/v1/payment-attempts/${first.trim()}/confirm-direct-upi", "POST",
+                        JSONObject().put("merchant_attests_received_credit", true).put("merchant_reference", second.trim())
+                            .put("credited_amount_minor", third.trim().toLongOrNull() ?: 0L).put("credited_at", fourth.trim()))
+                }, enabled = first.trim().matches(Regex("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) &&
+                    second.trim().length in 4..120 && (third.toLongOrNull() ?: 0L) > 0L &&
+                    runCatching { java.time.Instant.parse(fourth.trim()) }.isSuccess && fifth.trim() == "CONFIRM",
+                    modifier = Modifier.fillMaxWidth()) { Text("Record merchant-observed UPI credit") }
+                Text("Merchant attestation only: bank_verified remains false, order remains awaiting payment, and no automatic fulfilment is triggered.")
+            }
             "refund-workflows" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Verified transaction ID") }, singleLine = true)
                 OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Reason for full refund request") }, minLines = 2)

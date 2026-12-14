@@ -122,6 +122,17 @@ internal fun MerchantModuleActions(
                     modifier = Modifier.fillMaxWidth()) { Text("Save personal UPI profile") }
                 Text("Saving a changed UPI ID resets ownership verification. Personal UPI remains private/testing-only; this does not enable public collection.")
             }
+            "merchant-integrations" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Supported provider code") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Provider credentials JSON (sent over HTTPS)") }, minLines = 3)
+                Button(onClick = {
+                    val credentials = try { JSONObject(second) } catch (_: Exception) { JSONObject() }
+                    onAction("/api/v1/merchant/provider-connections", "POST",
+                        JSONObject().put("provider_code", first.trim()).put("credentials", credentials))
+                }, enabled = first.trim().matches(Regex("^[a-z0-9_-]{2,40}$")) && second.trim().length in 8..12000,
+                    modifier = Modifier.fillMaxWidth()) { Text("Submit provider connection for review") }
+                Text("Credentials are sent directly to the authenticated Worker over HTTPS and encrypted at rest. Connection stays pending review and cannot process live checkout. Never enter a personal bank password or UPI PIN.")
+            }
             "webhook-management" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS webhook URL") }, singleLine = true)
                 OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Event types (comma separated)") }, singleLine = true)

@@ -103,14 +103,14 @@ internal fun MerchantModuleActions(
             }
             "collection-config" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Maximum unique-paise offset (1–9)") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Unique paise: enabled / disabled") }, singleLine = true)
                 Button(onClick = {
                     val offset = first.trim().toIntOrNull() ?: 3
                     onAction("/api/v1/merchant/checkout-preferences", "POST",
                         JSONObject().put("unique_paise_enabled", second.equals("enabled", true)).put("max_offset_paise", offset))
                 }, enabled = (first.toIntOrNull() ?: 0) in 1..9 &&
-                    (second.isBlank() || second.equals("enabled", true) || second.equals("disabled", true)),
+                    (second.equals("enabled", true) || second.equals("disabled", true)),
                     modifier = Modifier.fillMaxWidth()) { Text("Save checkout preferences") }
-                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Unique paise: enabled / disabled") }, singleLine = true)
                 Text("This configures checkout display preferences only. It does not verify payments or activate a provider.")
             }
             "merchant-profile", "merchant-payment-methods", "upi-collection", "qr-upi-intent" -> {

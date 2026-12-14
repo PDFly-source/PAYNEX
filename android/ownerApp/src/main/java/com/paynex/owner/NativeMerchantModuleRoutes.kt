@@ -29,7 +29,8 @@ internal object NativeMerchantModuleRoutes {
         "merchant-profile" to "/api/v1/merchant/upi",
         "merchant-payment-methods" to "/api/v1/merchant/upi",
         "upi-collection" to "/api/v1/merchant/upi",
-        "collection-config" to "/api/v1/merchant/mode-onboarding",
+        "collection-config" to "/api/v1/merchant/checkout-preferences",
+        "merchant-integrations" to "/api/v1/merchant/provider-connections",
         "qr-upi-intent" to "/api/v1/merchant/upi",
         "transactions" to "/api/v1/transactions?limit=50&offset=0",
         "orders" to "/api/v1/orders",
@@ -99,6 +100,18 @@ internal fun MerchantModuleActions(
                     Text("Submit refund request")
                 }
                 Text("This creates a request only. It does not move money or mark a refund settled.")
+            }
+            "collection-config" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Maximum unique-paise offset (1–9)") }, singleLine = true)
+                Button(onClick = {
+                    val offset = first.trim().toIntOrNull() ?: 3
+                    onAction("/api/v1/merchant/checkout-preferences", "POST",
+                        JSONObject().put("unique_paise_enabled", second.equals("enabled", true)).put("max_offset_paise", offset))
+                }, enabled = (first.toIntOrNull() ?: 0) in 1..9 &&
+                    (second.isBlank() || second.equals("enabled", true) || second.equals("disabled", true)),
+                    modifier = Modifier.fillMaxWidth()) { Text("Save checkout preferences") }
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Unique paise: enabled / disabled") }, singleLine = true)
+                Text("This configures checkout display preferences only. It does not verify payments or activate a provider.")
             }
             "merchant-profile", "merchant-payment-methods", "upi-collection", "qr-upi-intent" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Personal UPI ID (VPA)") }, singleLine = true)

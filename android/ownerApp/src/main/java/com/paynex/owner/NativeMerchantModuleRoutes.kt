@@ -86,7 +86,9 @@ internal fun MerchantModuleActions(
                         JSONObject().put("title", first.trim()).put("amount_minor", second.trim().toLongOrNull() ?: 0L).put("currency", "INR"))
                 }, enabled = first.trim().length in 2..120 && (second.toLongOrNull() ?: 0L) in 100L..100000000L,
                     modifier = Modifier.fillMaxWidth()) { Text("Create payment link") }
-                Text("Disable a link from its record using the existing merchant disable endpoint when a record ID is selected.")
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Payment link ID to disable") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/payment-links/${third.trim()}/disable", "POST", JSONObject()) },
+                    enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable payment link") }
             }
             "refund-workflows" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Verified transaction ID") }, singleLine = true)
@@ -106,17 +108,6 @@ internal fun MerchantModuleActions(
                 }, enabled = first.trim().matches(Regex("^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}$")),
                     modifier = Modifier.fillMaxWidth()) { Text("Save personal UPI profile") }
                 Text("Saving a changed UPI ID resets ownership verification. Personal UPI remains private/testing-only; this does not enable public collection.")
-            }
-            "payment-links" -> {
-                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Payment link ID to disable") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/payment-links/${first.trim()}/disable", "POST", JSONObject()) },
-                    enabled = first.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable payment link") }
-            }
-            "api-management", "developer-workspace" -> {
-                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("API key ID to revoke") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/api-keys/${first.trim()}/revoke", "POST", JSONObject()) },
-                    enabled = first.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Revoke merchant API key") }
-                Text("Revocation is irreversible for that key. Do not revoke the key currently used by this app unless another key is ready.")
             }
             "webhook-management" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("HTTPS webhook URL") }, singleLine = true)
@@ -142,6 +133,10 @@ internal fun MerchantModuleActions(
                 Button(onClick = { onAction("/api/v1/api-keys", "POST", JSONObject().put("label", first.trim())) },
                     enabled = first.trim().length in 2..80, modifier = Modifier.fillMaxWidth()) { Text("Create merchant API key") }
                 Text("The new key is shown once by the API response. Store it securely; it cannot be recovered later.")
+                OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("API key ID to revoke") }, singleLine = true)
+                OutlinedButton(onClick = { onAction("/api/v1/api-keys/${third.trim()}/revoke", "POST", JSONObject()) },
+                    enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Revoke merchant API key") }
+                Text("Do not revoke the key currently used by this app unless another key is ready.")
             }
             else -> Text("This module is connected to the authenticated merchant API in read mode.")
         }

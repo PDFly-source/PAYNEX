@@ -288,7 +288,17 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                                     apiPanel.data.isNotBlank() -> {
                                         if (selectedId !in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
                                             NativeRecordTable(apiPanel.data)
-                                            if (!ownerSessionAvailable && NativeMerchantModuleRoutes.path(selectedId) != null && merchantApiKey.isNotBlank()) {
+                                            val merchantActionAllowed = NativeMerchantModuleRoutes.path(selectedId) != null &&
+                                                merchantApiKey.isNotBlank() &&
+                                                (!ownerSessionAvailable || selectedId in setOf(
+                                                    "upi-collection", "qr-upi-intent", "payment-links", "orders",
+                                                    "transactions", "payment-verification", "collection-config",
+                                                    "merchant-profile", "merchant-payment-methods", "refund-workflows",
+                                                    "api-management", "developer-workspace", "webhook-management",
+                                                    "webhook-delivery", "billing-subscriptions", "reports", "tax-insights",
+                                                    "payment-recovery"
+                                                ))
+                                            if (merchantActionAllowed) {
                                                 MerchantModuleActions(selectedId) { actionPath, actionMethod, payload ->
                                                     scope.launch {
                                                         actionMessage = "Sending merchant-scoped request…"

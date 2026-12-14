@@ -148,7 +148,7 @@ internal fun MerchantModuleActions(
                     modifier = Modifier.fillMaxWidth()) { Text("Save checkout preferences") }
                 Text("This configures checkout display preferences only. It does not verify payments or activate a provider.")
             }
-            "merchant-profile", "merchant-payment-methods", "upi-collection", "qr-upi-intent" -> {
+            "merchant-profile", "merchant-payment-methods" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Personal UPI ID (VPA)") }, singleLine = true)
                 Button(onClick = {
                     onAction("/api/v1/merchant/upi", "POST",
@@ -156,6 +156,17 @@ internal fun MerchantModuleActions(
                 }, enabled = first.trim().matches(Regex("^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}$")),
                     modifier = Modifier.fillMaxWidth()) { Text("Save personal UPI profile") }
                 Text("Saving a changed UPI ID resets ownership verification. Personal UPI remains private/testing-only; this does not enable public collection.")
+            }
+            "upi-collection", "qr-upi-intent" -> {
+                OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Existing order ID") }, singleLine = true)
+                OutlinedTextField(second, { second = it }, Modifier.fillMaxWidth(), label = { Text("Unique idempotency key (8–128 chars)") }, singleLine = true)
+                Button(onClick = {
+                    onAction("/api/v1/payment-attempts", "POST",
+                        JSONObject().put("order_id", first.trim()).put("idempotency_key", second.trim()))
+                }, enabled = first.trim().matches(Regex("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) &&
+                    second.trim().matches(Regex("^[A-Za-z0-9._:-]{8,128}$")),
+                    modifier = Modifier.fillMaxWidth()) { Text("Create payment attempt and UPI intent") }
+                Text("Requires an existing unpaid order and an approved business UPI profile or an active supported live provider. A UPI intent only starts a transfer; it never confirms payment. Personal UPI profiles remain private/testing-only.")
             }
             "merchant-integrations" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Supported provider code") }, singleLine = true)

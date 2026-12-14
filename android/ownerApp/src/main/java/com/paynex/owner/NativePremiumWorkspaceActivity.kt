@@ -133,13 +133,17 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
             try {
                 val response = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     require(workerBase.startsWith("https://")) { "Connect to the PAYNEX Worker first." }
-                    if (merchantRoute != null) {
-                        require(merchantApiKey.isNotBlank()) { "This screen requires the merchant's own API key. No Owner/admin fallback is permitted." }
-                        PaynexApi.request(workerBase, merchantRoute, key = merchantApiKey)
-                    } else {
-                        require(ownerToken.isNotBlank()) { "A verified Owner session is required for this Owner-only data." }
+                    val hasOwnerSession = ownerToken.isNotBlank() || ownerSessionStore.refreshToken().isNotBlank()
+                    if (hasOwnerSession) {
+                        // Owner sessions always use Owner-scoped endpoints, even for modules
+                        // that also have merchant-key equivalents. Never require a merchant key
+                        // to administer the Owner's own platform workspace.
                         val token = refreshNativeOwnerAccessToken(workerBase, ownerToken, ownerSessionStore, refreshMutex)
                         PaynexApi.ownerRequest(workerBase, route, token = token)
+                    } else {
+                        require(merchantRoute != null) { "This module is not available to a merchant-only session." }
+                        require(merchantApiKey.isNotBlank()) { "This screen requires the merchant's own API key. No Owner/admin fallback is permitted." }
+                        PaynexApi.request(workerBase, merchantRoute, key = merchantApiKey)
                     }
                 }
                 val json = response.toString(2)
@@ -278,7 +282,7 @@ private fun PremiumWorkspace(workerBase: String, ownerToken: String, merchantApi
                                     apiPanel.data.isNotBlank() -> {
                                         if (selectedId !in setOf("reconciliation", "bank-reconciliation", "risk-fraud-rules", "fraud-queue")) {
                                             NativeRecordTable(apiPanel.data)
-                                            if (NativeMerchantModuleRoutes.path(selectedId) != null && merchantApiKey.isNotBlank()) {
+                                            if (!ownerSessionAvailable && NativeMerchantModuleRoutes.path(selectedId) != null && merchantApiKey.isNotBlank()) {
                                                 MerchantModuleActions(selectedId) { actionPath, actionMethod, payload ->
                                                     scope.launch {
                                                         actionMessage = "Sending merchant-scoped request…"

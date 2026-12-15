@@ -203,22 +203,23 @@ class MainActivity : androidx.activity.ComponentActivity() {
    }catch(e:Exception){runOnUiThread{ownerSessionStore.clear();ownerAccessToken="";toast("Owner session expired. Sign in again.");login()}}
   }
  }
+ private fun openNativeWorkspace(){
+  startActivity(Intent(this,NativePremiumWorkspaceActivity::class.java).apply {
+   putExtra("worker_base",baseUrl())
+   putExtra("merchant_api_key",apiKey())
+   putExtra("owner_access_token",ownerAccessToken)
+   putExtra("owner_email",ownerEmail)
+  })
+ }
  private fun loadOwnerSummary(){
-  workspace()
-  content.removeAllViews()
-  content.addView(txt("OWNER SESSION ACTIVE",12f,lime,true))
-  content.addView(txt(ownerEmail.ifBlank{"PAYNEX Owner"}+" • "+ownerAuthMethod,13f,muted))
-  card("SECURE SESSION","PAYNEX native session • short-lived access token • rotating refresh token")
-  action("Open Admin Control Center","Global merchant, security and audit operations"){current="Admin";render()}
-  action("Open Merchant Workspace","Connect your merchant API key separately"){current="Merchant";render()}
-  action("Open LocalProof","Requires a merchant workspace connection"){current="LocalProof";render()}
+  openNativeWorkspace()
  }
  private fun connect(){
   val b=base.text.toString().trim();val k=key.text.toString().trim()
   OwnerCore.validateHttpsBase(b)?.let{toast(it);return}
   if(k.isBlank()){toast("An active API key is required");return}
   prefs.edit().putString("base",b).putString("key_enc",SecureStore.encrypt(k)).putString("upi_id",upi.text.toString().trim()).apply()
-  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;current="Merchant";prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();workspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
+  thread{try{val s=PaynexApi.request(b,"/api/v1/summary",key=k); val u=PaynexApi.request(b,"/api/v1/merchant/upi",key=k);runOnUiThread{summary=s;upiProfile=u;current="Merchant";prefs.edit().putLong("auth_at",System.currentTimeMillis()).apply();openNativeWorkspace()}}catch(e:Exception){runOnUiThread{toast(e.message?:"Connection failed")}}}
  }
  private fun workspace(){
   if(ownerAccessToken.isBlank() && OwnerCore.sessionState(prefs.getLong("auth_at",0L),System.currentTimeMillis())!=SessionState.ACTIVE){

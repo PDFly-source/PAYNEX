@@ -26,6 +26,12 @@ internal fun nativeModulesForSession(ownerSessionAvailable: Boolean): List<Premi
     if (ownerSessionAvailable) PremiumModuleCatalog.modules
     else PremiumModuleCatalog.modules.filter { NativeMerchantModuleRoutes.path(it.id) != null }
 
+internal fun nativeApiRouteForSession(moduleId: String, ownerSessionAvailable: Boolean, reviewStatus: String = "open"): String? {
+    val module = PremiumModuleCatalog.find(moduleId) ?: return null
+    return if (ownerSessionAvailable) premiumReviewQueueRoute(moduleId, module.sourceArgument, reviewStatus)
+    else NativeMerchantModuleRoutes.path(moduleId)
+}
+
 internal object NativeMerchantModuleRoutes {
     private val routes = mapOf(
         "products-services" to "/api/v1/offers",

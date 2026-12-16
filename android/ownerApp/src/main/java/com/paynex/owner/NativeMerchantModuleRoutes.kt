@@ -32,6 +32,14 @@ internal fun nativeApiRouteForSession(moduleId: String, ownerSessionAvailable: B
     else NativeMerchantModuleRoutes.path(moduleId)
 }
 
+/**
+ * Validate an opaque merchant-owned resource identifier before inserting it into a URL
+ * path segment. Restricting the alphabet prevents slash/query/fragment injection while
+ * preserving UUIDs and the current alphanumeric/underscore/hyphen identifiers.
+ */
+internal fun merchantResourcePathSegment(value: String): String? =
+    value.trim().takeIf { it.length in 1..128 && it.matches(Regex("^[A-Za-z0-9_-]+$")) }
+
 internal object NativeMerchantModuleRoutes {
     private val routes = mapOf(
         "products-services" to "/api/v1/offers",
@@ -95,14 +103,14 @@ internal fun MerchantModuleActions(
                     (third.trim() !in setOf("subscription","membership") || (fourth.toIntOrNull() ?: 0) in 1..3660),
                     modifier = Modifier.fillMaxWidth()) { Text("Create offer and checkout link") }
                 OutlinedTextField(fifth, { fifth = it }, Modifier.fillMaxWidth(), label = { Text("Offer ID to disable") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/offers/${fifth.trim()}/disable", "POST", JSONObject()) },
-                    enabled = fifth.trim().isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable offer and linked checkout") }
+                OutlinedButton(onClick = { merchantResourcePathSegment(fifth)?.let { onAction("/api/v1/offers/$it/disable", "POST", JSONObject()) } },
+                    enabled = merchantResourcePathSegment(fifth) != null, modifier = Modifier.fillMaxWidth()) { Text("Disable offer and linked checkout") }
                 Text("Creation uses the authenticated merchant's own offer catalogue and payment link. Subscription and membership offers require duration days.")
             }
             "billing-subscriptions" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Active subscription ID to cancel") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/subscriptions/${first.trim()}/cancel", "POST", JSONObject()) },
-                    enabled = first.trim().isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Cancel subscription") }
+                OutlinedButton(onClick = { merchantResourcePathSegment(first)?.let { onAction("/api/v1/subscriptions/$it/cancel", "POST", JSONObject()) } },
+                    enabled = merchantResourcePathSegment(first) != null, modifier = Modifier.fillMaxWidth()) { Text("Cancel subscription") }
                 Text("Cancellation affects only the selected merchant-owned subscription. No money is moved.")
             }
             "orders" -> {
@@ -129,8 +137,8 @@ internal fun MerchantModuleActions(
                 }, enabled = first.trim().length in 2..120 && (second.toLongOrNull() ?: 0L) in 100L..100000000L,
                     modifier = Modifier.fillMaxWidth()) { Text("Create payment link") }
                 OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Payment link ID to disable") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/payment-links/${third.trim()}/disable", "POST", JSONObject()) },
-                    enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable payment link") }
+                OutlinedButton(onClick = { merchantResourcePathSegment(third)?.let { onAction("/api/v1/payment-links/$it/disable", "POST", JSONObject()) } },
+                    enabled = merchantResourcePathSegment(third) != null, modifier = Modifier.fillMaxWidth()) { Text("Disable payment link") }
             }
             "payment-verification" -> {
                 Text("Merchant-side UPI confirmation is a separate attestation flow, not bank verification. Use only after personally seeing the exact credit in your bank/UPI app.")
@@ -212,14 +220,14 @@ internal fun MerchantModuleActions(
                     Text("Register webhook endpoint")
                 }
                 OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("Endpoint ID to disable") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/webhooks/${third.trim()}/disable", "POST", JSONObject()) },
-                    enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Disable webhook endpoint") }
+                OutlinedButton(onClick = { merchantResourcePathSegment(third)?.let { onAction("/api/v1/webhooks/$it/disable", "POST", JSONObject()) } },
+                    enabled = merchantResourcePathSegment(third) != null, modifier = Modifier.fillMaxWidth()) { Text("Disable webhook endpoint") }
             }
             "webhook-delivery" -> {
                 Text("Failed delivery retry is available only for a delivery record that belongs to this merchant and whose endpoint remains enabled.")
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("Delivery ID") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/webhook-deliveries/${first.trim()}/retry", "POST", JSONObject()) },
-                    enabled = first.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Retry delivery") }
+                OutlinedButton(onClick = { merchantResourcePathSegment(first)?.let { onAction("/api/v1/webhook-deliveries/$it/retry", "POST", JSONObject()) } },
+                    enabled = merchantResourcePathSegment(first) != null, modifier = Modifier.fillMaxWidth()) { Text("Retry delivery") }
             }
             "api-management", "developer-workspace" -> {
                 OutlinedTextField(first, { first = it }, Modifier.fillMaxWidth(), label = { Text("New API key label") }, singleLine = true)
@@ -227,8 +235,8 @@ internal fun MerchantModuleActions(
                     enabled = first.trim().length in 2..80, modifier = Modifier.fillMaxWidth()) { Text("Create merchant API key") }
                 Text("The new key is shown once by the API response. Store it securely; it cannot be recovered later.")
                 OutlinedTextField(third, { third = it }, Modifier.fillMaxWidth(), label = { Text("API key ID to revoke") }, singleLine = true)
-                OutlinedButton(onClick = { onAction("/api/v1/api-keys/${third.trim()}/revoke", "POST", JSONObject()) },
-                    enabled = third.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Revoke merchant API key") }
+                OutlinedButton(onClick = { merchantResourcePathSegment(third)?.let { onAction("/api/v1/api-keys/$it/revoke", "POST", JSONObject()) } },
+                    enabled = merchantResourcePathSegment(third) != null, modifier = Modifier.fillMaxWidth()) { Text("Revoke merchant API key") }
                 Text("Do not revoke the key currently used by this app unless another key is ready.")
             }
             else -> Text("This module is connected to the authenticated merchant API in read mode.")

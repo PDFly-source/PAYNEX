@@ -261,3 +261,161 @@ test("no premium module route can write to payment, order or ledger tables", asy
   const forbidden = db.log.filter((entry) => /(INSERT|UPDATE|DELETE)[^;]*\b(transactions|orders|payment_attempts|payment_links|ledger_journals|ledger_entries|merchant_payment_confirmations)\b/i.test(entry.sql));
   assert.deepEqual(forbidden.map((entry) => entry.sql), []);
 });
+
+test("premium integer fields reject fractional and unsafe numeric values", async () => {
+  const db = createDb({ "FROM merchants WHERE id=?": { id: merchantId } });
+  const cookie = await sessionCookie(db);
+
+  const fractionalProduct = await call(db, "/api/admin/premium/products", {
+    method: "POST", cookie,
+    body: { merchant_id: merchantId, kind: "product", title: "Test item", amount_minor: 100.5 }
+  });
+  assert.equal(fractionalProduct.status, 400);
+
+  const unsafeProduct = await call(db, "/api/admin/premium/products", {
+    method: "POST", cookie,
+    body: { merchant_id: merchantId, kind: "product", title: "Test item", amount_minor: Number.MAX_SAFE_INTEGER + 1 }
+  });
+  assert.equal(unsafeProduct.status, 400);
+
+  const fractionalDiscount = await call(db, "/api/admin/premium/discounts", {
+    method: "POST", cookie,
+    body: { merchant_id: merchantId, code: "HALF", kind: "fixed", value: 1.5 }
+  });
+  assert.equal(fractionalDiscount.status, 400);
+
+  assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO offer_catalog")).length, 0);
+  assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO merchant_discounts")).length, 0);
+});
+
+test("premium discount optional integer limits reject fractional and unsafe values", async () => {
+  const db = createDb({ "FROM merchants WHERE id=?": { id: merchantId } });
+  const cookie = await sessionCookie(db);
+  for (const body of [
+    { merchant_id: merchantId, code: "MINHALF", kind: "fixed", value: 10, min_amount_minor: 10.5 },
+    { merchant_id: merchantId, code: "MAXHALF", kind: "fixed", value: 10, max_redemptions: 2.5 },
+    { merchant_id: merchantId, code: "MINBIG", kind: "fixed", value: 10, min_amount_minor: Number.MAX_SAFE_INTEGER + 1 },
+    { merchant_id: merchantId, code: "MAXBIG", kind: "fixed", value: 10, max_redemptions: Number.MAX_SAFE_INTEGER + 1 }
+  ]) {
+    const response = await call(db, "/api/admin/premium/discounts", { method: "POST", cookie, body });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(db.log.filter((entry) => entry.sql.includes("INSERT INTO merchant_discounts")).length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Read-only owner resources added for the 11 previously empty workspace routes.
+// They must never mutate data, must never expose key material, and must stay
+// behind admin authentication.
+// ---------------------------------------------------------------------------
+const readOnlyResources = ["links", "collection", "checkout", "keys", "recovery", "exports", "tax"];
+
+test("read-only owner resources refuse unauthenticated access", async () => {
+  const db = createDb();
+  for (const resource of readOnlyResources) {
+    const response = await call(db, `/api/admin/premium/${resource}`);
+    assert.equal(response.status, 401, resource);
+  }
+  assert.equal(writes(db).length, 0);
+});
+
+test("payment link inventory is read-only and filters by status", async () => {
+  const db = createDb({
+    "FROM payment_links l": [{ id: "link-1", title: "Invoice 12", amount_minor: 150000, status: "active" }]
+  });
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/links?status=active", { cookie });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.links.length, 1);
+  assert.equal(writes(db).length, 0);
+  const listQuery = db.log.find((entry) => entry.sql.includes("FROM payment_links l") && entry.sql.includes("ORDER BY"));
+  assert.ok(listQuery.args.includes("active"), "status filter is bound as a parameter");
+});
+
+test("personal collection view states that PAYNEX never holds funds", async () => {
+  const db = createDb({
+    "FROM personal_collection_profiles p": [{ merchant_id: merchantId, upi_id: "merchant@upi", enabled: 1 }]
+  });
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/collection", { cookie });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.profiles.length, 1);
+  assert.equal(payload.policy.paynex_holds_funds, false);
+  assert.equal(payload.policy.bank_verified_supported, false);
+  assert.equal(writes(db).length, 0);
+});
+
+test("api key inventory never selects or returns key material", async () => {
+  const db = createDb({ "FROM api_keys k": [{ id: "key-1", label: "Owner key", revoked_at: null }] });
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/keys", { cookie });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.keys.length, 1);
+  const keyQuery = db.log.find((entry) => entry.sql.includes("FROM api_keys k"));
+  assert.ok(!keyQuery.sql.includes("key_hash"), "key hash must never be selected");
+  assert.ok(!JSON.stringify(payload).includes("key_hash"));
+  assert.equal(writes(db).length, 0);
+});
+
+test("recovery view reads sweep runs without mutating payment state", async () => {
+  const db = createDb({ "FROM personal_sweep_runs r": [{ id: "run-1", status: "completed", matched: 2 }] });
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/recovery", { cookie });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.runs.length, 1);
+  assert.equal(writes(db).length, 0);
+});
+
+test("export inventory is audited but never writes business data", async () => {
+  const db = createDb({ "SELECT COUNT(*) AS n FROM": { n: 7 } });
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/exports", { cookie });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.ok(payload.datasets.length >= 8);
+  const audit = db.log.filter((entry) => entry.sql.includes("INSERT INTO audit_logs") && entry.args.includes("premium.exports.inspect"));
+  assert.equal(audit.length, 1);
+  assert.equal(writes(db).filter((entry) => !entry.sql.includes("audit_logs")).length, 0);
+});
+
+test("tax view is bookkeeping only and read-only", async () => {
+  const db = createDb({ "FROM billing_invoices": [{ status: "open", n: 1, total_minor: 49900 }] });
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/tax", { cookie });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.commission_ledger.total_minor, 0);
+  assert.match(payload.note, /not a tax filing/i);
+  assert.equal(writes(db).length, 0);
+});
+
+test("unknown premium resource still returns 404", async () => {
+  const db = createDb();
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/does-not-exist", { cookie });
+  assert.equal(response.status, 404);
+});
+
+test("backup status is read-only, honest and never returns artefacts", async () => {
+  const db = createDb();
+  const cookie = await sessionCookie(db);
+  const response = await call(db, "/api/admin/premium/backup", { cookie });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.in_app_backup, false);
+  assert.equal(body.in_app_restore, false);
+  assert.equal(body.operator_managed, true);
+  assert.equal(body.runbook, "docs/ROLLBACK-RUNBOOK-v1.0.0.md");
+  assert.ok(Array.isArray(body.operator_actions) && body.operator_actions.length === 3);
+  assert.ok(body.exportable_datasets && typeof body.exportable_datasets.audit_logs === "number");
+  const serialised = JSON.stringify(body);
+  assert.ok(!serialised.includes("https://"), "no download URLs");
+  for (const key of Object.keys(body)) {
+    assert.ok(!/file|url|token|password|secret/i.test(key), "no artefact key: " + key);
+  }
+  assert.equal(writes(db).length, 0);
+});

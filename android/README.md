@@ -1,20 +1,24 @@
-# PAYNEX Android apps
+# PAYNEX Android — one installable app
 
-The Android workspace contains two separate applications:
+The final installable Android product is **one application: PAYNEX Owner — All-in-One** (`applicationId: com.paynex.owner`).
 
-- app — PAYNEX LocalProof companion for opt-in notification observation. It is not a payment gateway or bank-verification app.
-- ownerApp — PAYNEX Native Owner operations app, with its own application ID and launcher.
+- `ownerApp` is the only distributable app and the only launcher.
+- The LocalProof module's Kotlin sources, resources, notification listener service and device console are compiled/registered inside `ownerApp`.
+- LocalProof is opened from the PAYNEX navigation; it is not a second install and must not be distributed as a companion APK.
+- The `:app` Gradle module remains only as a source/test compatibility module for LocalProof engineering. CI may compile/test it, but must never upload or publish its `app-debug.apk` as a user artifact.
+
+LocalProof is consent-based notification observation, not a payment gateway or bank-verification app.
 
 ## Build
 
 - Android Studio, JDK 17 and Android SDK 36 (Android 16)
 - Open the android/ folder
-- Build LocalProof: ./gradlew :app:assembleDebug
-- Build PAYNEX Owner: ./gradlew :ownerApp:assembleDebug
-- Run Owner unit tests: ./gradlew :ownerApp:testDebugUnitTest
-- Run lint: ./gradlew :app:lintDebug :ownerApp:lintDebug
+- Build the single PAYNEX APK: ./gradlew :ownerApp:assembleDebug
+- Run Owner + embedded LocalProof unit tests: ./gradlew :ownerApp:testDebugUnitTest
+- Compile/test the LocalProof source compatibility module (no APK distribution): ./gradlew :app:testDebugUnitTest :app:compileDebugKotlin
+- Run lint: ./gradlew :ownerApp:lintDebug
 
-GitHub Actions workflow PAYNEX Native Owner Android installs API 36, runs Owner unit tests, builds both debug APKs, runs Android lint and uploads separate artifacts. Debug APKs are for testing; production distribution requires a protected signing key and release validation.
+GitHub Actions must upload only `ownerApp-debug.apk` as `paynex-all-in-one-debug-apk-api36`. The LocalProof workflow job is test/compile-only and must not upload an APK artifact. Debug APKs are for testing; production distribution requires a protected signing key and release validation.
 
 ## Native Owner app scope
 

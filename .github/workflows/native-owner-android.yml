@@ -2,7 +2,7 @@ name: PAYNEX Native Owner Android
 on:
   workflow_dispatch:
   push:
-    branches: [feat/native-owner-android-app, fix/native-google-config-premium-login]
+    branches: [feat/native-owner-android-app, fix/native-google-config-premium-login, feat/native-premium-create-forms-20261213]
     paths: ["android/**", ".github/workflows/native-owner-android.yml"]
   pull_request:
     branches: [main, feat/native-owner-android-app]
@@ -43,15 +43,32 @@ jobs:
         run: |
           APK="android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk"
           test -s "$APK"
+          APK_DIR="android/ownerApp/build/outputs/apk/debug"
+          COUNT="$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)"
+          test "$COUNT" -eq 1
           python3 - "$APK" <<'PY'
           import sys, zipfile
           p=sys.argv[1]
           with zipfile.ZipFile(p) as z:
               names=z.namelist()
               assert "AndroidManifest.xml" in names
-              assert any(n.startswith("classes") and n.endswith(".dex") for n in names)
-          print("Unified PAYNEX APK archive structure verified:", p)
+              dex=[n for n in names if n.startswith("classes") and n.endswith(".dex")]
+              assert dex, "APK contains no DEX bytecode"
+              blob=b"".join(z.read(n) for n in dex)
+              required=[
+                  b"com/paynex/localproof/LocalProofNotificationListener",
+                  b"com/paynex/localproof/MainActivity",
+                  b"com/paynex/owner/MainActivity",
+              ]
+              missing=[name.decode() for name in required if name not in blob]
+              assert not missing, "LocalProof/Owner classes missing from unified APK: "+", ".join(missing)
+          print("Unified APK contains Owner launcher and embedded LocalProof Activity/listener:", p)
           PY
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml > /tmp/paynex-apk-manifest.txt
+          grep -q 'com.paynex.localproof.LocalProofNotificationListener' /tmp/paynex-apk-manifest.txt
+          grep -q 'com.paynex.localproof.MainActivity' /tmp/paynex-apk-manifest.txt
+          grep -q 'com.paynex.owner.MainActivity' /tmp/paynex-apk-manifest.txt
       - name: Upload unified PAYNEX debug APK
         uses: actions/upload-artifact@v4
         with:

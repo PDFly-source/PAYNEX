@@ -238,4 +238,22 @@ class PremiumModuleCatalogTest {
         assertEquals(60, nativeModulesForSession(true).map { it.id }.distinct().size)
     }
 
+    @Test fun sessionRouteResolverNeverFallsBackToOwnerRoutesForMerchantOnlySessions() {
+        val merchantIds = nativeModulesForSession(false).map { it.id }
+        assertTrue(merchantIds.isNotEmpty())
+        merchantIds.forEach { id ->
+            val route = nativeApiRouteForSession(id, false)
+            assertNotNull("missing merchant route for $id", route)
+            assertTrue("merchant route must be merchant API for $id: $route", route!!.startsWith("/api/v1/"))
+        }
+        assertNull(nativeApiRouteForSession("admin-control", false))
+        assertNull(nativeApiRouteForSession("backup-restore", false))
+    }
+
+    @Test fun ownerRouteResolverRetainsOwnerAdminScopeAndReviewFilters() {
+        assertEquals("/api/admin/overview", nativeApiRouteForSession("overview", true))
+        assertEquals("/api/admin/reconciliation?status=resolved", nativeApiRouteForSession("reconciliation", true, "resolved"))
+        assertEquals("/api/v1/orders", nativeApiRouteForSession("orders", false))
+    }
+
 }

@@ -197,7 +197,7 @@ class PremiumModuleCatalogTest {
         val expected = mapOf(
             "merchant-workspace" to "/api/v1/summary",
             "merchant-profile" to "/api/v1/merchant/upi",
-            "upi-collection" to "/api/v1/merchant/upi",
+            "upi-collection" to "/api/v1/payment-attempts",
             "transactions" to "/api/v1/transactions?limit=50&offset=0",
             "orders" to "/api/v1/orders",
             "payment-links" to "/api/v1/payment-links",

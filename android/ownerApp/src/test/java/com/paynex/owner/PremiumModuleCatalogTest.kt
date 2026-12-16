@@ -256,9 +256,6 @@ class PremiumModuleCatalogTest {
         assertEquals("/api/v1/orders", nativeApiRouteForSession("orders", false))
     }
 
-}
-
-
     @Test fun merchantResourceIdsCannotInjectAdditionalUrlPathSegments() {
         assertEquals("123e4567-e89b-12d3-a456-426614174000",
             merchantResourcePathSegment(" 123e4567-e89b-12d3-a456-426614174000 "))
@@ -267,3 +264,5 @@ class PremiumModuleCatalogTest {
             .forEach { assertNull("unsafe path segment accepted: $it", merchantResourcePathSegment(it)) }
         assertNull(merchantResourcePathSegment("x".repeat(129)))
     }
+
+}

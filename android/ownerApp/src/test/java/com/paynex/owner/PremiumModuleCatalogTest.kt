@@ -257,3 +257,13 @@ class PremiumModuleCatalogTest {
     }
 
 }
+
+
+    @Test fun merchantResourceIdsCannotInjectAdditionalUrlPathSegments() {
+        assertEquals("123e4567-e89b-12d3-a456-426614174000",
+            merchantResourcePathSegment(" 123e4567-e89b-12d3-a456-426614174000 "))
+        assertEquals("key_01-abc", merchantResourcePathSegment("key_01-abc"))
+        listOf("", "../admin", "a/b", "a?x=1", "a#fragment", "white space", "a\\\\b")
+            .forEach { assertNull("unsafe path segment accepted: $it", merchantResourcePathSegment(it)) }
+        assertNull(merchantResourcePathSegment("x".repeat(129)))
+    }

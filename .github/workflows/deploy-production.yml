@@ -45,6 +45,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate Stage 1 launch confirmation
+        working-directory: .
+        env:
+          STAGE1_CONFIRMATION: ${{ inputs.stage1_launch_confirmation }}
+        run: |
+          case "$STAGE1_CONFIRMATION" in
+            "") echo "::warning::Stage 1 migrations 0039-0043 will NOT be applied; pre-deploy owner-schema gate must still pass." ;;
+            "APPLY-STAGE-1") echo "Stage 1 migrations 0039-0043 will be applied." ;;
+            *) echo "::error::stage1_launch_confirmation must be empty or exactly APPLY-STAGE-1"; exit 1 ;;
+          esac
       - name: Install Worker dependencies
         run: npm install --no-audit --no-fund
       - name: Check Worker and Auth syntax
@@ -321,6 +331,16 @@ jobs:
           check_cols owner_ledger_entries "'id','merchant_id','order_id','entry_type','direction','amount_minor','currency','utr_hash','attested_by','bank_verified','note','created_at'" 12
           check_cols owner_payment_links "'upi_id','payee_name'" 2
           check_cols owner_idempotency_keys "'request_hash'" 1
+      - name: Verify Stage 1 owner schema exists before Worker rollout (unconditional)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type='table' AND name IN ('owner_profile','owner_idempotency_keys','native_owner_refresh_history','owner_orders','utr_quarantine','owner_utr_reviews','owner_payment_links','owner_public_orders','owner_ledger_entries')" --json)"
+          printf '%s' "$out" | grep -Eq '"cnt"[[:space:]]*:[[:space:]]*9\b' || { echo "::error::Stage 1 owner tables missing; dispatch with APPLY-STAGE-1 before deploying Stage 1 code"; exit 1; }
+          idx="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type='index' AND name IN ('idx_owner_orders_merchant_utr_confirmed','idx_localproof_observations_merchant_utr','idx_owner_payment_links_token')" --json)"
+          printf '%s' "$idx" | grep -Eq '"cnt"[[:space:]]*:[[:space:]]*3\b' || { echo "::error::Stage 1 unique indexes missing"; exit 1; }
       - name: Deploy production Worker and dashboard assets
         run: npx wrangler@4.173.0 deploy
         env:
@@ -338,3 +358,10 @@ jobs:
           done
           echo "::error::Production Worker health check did not pass."
           exit 1
+      - name: Smoke-test production /api/config auth flags
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          cfg="$(curl --retry 10 --retry-delay 2 --retry-all-errors --fail-with-body --silent --show-error https://paynex-api.sbn50088.workers.dev/api/config)"
+          node -e 'const c=JSON.parse(process.argv[1]); if(c.environment!=="production" || c.auth?.google!==true || c.native_auth?.google_enabled!==true || c.native_auth?.admin_key_enabled!==true) { console.error("Production /api/config auth flags wrong", c.environment, c.auth, c.native_auth); process.exit(1); }' "$cfg"

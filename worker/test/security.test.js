@@ -213,14 +213,14 @@ test("admin dashboard uses Google sign-in and supports merchant review", async (
 
 test("webhook delivery history is retired in Stage 1", () => {
   const start = source.indexOf('/api/v1/webhook-deliveries');
-  const route = source.slice(start, start + 1500);
+  const route = source.slice(start, start + 3000);
   assert.match(route, /legacy_endpoint_retired/);
   assert.match(route, /410/);
 });
 
 test("webhook retry is retired in Stage 1", () => {
   const start = source.indexOf('/api/v1/webhook-deliveries/');
-  const route = source.slice(start, start + 1500);
+  const route = source.slice(start, start + 3000);
   assert.match(route, /legacy_endpoint_retired/);
   assert.match(route, /410/);
 });

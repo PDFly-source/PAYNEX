@@ -51,6 +51,13 @@ function requireIdempotencyKey(request, json, origin) {
   return { ok: true, key };
 }
 
+function parseStoredResponse(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
 async function reserveIdempotency(env, scope, key, requestHash) {
   const keyHash = await sha256Hex(key);
   const fence = "pending:" + crypto.randomUUID();
@@ -75,7 +82,9 @@ async function reserveIdempotency(env, scope, key, requestHash) {
   if (!existing.response_json || existing.resource_id === "pending" || String(existing.resource_id || "").startsWith("pending:")) {
     return { reserved: false, status: 409, body: { error: "Request with this Idempotency-Key is already in progress", code: "idempotency_in_progress" } };
   }
-  return { reserved: false, status: 200, body: { ...JSON.parse(existing.response_json), idempotent_replay: true } };
+  const stored = parseStoredResponse(existing.response_json);
+  if (!stored) return { reserved: false, status: 409, body: { error: "Stored idempotent response is unreadable", code: "idempotency_conflict" } };
+  return { reserved: false, status: 200, body: { ...stored, idempotent_replay: true } };
 }
 
 async function getProfile(env, ownerEmailFallback = "") {
@@ -560,9 +569,17 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       const latest = await env.DB.prepare(
         "SELECT request_hash,resource_id,response_json FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? LIMIT 1"
       ).bind(reservation.keyHash).first();
-      if (latest && latest.request_hash === requestHash && latest.response_json && latest.resource_id !== "pending" && !String(latest.resource_id || "").startsWith("pending:")) {
-        return json({ ...JSON.parse(latest.response_json), idempotent_replay: true }, 200, origin);
+      // M2 orphan: this request lost the completion race (e.g. reservation
+      // evicted after >60s and a retry won). Cancel the just-created loser
+      // order so it can never be collected/confirmed as a duplicate.
+      if (!latest || latest.resource_id !== created.body.order.id) {
+        await env.DB.prepare(
+          "UPDATE owner_orders SET status='cancelled', updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status='pending'"
+        ).bind(created.body.order.id, merchantId).run().catch(() => {});
       }
+      const stored = latest && latest.request_hash === requestHash && latest.response_json && latest.resource_id !== "pending" && !String(latest.resource_id || "").startsWith("pending:")
+        ? parseStoredResponse(latest.response_json) : null;
+      if (stored) return json({ ...stored, idempotent_replay: true }, 200, origin);
       return json({ error: "Idempotency conflict", code: "idempotency_conflict" }, 409, origin);
     }
     return json(created.body, 201, origin);
@@ -779,9 +796,15 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       const latest = await env.DB.prepare(
         "SELECT request_hash,resource_id,response_json FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? LIMIT 1"
       ).bind(reservation.keyHash).first();
-      if (latest && latest.request_hash === requestHash && latest.response_json && latest.resource_id !== "pending" && !String(latest.resource_id || "").startsWith("pending:")) {
-        return json({ ...JSON.parse(latest.response_json), idempotent_replay: true }, 200, origin);
+      // M2 orphan: disable the just-created loser link (see order path).
+      if (!latest || latest.resource_id !== id) {
+        await env.DB.prepare(
+          "UPDATE owner_payment_links SET enabled=0, disabled_at=datetime('now'), updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+        ).bind(id, merchantId).run().catch(() => {});
       }
+      const stored = latest && latest.request_hash === requestHash && latest.response_json && latest.resource_id !== "pending" && !String(latest.resource_id || "").startsWith("pending:")
+        ? parseStoredResponse(latest.response_json) : null;
+      if (stored) return json({ ...stored, idempotent_replay: true }, 200, origin);
       return json({ error: "Idempotency conflict", code: "idempotency_conflict" }, 409, origin);
     }
     return json(payload, 201, origin);

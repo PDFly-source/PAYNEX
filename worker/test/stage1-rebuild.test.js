@@ -539,7 +539,11 @@ test("Stage 1.4: retired merchant surface returns 410 (GET/POST/DELETE bare+subp
     "/api/v1/audit-logs",
     "/api/v1/summary",
     "/api/v1/analytics",
-    "/api/v1/foundation"
+    "/api/v1/foundation",
+    "/api/v1/provider-connections",
+    "/api/v1/routing-rules",
+    "/api/v1/reconciliation",
+    "/api/v1/saas"
   ];
   for (const prefix of retiredPrefixes) {
     for (const path of [prefix, `${prefix}/sub-123`]) {
@@ -654,3 +658,114 @@ test("Stage 1.4: retired merchant surface returns 410 (GET/POST/DELETE bare+subp
   assert.equal(ledger.status, 200);
 });
 
+
+
+test("Stage 1.5: foundation real paths + limited-access 410, localproof events exemption, M2 orphan loser disabled, corrupt stored response 409", async () => {
+  const db = createRealSqliteD1();
+  const env = { DB: db, ADMIN_ACCESS_KEY: "a".repeat(64), OWNER_ALLOWLIST_EMAIL: "owner@example.test" };
+
+  for (const path of [
+    "/api/v1/provider-connections", "/api/v1/routing-rules",
+    "/api/v1/reconciliation", "/api/v1/reconciliation/csv",
+    "/api/v1/saas", "/api/v1/saas/billing"
+  ]) {
+    for (const method of ["GET", "POST", "DELETE"]) {
+      const res = await worker.fetch(new Request(`https://paynex.test${path}`, {
+        method, headers: method === "POST" ? { "content-type": "application/json" } : {},
+        body: method === "POST" ? "{}" : undefined
+      }), env);
+      assert.equal(res.status, 410, `Expected 410 for ${method} ${path}, got ${res.status}`);
+      assert.equal((await res.json()).code, "legacy_endpoint_retired");
+    }
+  }
+
+  for (const path of ["/api/applications", "/api/merchant/kyc-documents", "/api/merchant/mode-onboarding", "/api/merchant/applications"]) {
+    const r = await worker.fetch(new Request(`https://paynex.test${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), env);
+    assert.equal(r.status, 410, `Expected 410 for POST ${path}`);
+  }
+  for (const action of ["approve", "reactivate"]) {
+    const r = await worker.fetch(new Request(
+      `https://paynex.test/api/admin/merchants/123e4567-e89b-12d3-a456-426614174000/${action}`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }
+    ), env);
+    assert.equal(r.status, 410, `Expected 410 for admin ${action}`);
+  }
+  const limited = await worker.fetch(new Request(
+    "https://paynex.test/api/admin/merchants/123e4567-e89b-12d3-a456-426614174000/limited-access",
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "grant", reason: "test reason" }) }
+  ), env);
+  assert.equal(limited.status, 410);
+  assert.equal((await limited.json()).code, "legacy_endpoint_retired");
+
+  // Device-signed LocalProof events must reach signature verification, not the
+  // owner_only merchant-key gate, even if a stray pn_ header is present.
+  const lp = await worker.fetch(new Request("https://paynex.test/api/v1/localproof/events", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer pn_testkey" },
+    body: "{}"
+  }), env);
+  assert.notEqual(lp.status, 403, "localproof/events must not be owner_only-gated");
+
+  const s = await signAdminIn(env);
+  const auth = { authorization: "Bearer " + s.access_token };
+  await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
+    method: "PATCH", headers: auth,
+    body: JSON.stringify({ upi_id: "owner@upi", payee_name: "Example Owner", collection_enabled: true })
+  }), env, "*", json);
+
+  // Legacy resource_id='pending' stale reservation is evicted and retry succeeds.
+  const sha = async (v) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  db.sqlite.prepare(
+    "INSERT INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json,created_at) VALUES ('owner_order_create',?,'old','pending','',datetime('now','-120 seconds'))"
+  ).run(await sha("legacy-pending-key"));
+  const legacyRetry = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "legacy-pending-key" },
+    body: JSON.stringify({ amount_minor: 100 })
+  }), env, "*", json);
+  assert.equal(legacyRetry.status, 201);
+
+  // Corrupt stored response -> guarded 409, never a throw.
+  const corruptHash = await sha(JSON.stringify({ amountMinor: 500, note: null, customerRef: null, expiryMinutes: 30 }));
+  db.sqlite.prepare(
+    "INSERT INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json) VALUES ('owner_order_create',?,?,'winner-order','{not-json')"
+  ).run(await sha("corrupt-key"), corruptHash);
+  const corrupt = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "corrupt-key" },
+    body: JSON.stringify({ amount_minor: 500 })
+  }), env, "*", json);
+  assert.equal(corrupt.status, 409);
+  assert.equal((await corrupt.json()).code, "idempotency_conflict");
+
+  // Orphan race: completion UPDATE loses because a winner completed first;
+  // loser order must be cancelled and winner replayed.
+  const raceEnv = { ...env, DB: {
+    sqlite: db.sqlite,
+    prepare(sql) {
+      const stmt = db.prepare(sql);
+      if (sql.startsWith("UPDATE owner_idempotency_keys SET resource_id=?")) {
+        const origRun = stmt.run.bind(stmt);
+        stmt.run = async () => {
+          db.sqlite.prepare(
+            "UPDATE owner_idempotency_keys SET resource_id='winner-order', response_json=? WHERE scope='owner_order_create' AND resource_id LIKE 'pending:%'"
+          ).run(JSON.stringify({ order: { id: "winner-order" }, bank_verified: false }));
+          return origRun();
+        };
+      }
+      return stmt;
+    },
+    batch: db.batch.bind(db)
+  } };
+  const before = db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_orders WHERE status='pending'").get().c;
+  const race = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "orphan-race-key" },
+    body: JSON.stringify({ amount_minor: 500 })
+  }), raceEnv, "*", json);
+  assert.equal(race.status, 200);
+  const raceBody = await race.json();
+  assert.equal(raceBody.idempotent_replay, true);
+  assert.equal(raceBody.order.id, "winner-order");
+  const after = db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_orders WHERE status='pending'").get().c;
+  assert.equal(after, before, "loser order must be cancelled, not left pending/collectable");
+  assert.ok(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_orders WHERE status='cancelled'").get().c >= 1);
+});

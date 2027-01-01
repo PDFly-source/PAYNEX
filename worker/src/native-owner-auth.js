@@ -1,6 +1,5 @@
 const ACCESS_TTL_SECONDS = 15 * 60;
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
-const DEFAULT_OWNER_EMAIL = "prasantakrdas690@gmail.com";
 
 const b64url = (bytes) => {
   let binary = "";
@@ -51,14 +50,16 @@ async function secretMatches(candidate, configured) {
   return difference === 0;
 }
 
-export function getOwnerAllowlistEmails(env) {
-  const raw = String(env.OWNER_ALLOWLIST_EMAIL || env.ADMIN_EMAIL || DEFAULT_OWNER_EMAIL);
-  return new Set(
-    raw
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
+/**
+ * M1: Fail closed if OWNER_ALLOWLIST_EMAIL / ADMIN_EMAIL is unset or contains multiple addresses.
+ * Single exact owner email only; never hardcoded.
+ */
+export function getOwnerAllowlistEmail(env) {
+  const raw = String(env.OWNER_ALLOWLIST_EMAIL || env.ADMIN_EMAIL || "").trim().toLowerCase();
+  if (!raw || raw.includes(",") || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+    return null;
+  }
+  return raw;
 }
 
 async function issueSession(env, request, email, authMethod) {
@@ -104,6 +105,14 @@ function decodeBase64Url(value) {
 }
 
 async function verifyGoogleIdToken(token, env, expectedNonce) {
+  const allowedEmail = getOwnerAllowlistEmail(env);
+  if (!allowedEmail) {
+    return { ok: false, status: 503, code: "owner_allowlist_not_configured", error: "Owner email allowlist is not configured" };
+  }
+  const audience = String(env.NATIVE_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || "").trim();
+  if (!audience) {
+    return { ok: false, status: 503, code: "google_auth_not_configured", error: "Google sign-in is not configured on the server" };
+  }
   const parts = String(token || "").split(".");
   if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) {
     return { ok: false, status: 401, code: "invalid_google_token", error: "Google identity token is malformed" };
@@ -113,11 +122,6 @@ async function verifyGoogleIdToken(token, env, expectedNonce) {
     const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
     if (header.alg !== "RS256" || typeof header.kid !== "string") {
       return { ok: false, status: 401, code: "invalid_google_header", error: "Google token header is invalid" };
-    }
-    const audience = String(env.NATIVE_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || "").trim();
-    const allowlist = getOwnerAllowlistEmails(env);
-    if (!audience || allowlist.size === 0) {
-      return { ok: false, status: 503, code: "google_auth_not_configured", error: "Google sign-in is not configured on the server" };
     }
     const now = Math.floor(Date.now() / 1000);
     if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) {
@@ -159,7 +163,7 @@ async function verifyGoogleIdToken(token, env, expectedNonce) {
       return { ok: false, status: 401, code: "invalid_signature", error: "Google token signature verification failed" };
     }
     const email = String(claims.email || "").trim().toLowerCase();
-    if (!email || !allowlist.has(email)) {
+    if (!email || email !== allowedEmail) {
       return { ok: false, status: 403, code: "not_owner", error: "This Google account is not on the owner allowlist" };
     }
     return { ok: true, email, subject: claims.sub };
@@ -256,6 +260,10 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
   }
 
   if (request.method === "POST" && (p === "/api/native/owner/admin-key-login" || p === "/api/native/owner/admin-key")) {
+    const allowedEmail = getOwnerAllowlistEmail(env);
+    if (!allowedEmail) {
+      return response({ error: "Owner email allowlist is not configured", code: "owner_allowlist_not_configured" }, 503, origin);
+    }
     const configured = String(env.ADMIN_ACCESS_KEY || "");
     if (!/^[0-9a-f]{64}$/i.test(configured)) {
       return response({ error: "Native Admin Key authentication is not configured", code: "admin_key_not_configured" }, 503, origin);
@@ -268,9 +276,8 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
     if (!/^[0-9a-f]{64}$/i.test(candidate) || !(await secretMatches(candidate, configured))) {
       return response({ error: "Invalid Admin Key", code: "invalid_admin_key" }, 401, origin);
     }
-    const email = String(env.OWNER_ALLOWLIST_EMAIL || env.ADMIN_EMAIL || DEFAULT_OWNER_EMAIL).split(",")[0].trim().toLowerCase();
     try {
-      return response(await issueSession(env, request, email, "admin_key"), 200, origin);
+      return response(await issueSession(env, request, allowedEmail, "admin_key"), 200, origin);
     } catch {
       return response({ error: "Native Owner session storage is unavailable", code: "session_storage_unavailable" }, 503, origin);
     }
@@ -289,7 +296,6 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
       const oldHash = await sha256Hex(refreshToken);
       const now = Math.floor(Date.now() / 1000);
 
-      // Reuse detection: if this refresh token was already rotated, revoke the entire session!
       const reused = await env.DB.prepare(
         "SELECT session_id FROM native_owner_refresh_history WHERE token_hash=? LIMIT 1"
       ).bind(oldHash).first().catch(() => null);
@@ -335,22 +341,26 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
     }
     try {
       const now = Math.floor(Date.now() / 1000);
-      let result;
+      let rows = [];
       if (refreshToken) {
-        result = await env.DB.prepare(
+        const res = await env.DB.prepare(
           "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE refresh_token_hash=? AND revoked_at IS NULL RETURNING id,owner_email"
         ).bind(now, await sha256Hex(refreshToken)).all();
-      } else {
-        result = await env.DB.prepare(
+        rows = res.results || [];
+      }
+      // M5: If refresh_token was stale/absent, still revoke using valid Bearer access token.
+      if (rows.length === 0 && accessToken) {
+        const res = await env.DB.prepare(
           "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE access_token_hash=? AND revoked_at IS NULL RETURNING id,owner_email"
         ).bind(now, await sha256Hex(accessToken)).all();
+        rows = res.results || [];
       }
-      for (const row of result.results || []) {
+      for (const row of rows) {
         await env.DB.prepare(
           "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,NULL,?,'native_owner.session.revoked','native_owner_session',?,?)"
         ).bind(crypto.randomUUID(), row.owner_email, row.id, JSON.stringify({ reason: "owner_logout" })).run();
       }
-      return response({ revoked: (result.results || []).length > 0 }, 200, origin);
+      return response({ revoked: rows.length > 0 }, 200, origin);
     } catch {
       return response({ error: "Session revocation is unavailable", code: "logout_unavailable" }, 503, origin);
     }

@@ -1,4 +1,4 @@
--- Stage 1: Owner profile singleton, idempotency keys, and refresh token reuse history.
+-- Stage 1: Owner profile singleton, idempotency keys (with request_hash), and refresh token reuse history.
 -- Additive only, idempotent.
 
 CREATE TABLE IF NOT EXISTS owner_profile (
@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS owner_profile (
 CREATE TABLE IF NOT EXISTS owner_idempotency_keys (
   scope TEXT NOT NULL,
   key_hash TEXT NOT NULL,
+  request_hash TEXT NOT NULL DEFAULT '',
   resource_id TEXT NOT NULL,
   response_json TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

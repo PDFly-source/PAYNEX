@@ -41,7 +41,7 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = (url.pathname === "/api/admin/key-login" || ["/api/native/owner/admin-key-login", "/api/native/owner/google-login", "/api/native/owner/google-nonce"].includes(url.pathname)) ? "admin-key-login" : url.pathname === "/api/native/owner/refresh" ? "native-owner-refresh" : url.pathname.startsWith("/api/native/owner/") ? "native-owner-session" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const routeClass = (url.pathname === "/api/admin/key-login" || ["/api/native/owner/admin-key-login", "/api/native/owner/admin-key", "/api/native/owner/google-login", "/api/native/owner/google", "/api/native/owner/google-nonce", "/api/native/owner/nonce"].includes(url.pathname)) ? "admin-key-login" : url.pathname === "/api/native/owner/refresh" ? "native-owner-refresh" : url.pathname.startsWith("/api/native/owner/") ? "native-owner-session" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
   const limit = routeClass === "admin-key-login" ? 5 : routeClass === "native-owner-refresh" ? 30 : routeClass === "native-owner-session" ? 60 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
@@ -649,9 +649,22 @@ export default {
       }
       return null;
     };
+    if (
+      (request.method === "POST" && (
+        url.pathname === "/api/v1/api-keys" ||
+        url.pathname === "/api/v1/merchant/upi" ||
+        url.pathname === "/api/v1/orders" ||
+        url.pathname === "/api/v1/payment-attempts" ||
+        url.pathname === "/api/v1/payment-links" ||
+        /^\/api\/v1\/payment-attempts\/[^/]+\/confirm-direct-upi$/.test(url.pathname)
+      ))
+    ) {
+      return json({ error: "Legacy merchant endpoint retired; use Stage 1 owner endpoints", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
+    }
+    const isMerchantApiKey = Boolean(request.headers.get("x-api-key") || /^Bearer pn_/i.test(String(request.headers.get("authorization") || "")));
     if (url.pathname.startsWith("/api/v1/personal/sweep")) {
       const ownerSession = await verifyNativeOwnerAccess(request, env);
-      if (!ownerSession && request.headers.get("x-api-key")) {
+      if (!ownerSession && isMerchantApiKey) {
         return json({ error: "Personal collection lane is owner-only", code: "owner_only" }, 403, origin);
       }
       const sweepResponse = await handlePersonalSweepRequest(request, env, origin, authenticateOwnerOrReject, json);
@@ -659,7 +672,7 @@ export default {
     }
     if (url.pathname.startsWith("/api/v1/personal/")) {
       const ownerSession = await verifyNativeOwnerAccess(request, env);
-      if (!ownerSession && request.headers.get("x-api-key")) {
+      if (!ownerSession && isMerchantApiKey) {
         return json({ error: "Personal collection lane is owner-only", code: "owner_only" }, 403, origin);
       }
       const personalResponse = await handlePersonalLaneRequest(request, env, origin, authenticateOwnerOrReject, json);

@@ -167,7 +167,7 @@ test("native Google config remains disabled when the Owner email is missing", as
 
 test("native Google nonce challenges are one-time and Google login rejects unsigned tokens", async () => {
   const DB=createDb();
-  const env=makeEnv(DB);
+  const env={...makeEnv(DB), GOOGLE_CLIENT_ID:"paynex-web-client.apps.googleusercontent.com"};
   const challenge=await worker.fetch(request("/api/native/owner/google-nonce",{}),env,{});
   assert.equal(challenge.status,200);
   const payload=await challenge.json();

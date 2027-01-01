@@ -15,7 +15,7 @@ test("payment initiation never treats a UPI redirect as payment confirmation", (
 test("idempotency keys are validated and stored as scoped hashes", () => {
   assert.match(stage1Source, /idempotency_key_required/);
   assert.match(stage1Source, /INSERT OR IGNORE INTO owner_idempotency_keys/);
-  assert.match(stage1Source, /SELECT response_json FROM owner_idempotency_keys/);
+  assert.match(stage1Source, /SELECT request_hash,response_json FROM owner_idempotency_keys/);
 });
 
 test("webhook signing secrets are encrypted before persistence", () => {

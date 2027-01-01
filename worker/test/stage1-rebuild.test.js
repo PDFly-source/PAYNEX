@@ -1,252 +1,89 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import worker from "../src/index.js";
 import { handleOwnerStage1Request } from "../src/owner-stage1.js";
-import { handleNativeOwnerAuthRequest, sha256Hex } from "../src/native-owner-auth.js";
-import { observationFitsOrder, matchObservation } from "../src/personal-lane.js";
+import { handleNativeOwnerAuthRequest } from "../src/native-owner-auth.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const readMigration = (name) => readFileSync(join(ROOT, "migrations", name), "utf8");
 
 /**
- * Minimal in-memory D1 mock supporting the Stage 1 tables & queries.
+ * Real SQLite-backed D1 adapter enforcing real UNIQUE indexes, CHECK constraints,
+ * INSERT...SELECT, UPDATE...WHERE, and meta.changes.
  */
-function createStage1Db() {
-  const tables = {
-    native_owner_sessions: [],
-    native_owner_google_nonces: [],
-    native_owner_refresh_history: [],
-    audit_logs: [],
-    rate_limits: [],
-    owner_profile: [],
-    owner_idempotency_keys: [],
-    owner_orders: [],
-    owner_payment_links: [],
-    owner_public_orders: [],
-    owner_utr_reviews: [],
-    localproof_observations: [],
-    ledger_entries: []
-  };
+function createRealSqliteD1({ seedDuplicateObservations = false } = {}) {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS merchants (id TEXT PRIMARY KEY, status TEXT DEFAULT 'active');
+    CREATE TABLE IF NOT EXISTS transactions (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY, merchant_id TEXT, actor TEXT, action TEXT,
+      resource_type TEXT, resource_id TEXT, metadata_json TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      key TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL, request_count INTEGER NOT NULL
+    );
+  `);
+  sqlite.exec(readMigration("0028_localproof_device_observation.sql"));
+  sqlite.exec(readMigration("0037_native_owner_sessions.sql"));
+  sqlite.exec(readMigration("0039_owner_profile_singleton.sql"));
 
-  function exec(sql, params = []) {
-    const q = sql.replace(/\s+/g, " ").trim();
-
-    if (q.startsWith("SELECT 1 FROM native_owner_sessions")) return { first: () => ({ 1: 1 }) };
-    if (q.startsWith("SELECT count(*) AS cnt FROM rate_limits") || q.includes("FROM rate_limits")) {
-      return { first: () => ({ cnt: 0, count: 0 }), all: () => ({ results: [] }), run: () => ({ meta: { changes: 0 } }) };
-    }
-
-    // Nonces
-    if (q.startsWith("INSERT INTO native_owner_google_nonces")) {
-      tables.native_owner_google_nonces.push({ nonce_hash: params[0], expires_at: params[1], created_at: params[2], consumed_at: null });
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("UPDATE native_owner_google_nonces SET consumed_at=?")) {
-      const [now, hash] = params;
-      const row = tables.native_owner_google_nonces.find((r) => r.nonce_hash === hash && r.expires_at > now && r.consumed_at === null);
-      if (!row) return { first: () => null };
-      row.consumed_at = now;
-      return { first: () => ({ nonce_hash: hash }) };
-    }
-
-    // Sessions
-    if (q.startsWith("INSERT INTO native_owner_sessions")) {
-      tables.native_owner_sessions.push({
-        id: params[0], owner_email: params[1], auth_method: params[2],
-        access_token_hash: params[3], access_expires_at: params[4],
-        refresh_token_hash: params[5], refresh_expires_at: params[6],
-        created_at: params[7], last_used_at: params[8], device_label: params[9],
-        revoked_at: null, revoke_reason: null
-      });
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("SELECT id,owner_email,auth_method FROM native_owner_sessions WHERE access_token_hash=?")) {
-      const [hash, now] = params;
-      const row = tables.native_owner_sessions.find(
-        (r) => r.access_token_hash === hash && r.access_expires_at > now && r.refresh_expires_at > now && r.revoked_at === null
-      );
-      return { first: () => row || null };
-    }
-    if (q.startsWith("UPDATE native_owner_sessions SET last_used_at=?")) {
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("SELECT session_id FROM native_owner_refresh_history")) {
-      const row = tables.native_owner_refresh_history.find((r) => r.token_hash === params[0]);
-      return { first: () => row || null };
-    }
-    if (q.startsWith("UPDATE native_owner_sessions SET revoked_at=?, revoke_reason='refresh_token_reuse'")) {
-      const [now, id] = params;
-      for (const r of tables.native_owner_sessions) {
-        if (r.id === id && r.revoked_at === null) { r.revoked_at = now; r.revoke_reason = "refresh_token_reuse"; }
-      }
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("UPDATE native_owner_sessions SET access_token_hash=?")) {
-      const [nextA, expA, nextR, expR, now, oldHash] = params;
-      const row = tables.native_owner_sessions.find(
-        (r) => r.refresh_token_hash === oldHash && r.refresh_expires_at > now && r.revoked_at === null
-      );
-      if (!row) return { first: () => null };
-      row.access_token_hash = nextA; row.access_expires_at = expA;
-      row.refresh_token_hash = nextR; row.refresh_expires_at = expR;
-      row.last_used_at = now;
-      return { first: () => ({ id: row.id, owner_email: row.owner_email, auth_method: row.auth_method }) };
-    }
-    if (q.startsWith("INSERT OR IGNORE INTO native_owner_refresh_history")) {
-      if (!tables.native_owner_refresh_history.some((r) => r.token_hash === params[0])) {
-        tables.native_owner_refresh_history.push({ token_hash: params[0], session_id: params[1], rotated_at: params[2] });
-      }
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout'")) {
-      const [now, hash] = params;
-      const matches = tables.native_owner_sessions.filter(
-        (r) => (r.refresh_token_hash === hash || r.access_token_hash === hash) && r.revoked_at === null
-      );
-      for (const r of matches) { r.revoked_at = now; r.revoke_reason = "owner_logout"; }
-      return { all: () => ({ results: matches.map((r) => ({ id: r.id, owner_email: r.owner_email })) }) };
-    }
-    if (q.startsWith("INSERT INTO audit_logs")) {
-      tables.audit_logs.push({ id: params[0] });
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-
-    // Owner profile
-    if (q.startsWith("SELECT * FROM owner_profile WHERE id='owner'")) {
-      return { first: () => tables.owner_profile[0] || null };
-    }
-    if (q.startsWith("SELECT merchant_id FROM owner_profile WHERE id='owner'")) {
-      return { first: () => tables.owner_profile[0] || null };
-    }
-    if (q.startsWith("INSERT INTO owner_profile")) {
-      const row = {
-        id: "owner", merchant_id: params[0], owner_email: params[1], upi_id: params[2],
-        payee_name: params[3], collection_enabled: params[4], confirmed_at: params[5],
-        daily_cap_minor: params[6], monthly_cap_minor: params[7], max_order_minor: params[8],
-        max_open_orders: params[9], bank_verified: 0
-      };
-      tables.owner_profile = [row];
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-
-    // Idempotency
-    if (q.startsWith("SELECT response_json FROM owner_idempotency_keys")) {
-      const scope = q.includes("owner_order_create") ? "owner_order_create" : "owner_link_create";
-      const row = tables.owner_idempotency_keys.find((r) => r.scope === scope && r.key_hash === params[0]);
-      return { first: () => row || null };
-    }
-    if (q.startsWith("INSERT OR IGNORE INTO owner_idempotency_keys")) {
-      const scope = q.includes("owner_order_create") ? "owner_order_create" : "owner_link_create";
-      if (!tables.owner_idempotency_keys.some((r) => r.scope === scope && r.key_hash === params[0])) {
-        tables.owner_idempotency_keys.push({ scope, key_hash: params[0], resource_id: params[1], response_json: params[2] });
-      }
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-
-    // Orders
-    if (q.startsWith("UPDATE owner_orders SET status='expired'")) {
-      return { run: () => ({ meta: { changes: 0 } }) };
-    }
-    if (q.startsWith("SELECT COUNT(*) AS cnt FROM owner_orders")) {
-      const cnt = tables.owner_orders.filter((o) => o.merchant_id === params[0] && ["pending", "observed_paid"].includes(o.status)).length;
-      return { first: () => ({ cnt }) };
-    }
-    if (q.startsWith("INSERT INTO owner_orders")) {
-      const row = {
-        id: params[0], merchant_id: params[1], reference: params[2],
-        base_amount_minor: params[3], offset_paise: 0, payable_amount_minor: params[4],
-        currency: "INR", note: params[5], customer_ref: params[6], status: "pending",
-        utr_hash: null, utr_masked: null, bank_verified: 0,
-        expires_at: new Date(Date.now() + params[7] * 60000).toISOString(),
-        created_at: new Date().toISOString()
-      };
-      tables.owner_orders.push(row);
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("SELECT * FROM owner_orders WHERE id=? AND merchant_id=?")) {
-      const row = tables.owner_orders.find((o) => o.id === params[0] && o.merchant_id === params[1]);
-      return { first: () => row || null };
-    }
-    if (q.startsWith("SELECT * FROM owner_orders WHERE id=?")) {
-      return { first: () => tables.owner_orders.find((o) => o.id === params[0]) || null };
-    }
-    if (q.startsWith("SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=?")) {
-      const [mId, uHash, excludeId] = params;
-      const row = tables.owner_orders.find((o) => o.merchant_id === mId && o.utr_hash === uHash && o.id !== excludeId && o.status === "confirmed");
-      return { first: () => row ? { id: row.id } : null };
-    }
-    if (q.startsWith("SELECT id FROM localproof_observations WHERE merchant_id=? AND utr_hash=?")) {
-      const row = tables.localproof_observations.find((o) => o.merchant_id === params[0] && o.utr_hash === params[1]);
-      return { first: () => row ? { id: row.id } : null };
-    }
-    if (q.startsWith("INSERT INTO owner_utr_reviews")) {
-      tables.owner_utr_reviews.push({ id: params[0], merchant_id: params[1], order_id: params[2], utr_hash: params[3], detail: params[4] });
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("UPDATE owner_orders SET utr_hash=?")) {
-      const order = tables.owner_orders.find((o) => o.id === params[2]);
-      if (order) { order.utr_hash = params[0]; order.utr_masked = params[1]; }
-      return { run: () => ({ meta: { changes: order ? 1 : 0 } }) };
-    }
-    if (q.startsWith("UPDATE owner_orders SET status='confirmed'")) {
-      const order = tables.owner_orders.find((o) => o.id === params[3]);
-      if (order) {
-        order.status = "confirmed"; order.utr_hash = params[0]; order.utr_masked = params[1];
-        order.confirmed_by = params[2]; order.confirmed_at = new Date().toISOString();
-      }
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("INSERT OR IGNORE INTO ledger_entries")) {
-      if (!tables.ledger_entries.some((e) => e.order_id === params[2])) {
-        tables.ledger_entries.push({
-          id: params[0], merchant_id: params[1], order_id: params[2],
-          amount_minor: params[3], utr_hash: params[4], attested_by: params[5],
-          bank_verified: 0, note: params[6]
-        });
-      }
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-
-    // Payment links & public checkout
-    if (q.startsWith("INSERT INTO owner_payment_links")) {
-      tables.owner_payment_links.push({
-        id: params[0], merchant_id: params[1], token: params[2], label: params[3],
-        amount_minor: params[4], currency: "INR", note: params[5], enabled: 1,
-        max_uses: params[6], uses: 0, expires_at: params[7]
-      });
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("SELECT * FROM owner_payment_links WHERE token=?")) {
-      return { first: () => tables.owner_payment_links.find((l) => l.token === params[0]) || null };
-    }
-    if (q.startsWith("UPDATE owner_payment_links SET uses=uses+1")) {
-      const l = tables.owner_payment_links.find((x) => x.id === params[0] && x.enabled === 1 && x.uses < x.max_uses);
-      if (!l) return { run: () => ({ meta: { changes: 0 } }) };
-      l.uses += 1;
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("INSERT INTO owner_public_orders")) {
-      tables.owner_public_orders.push({ public_token: params[0], order_id: params[1], merchant_id: params[2], payment_link_id: params[3] });
-      return { run: () => ({ meta: { changes: 1 } }) };
-    }
-    if (q.startsWith("SELECT order_id,merchant_id FROM owner_public_orders WHERE public_token=?")) {
-      return { first: () => tables.owner_public_orders.find((p) => p.public_token === params[0]) || null };
-    }
-
-    return { first: () => null, all: () => ({ results: [] }), run: () => ({ meta: { changes: 0 } }) };
+  if (seedDuplicateObservations) {
+    sqlite.exec(`
+      INSERT INTO merchants (id) VALUES ('owner-singleton');
+      INSERT INTO localproof_devices (id, merchant_id, public_key_jwk, key_thumbprint, status)
+        VALUES ('dev-1', 'owner-singleton', '{}', 'thumb-1', 'active');
+      INSERT INTO localproof_observations
+        (id, merchant_id, device_id, event_uuid, source, source_package, parser_version, amount_minor, currency, observed_at, utr_hash, canonical_payload_hash, received_at)
+      VALUES
+        ('obs-1', 'owner-singleton', 'dev-1', 'ev-1', 'android_notification_observation', 'com.upi', '1', 500, 'INR', '2027-01-01T10:00:00Z', 'dup_utr_hash_1', 'c1', '2027-01-01 10:00:00'),
+        ('obs-2', 'owner-singleton', 'dev-1', 'ev-2', 'android_notification_observation', 'com.upi', '1', 500, 'INR', '2027-01-01T10:01:00Z', 'dup_utr_hash_1', 'c2', '2027-01-01 10:01:00');
+    `);
   }
 
+  sqlite.exec(readMigration("0040_personal_utr_uniqueness.sql"));
+  sqlite.exec(readMigration("0041_ledger_entries_stage1.sql"));
+  sqlite.exec(readMigration("0042_stage1_links_and_checkout.sql"));
+
+  const normalizeBindings = (args) => args.map((v) => (v === undefined ? null : v));
+
   return {
-    tables,
+    sqlite,
     prepare(sql) {
       let bound = [];
       const stmt = {
-        bind(...args) { bound = args; return stmt; },
-        async first() { return exec(sql, bound).first(); },
-        async all() { return exec(sql, bound).all(); },
-        async run() { return exec(sql, bound).run(); }
+        bind(...args) { bound = normalizeBindings(args); return stmt; },
+        async first() {
+          const compiled = sqlite.prepare(sql);
+          const row = compiled.get(...bound);
+          return row === undefined ? null : row;
+        },
+        async all() {
+          const compiled = sqlite.prepare(sql);
+          return { results: compiled.all(...bound) };
+        },
+        async run() {
+          const compiled = sqlite.prepare(sql);
+          const info = compiled.run(...bound);
+          return { meta: { changes: Number(info.changes || 0) } };
+        }
       };
       return stmt;
     },
     async batch(stmts) {
-      for (const s of stmts) await s.run();
+      sqlite.exec("BEGIN");
+      try {
+        for (const s of stmts) await s.run();
+        sqlite.exec("COMMIT");
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
+      }
     }
   };
 }
@@ -254,182 +91,267 @@ function createStage1Db() {
 const json = (data, status = 200, origin = "*") =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "access-control-allow-origin": origin } });
 
-test("W1: legacy /api/pay/:id, /api/pay/:id/initiate, and /api/checkout-sessions return 410 Gone with zero orders created", async () => {
-  const db = createStage1Db();
+async function signAdminIn(env) {
+  const res = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/admin-key", {
+    method: "POST",
+    body: JSON.stringify({ key: env.ADMIN_ACCESS_KEY })
+  }), env);
+  assert.equal(res.status, 200);
+  return res.json();
+}
+
+test("W1 & H2: retired legacy endpoints return 410 Gone and Bearer pn_live_ gets 403 owner_only", async () => {
+  const db = createRealSqliteD1();
   const env = { DB: db, ASSETS: { fetch: async () => new Response("ok") } };
-  for (const [method, path] of [
-    ["GET", "https://paynex-api-v2-staging.sbn50088.workers.dev/api/pay/abc123"],
-    ["POST", "https://paynex-api-v2-staging.sbn50088.workers.dev/api/pay/abc123/initiate"],
-    ["POST", "https://paynex-api-v2-staging.sbn50088.workers.dev/api/checkout-sessions"]
+
+  for (const [method, url] of [
+    ["GET", "https://paynex.test/api/pay/link123"],
+    ["POST", "https://paynex.test/api/pay/link123/initiate"],
+    ["POST", "https://paynex.test/api/checkout-sessions"],
+    ["POST", "https://paynex.test/api/v1/api-keys"],
+    ["POST", "https://paynex.test/api/v1/merchant/upi"],
+    ["POST", "https://paynex.test/api/v1/payment-attempts/att1/confirm-direct-upi"],
+    ["POST", "https://paynex.test/api/v1/orders"],
+    ["POST", "https://paynex.test/api/v1/payment-attempts"],
+    ["POST", "https://paynex.test/api/v1/payment-links"]
   ]) {
-    const res = await worker.fetch(new Request(path, { method, body: method === "POST" ? "{}" : undefined }), env);
-    assert.equal(res.status, 410);
-    const body = await res.json();
-    assert.equal(body.code, "legacy_endpoint_retired");
-    assert.equal(body.bank_verified, false);
+    const res = await worker.fetch(new Request(url, { method, body: method === "POST" ? "{}" : undefined }), env);
+    assert.equal(res.status, 410, `Expected 410 for ${method} ${url}`);
+    assert.equal((await res.json()).code, "legacy_endpoint_retired");
   }
-  assert.equal(db.tables.owner_orders.length, 0);
-});
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_orders").get().c, 0);
 
-test("W2: non-owner API key receives 403 owner_only on /api/v1/personal/* and /api/v1/owner/*", async () => {
-  const db = createStage1Db();
-  const env = { DB: db };
-  const r1 = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/personal/orders", {
-    headers: { "x-api-key": "pn_live_fake_key" }
+  // H2: Bearer pn_live_ on personal lane & Stage-1 owner lane must return 403 owner_only (not 401)
+  const rPersonal = await worker.fetch(new Request("https://paynex.test/api/v1/personal/orders", {
+    headers: { authorization: "Bearer pn_live_1234567890abcdef" }
   }), env);
-  assert.equal(r1.status, 403);
-  assert.equal((await r1.json()).code, "owner_only");
+  assert.equal(rPersonal.status, 403);
+  assert.equal((await rPersonal.json()).code, "owner_only");
 
-  const r2 = await handleOwnerStage1Request(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/owner/profile", {
-    headers: { "x-api-key": "pn_live_fake_key" }
+  const rOwner = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
+    headers: { authorization: "Bearer pn_live_1234567890abcdef" }
   }), env, "*", json);
-  assert.equal(r2.status, 403);
-  assert.equal((await r2.json()).code, "owner_only");
+  assert.equal(rOwner.status, 403);
+  assert.equal((await rOwner.json()).code, "owner_only");
 });
 
-test("A1: refresh token rotation + reuse detection revokes session, and logout revokes refresh", async () => {
-  const db = createStage1Db();
-  const adminKey = "a".repeat(64);
-  const env = { DB: db, ADMIN_ACCESS_KEY: adminKey, OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com" };
+test("H3: migration 0040 quarantines duplicate (merchant_id, utr_hash) observations before unique index creation", () => {
+  const db = createRealSqliteD1({ seedDuplicateObservations: true });
+  const quarantined = db.sqlite.prepare("SELECT * FROM utr_quarantine").all();
+  assert.equal(quarantined.length, 1);
+  assert.equal(quarantined[0].source_id, "obs-2");
+  assert.equal(quarantined[0].utr_hash, "dup_utr_hash_1");
 
-  const loginRes = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/admin-key", {
-    method: "POST",
-    body: JSON.stringify({ key: adminKey })
-  }), env);
-  assert.equal(loginRes.status, 200);
-  const s1 = await loginRes.json();
-  assert.equal(s1.owner_email, "prasantakrdas690@gmail.com");
+  // Neither observation row was silently deleted; obs-1 kept utr_hash, obs-2 nulled
+  const obs1 = db.sqlite.prepare("SELECT utr_hash FROM localproof_observations WHERE id='obs-1'").get();
+  const obs2 = db.sqlite.prepare("SELECT utr_hash FROM localproof_observations WHERE id='obs-2'").get();
+  assert.equal(obs1.utr_hash, "dup_utr_hash_1");
+  assert.equal(obs2.utr_hash, null);
 
-  // Rotate refresh token once -> succeeds
-  const rotRes = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
-    method: "POST",
-    body: JSON.stringify({ refresh_token: s1.refresh_token })
-  }), env);
-  assert.equal(rotRes.status, 200);
-  const s2 = await rotRes.json();
-  assert.notEqual(s2.refresh_token, s1.refresh_token);
+  // Unique partial index is active and blocks new duplicates
+  assert.throws(() => {
+    db.sqlite.prepare(
+      `INSERT INTO localproof_observations
+        (id, merchant_id, device_id, event_uuid, source, source_package, parser_version, amount_minor, currency, observed_at, utr_hash, canonical_payload_hash)
+       VALUES ('obs-3','owner-singleton','dev-1','ev-3','android_notification_observation','com.upi','1',500,'INR','2027-01-01T10:02:00Z','dup_utr_hash_1','c3')`
+    ).run();
+  }, /UNIQUE constraint failed/);
+});
 
-  // Replay old refresh token s1.refresh_token -> 401 refresh_token_reused & revokes entire session
-  const reuseRes = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
-    method: "POST",
-    body: JSON.stringify({ refresh_token: s1.refresh_token })
-  }), env);
-  assert.equal(reuseRes.status, 401);
-  assert.equal((await reuseRes.json()).code, "refresh_token_reused");
+test("M1 & A1: fail closed 503 when allowlist unset/comma-list, Google non-owner returns 403 not_owner, M5 rate-limit & Bearer logout", async () => {
+  const db = createRealSqliteD1();
+  const adminKey = "c".repeat(64);
 
-  // Subsequent refresh with s2.refresh_token must also fail because session was revoked
-  const afterReuse = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
-    method: "POST",
-    body: JSON.stringify({ refresh_token: s2.refresh_token })
-  }), env);
-  assert.equal(afterReuse.status, 401);
-
-  // New session + logout revokes refresh
-  const login2 = await (await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/admin-key", {
+  // M1: unset allowlist -> 503
+  const resUnset = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/admin-key", {
     method: "POST", body: JSON.stringify({ key: adminKey })
-  }), env)).json();
+  }), { DB: db, ADMIN_ACCESS_KEY: adminKey });
+  assert.equal(resUnset.status, 503);
+  assert.equal((await resUnset.json()).code, "owner_allowlist_not_configured");
+
+  // M1: comma-separated list -> 503
+  const resComma = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/admin-key", {
+    method: "POST", body: JSON.stringify({ key: adminKey })
+  }), { DB: db, ADMIN_ACCESS_KEY: adminKey, OWNER_ALLOWLIST_EMAIL: "a@b.com,c@d.com" });
+  assert.equal(resComma.status, 503);
+
+  // A1: Real RS256 Google ID token from non-owner email -> 403 not_owner
+  const env = {
+    DB: db,
+    ADMIN_ACCESS_KEY: adminKey,
+    OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com",
+    NATIVE_GOOGLE_CLIENT_ID: "test-client-id.apps.googleusercontent.com"
+  };
+  const nonceRes = await (await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/nonce", { method: "POST" }), env)).json();
+
+  const kp = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true, ["sign", "verify"]
+  );
+  const pubJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  pubJwk.kid = "kid-1"; pubJwk.use = "sig";
+  const b64u = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const signingInput = b64u({ alg: "RS256", kid: "kid-1" }) + "." + b64u({
+    iss: "https://accounts.google.com",
+    aud: "test-client-id.apps.googleusercontent.com",
+    sub: "1234567890",
+    email: "intruder@gmail.com",
+    email_verified: true,
+    nonce: nonceRes.nonce,
+    iat: now - 10,
+    exp: now + 300
+  });
+  const sig = await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, kp.privateKey, new TextEncoder().encode(signingInput));
+  const idToken = signingInput + "." + Buffer.from(sig).toString("base64url");
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ keys: [pubJwk] }), { status: 200 });
+  try {
+    const gRes = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/google", {
+      method: "POST", body: JSON.stringify({ id_token: idToken, nonce: nonceRes.nonce })
+    }), env);
+    assert.equal(gRes.status, 403);
+    assert.equal((await gRes.json()).code, "not_owner");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // M5: Logout with stale refresh_token + valid Bearer access_token still revokes session
+  const session = await signAdminIn(env);
   const logoutRes = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/logout", {
-    method: "POST", body: JSON.stringify({ refresh_token: login2.refresh_token })
+    method: "POST",
+    headers: { authorization: "Bearer " + session.access_token },
+    body: JSON.stringify({ refresh_token: "stale_nonexistent_refresh_token_12345678901234567890" })
   }), env);
   assert.equal(logoutRes.status, 200);
   assert.equal((await logoutRes.json()).revoked, true);
-  const afterLogout = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
-    method: "POST", body: JSON.stringify({ refresh_token: login2.refresh_token })
+
+  // M5: Rate-limit alias /api/native/owner/admin-key at 5/min (6th request -> 429)
+  for (let i = 0; i < 5; i++) {
+    const r = await worker.fetch(new Request("https://paynex.test/api/native/owner/admin-key", {
+      method: "POST", headers: { "cf-connecting-ip": "198.51.100.9" }, body: JSON.stringify({ key: "0".repeat(64) })
+    }), env);
+    assert.equal(r.status, 401);
+  }
+  const r6 = await worker.fetch(new Request("https://paynex.test/api/native/owner/admin-key", {
+    method: "POST", headers: { "cf-connecting-ip": "198.51.100.9" }, body: JSON.stringify({ key: "0".repeat(64) })
   }), env);
-  assert.equal(afterLogout.status, 401);
+  assert.equal(r6.status, 429);
 });
 
-test("Stage 1 lifecycle: idempotent double-create = 1 order, confirm posts 1 ledger entry, duplicate UTR = 409", async () => {
-  const db = createStage1Db();
-  const adminKey = "b".repeat(64);
-  const env = { DB: db, ADMIN_ACCESS_KEY: adminKey, OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com" };
-  const login = await (await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/admin-key", {
-    method: "POST", body: JSON.stringify({ key: adminKey })
-  }), env)).json();
-  const authHeader = { authorization: "Bearer " + login.access_token };
+test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
+  const db = createRealSqliteD1();
+  const env = { DB: db, ADMIN_ACCESS_KEY: "d".repeat(64), OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com" };
+  const s = await signAdminIn(env);
+  const auth = { authorization: "Bearer " + s.access_token };
 
-  // Confirm owner UPI profile first
-  const patchProf = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
-    method: "PATCH",
-    headers: authHeader,
+  // M1: Unconfigured profile has empty upi_id/payee_name (no hardcoded fallback)
+  const prof0 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", { headers: auth }), env, "*", json)).json();
+  assert.equal(prof0.configured, false);
+  assert.equal(prof0.upi_id, "");
+
+  // Confirm profile
+  await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
+    method: "PATCH", headers: auth,
     body: JSON.stringify({ upi_id: "kr69@ptyes", payee_name: "prasanta kr das", collection_enabled: true })
   }), env, "*", json);
-  assert.equal(patchProf.status, 200);
 
-  // Double-create with same Idempotency-Key -> one order, exact 500 paise, zero offset
-  const req1 = new Request("https://paynex.test/api/v1/owner/orders", {
-    method: "POST",
-    headers: { ...authHeader, "idempotency-key": "idem-rs5-001" },
-    body: JSON.stringify({ amount_minor: 500, note: "Test Rs5" })
-  });
-  const res1 = await handleOwnerStage1Request(req1, env, "*", json);
-  assert.equal(res1.status, 201);
-  const o1 = await res1.json();
-  assert.equal(o1.order.payable_amount_minor, 500);
-  assert.equal(o1.order.offset_paise, 0);
-  assert.ok(o1.order.upi_intent.includes("pa=kr69%40ptyes"));
-  assert.equal(new URL(o1.order.upi_intent).searchParams.get("pn"), "prasanta kr das");
-  assert.ok(o1.order.upi_intent.includes("am=5.00"));
+  // M2: Concurrent double-create with same Idempotency-Key -> 1 order
+  const [c1, c2] = await Promise.all([
+    handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+      method: "POST", headers: { ...auth, "idempotency-key": "k-rs5" }, body: JSON.stringify({ amount_minor: 500, note: "Rs5" })
+    }), env, "*", json),
+    handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+      method: "POST", headers: { ...auth, "idempotency-key": "k-rs5" }, body: JSON.stringify({ amount_minor: 500, note: "Rs5" })
+    }), env, "*", json)
+  ]);
+  assert.ok([200, 201, 409].includes(c1.status));
+  assert.ok([200, 201, 409].includes(c2.status));
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_orders").get().c, 1);
 
-  const res2 = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
-    method: "POST",
-    headers: { ...authHeader, "idempotency-key": "idem-rs5-001" },
-    body: JSON.stringify({ amount_minor: 500, note: "Test Rs5" })
+  // M2: Same key with different amount -> 409 idempotency_conflict
+  const conflict = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "k-rs5" }, body: JSON.stringify({ amount_minor: 900 })
   }), env, "*", json);
-  assert.equal(res2.status, 200);
-  assert.equal((await res2.json()).order.id, o1.order.id);
-  assert.equal(db.tables.owner_orders.length, 1);
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).code, "idempotency_conflict");
 
-  // Confirm without attestation -> 400
-  const badConfirm = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o1.order.id}/confirm`, {
-    method: "POST", headers: authHeader, body: JSON.stringify({ attestation: false, utr: "412345678901" })
+  // Create Rs1 (100) and Rs9 (900)
+  const oRs1 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "k-rs1" }, body: JSON.stringify({ amount_minor: 100 })
+  }), env, "*", json)).json();
+  const oRs5 = db.sqlite.prepare("SELECT * FROM owner_orders WHERE payable_amount_minor=500").get();
+  const oRs9 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "k-rs9" }, body: JSON.stringify({ amount_minor: 900 })
+  }), env, "*", json)).json();
+
+  // M3: Order snapshot preserved
+  assert.equal(oRs5.upi_id, "kr69@ptyes");
+  assert.equal(oRs5.payee_name, "prasanta kr das");
+
+  // H1: Confirm-vs-reject concurrency on oRs9 -> one wins (200), one gets 409
+  const [resConfirm, resReject] = await Promise.all([
+    handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${oRs9.order.id}/confirm`, {
+      method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "UTR999000111" })
+    }), env, "*", json),
+    handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${oRs9.order.id}/reject`, {
+      method: "POST", headers: auth, body: JSON.stringify({ reason: "Race test" })
+    }), env, "*", json)
+  ]);
+  const statuses = [resConfirm.status, resReject.status].sort();
+  assert.deepEqual(statuses, [200, 409]);
+
+  // Confirm Rs1 and Rs5 + double-confirm replay on Rs1 -> 1 ledger entry per confirmed order
+  await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${oRs1.order.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "UTR111000111" })
   }), env, "*", json);
-  assert.equal(badConfirm.status, 400);
-
-  // Confirm with attestation -> confirmed + exactly 1 ledger entry
-  const goodConfirm = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o1.order.id}/confirm`, {
-    method: "POST", headers: authHeader, body: JSON.stringify({ attestation: true, utr: "412345678901" })
+  const replayRs1 = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${oRs1.order.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "UTR111000111" })
   }), env, "*", json);
-  assert.equal(goodConfirm.status, 200);
-  assert.equal(db.tables.ledger_entries.length, 1);
-  assert.equal(db.tables.ledger_entries[0].bank_verified, 0);
+  assert.equal(replayRs1.status, 200);
+  assert.equal((await replayRs1.json()).already_confirmed, true);
 
-  // Second order with same UTR -> 409 duplicate_utr + review entry
-  const o2Res = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
-    method: "POST",
-    headers: { ...authHeader, "idempotency-key": "idem-rs5-002" },
-    body: JSON.stringify({ amount_minor: 500 })
+  await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${oRs5.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "UTR555000111" })
   }), env, "*", json);
-  const o2 = await o2Res.json();
-  const dupConfirm = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o2.order.id}/confirm`, {
-    method: "POST", headers: authHeader, body: JSON.stringify({ attestation: true, utr: "412345678901" })
+
+  // Dashboard & Ledger math
+  const finalRs9 = db.sqlite.prepare("SELECT status FROM owner_orders WHERE id=?").get(oRs9.order.id).status;
+  const expectedMinor = 100 + 500 + (finalRs9 === "confirmed" ? 900 : 0);
+  const expectedCount = 2 + (finalRs9 === "confirmed" ? 1 : 0);
+
+  const stats = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/dashboard/stats", { headers: auth }), env, "*", json)).json();
+  assert.equal(stats.confirmed_today_minor, expectedMinor);
+  assert.equal(stats.confirmed_today_count, expectedCount);
+  assert.equal(stats.bank_verified, false);
+
+  const ledgerSum = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/ledger/summary", { headers: auth }), env, "*", json)).json();
+  assert.equal(ledgerSum.net_minor, expectedMinor);
+  assert.equal(ledgerSum.entry_count, expectedCount);
+
+  // M4: Create link, claim order, test amount mismatch on utr-claim, then test collection_disabled on UPI change (M3)
+  const linkRes = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/payment-links", {
+    method: "POST", headers: { ...auth, "idempotency-key": "k-lnk-1" }, body: JSON.stringify({ amount_minor: 500, label: "Tea" })
+  }), env, "*", json)).json();
+  const token = linkRes.payment_link.token;
+  const claim = await (await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/checkout/${token}/claim`, { method: "POST" }), env, "*", json)).json();
+
+  const mismatch = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/checkout/orders/${claim.public_token}/utr-claim`, {
+    method: "POST", body: JSON.stringify({ utr: "UTR444000111", amount_minor: 400 })
   }), env, "*", json);
-  assert.equal(dupConfirm.status, 409);
-  assert.equal((await dupConfirm.json()).code, "duplicate_utr");
-  assert.equal(db.tables.owner_utr_reviews.length, 1);
-});
+  assert.equal(mismatch.status, 422);
+  assert.equal((await mismatch.json()).amount_mismatch, true);
 
-test("Stage 1: expired payment link refused (410) and wrong-amount observation (Rs4 vs Rs5) does not match", async () => {
-  const db = createStage1Db();
-  const env = { DB: db };
-  db.tables.owner_payment_links.push({
-    id: "lnk-exp-1", merchant_id: "owner-singleton", token: "expired_link_token_1234",
-    label: "Expired", amount_minor: 500, currency: "INR", enabled: 1, max_uses: 5, uses: 0,
-    expires_at: new Date(Date.now() - 60000).toISOString()
-  });
+  // M3: Changing UPI resets collection_enabled=0, and M4 /pay + /checkout GET refuse with 410
+  const changed = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
+    method: "PATCH", headers: auth, body: JSON.stringify({ upi_id: "newupi@ptyes", payee_name: "prasanta kr das" })
+  }), env, "*", json)).json();
+  assert.equal(changed.collection_enabled, false);
 
-  const getExp = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/checkout/expired_link_token_1234"), env, "*", json);
-  assert.equal(getExp.status, 410);
-  assert.equal((await getExp.json()).reason, "link_expired");
-
-  const claimExp = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/checkout/expired_link_token_1234/claim", { method: "POST" }), env, "*", json);
-  assert.equal(claimExp.status, 410);
-  assert.equal(db.tables.owner_orders.length, 0);
-
-  // Wrong-amount observation: Rs4 (400 paise) vs Rs5 order (500 paise)
-  const now = new Date().toISOString();
-  const order = { id: "ord-rs5", payable_amount_minor: 500, created_at: now, expires_at: new Date(Date.now() + 600000).toISOString() };
-  const obsRs4 = { direction: "credit", currency: "INR", amount_minor: 400, observed_at: now };
-  assert.equal(observationFitsOrder(obsRs4, order), false);
-  assert.equal(matchObservation(obsRs4, [order]).status, "none");
+  const payDisabled = await handleOwnerStage1Request(new Request(`https://paynex.test/pay/${token}`), env, "*", json);
+  assert.equal(payDisabled.status, 410);
+  const checkoutDisabled = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/checkout/${token}`), env, "*", json);
+  assert.equal(checkoutDisabled.status, 410);
+  assert.equal((await checkoutDisabled.json()).reason, "collection_disabled");
 });

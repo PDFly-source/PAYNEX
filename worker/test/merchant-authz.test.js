@@ -122,9 +122,9 @@ test("a full key can read the payment link list without writing", async () => {
   assert.deepEqual(mutating, []);
 });
 
-test("a limited key cannot create a payment link", async () => {
+test("H2: POST /api/v1/payment-links is retired with 410 and zero writes", async () => {
   const { response, env } = await call("/api/v1/payment-links", { method: "POST", key: LIMITED_KEY, env: fakeEnv({ limitedKeyRegistered: true }) });
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 410);
   assert.equal(env.writes.length, 0);
 });
 

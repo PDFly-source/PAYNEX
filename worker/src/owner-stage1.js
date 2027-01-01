@@ -1,9 +1,6 @@
 import { buildUpiIntent } from "./providers/upi-intent.js";
-import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
+import { verifyNativeOwnerAccess, sha256Hex, getOwnerAllowlistEmail } from "./native-owner-auth.js";
 
-const DEFAULT_UPI_ID = "kr69@ptyes";
-const DEFAULT_PAYEE_NAME = "prasanta kr das";
-const DEFAULT_OWNER_EMAIL = "prasantakrdas690@gmail.com";
 const OWNER_MERCHANT_ID = "owner-singleton";
 const UPI_RE = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/;
 const UTR_RE = /^[A-Za-z0-9]{8,30}$/;
@@ -31,13 +28,16 @@ function maskUtr(utr) {
 }
 
 async function requireOwnerSession(request, env, json, origin) {
-  // Never accept x-api-key or pn_live_ keys as owner principal.
+  const authz = String(request.headers.get("authorization") || "");
+  // H2: Merchant API keys (x-api-key or Bearer pn_...) on owner/personal lanes must receive 403 owner_only.
+  if (request.headers.get("x-api-key") || /^Bearer pn_/i.test(authz)) {
+    return {
+      ok: false,
+      response: json({ error: "Owner session required; API keys cannot access owner endpoints", code: "owner_only" }, 403, origin)
+    };
+  }
   const session = await verifyNativeOwnerAccess(request, env);
   if (!session) {
-    // Distinguish an explicit non-owner API key / bearer from completely missing auth
-    if (request.headers.get("x-api-key")) {
-      return { ok: false, response: json({ error: "Owner session required; API keys cannot access owner endpoints", code: "owner_only" }, 403, origin) };
-    }
     return { ok: false, response: json({ error: "Owner authentication required", code: "unauthenticated" }, 401, origin) };
   }
   return { ok: true, session };
@@ -51,14 +51,37 @@ function requireIdempotencyKey(request, json, origin) {
   return { ok: true, key };
 }
 
-async function getOrDefaultsProfile(env) {
+async function reserveIdempotency(env, scope, key, requestHash) {
+  const keyHash = await sha256Hex(key);
+  const res = await env.DB.prepare(
+    "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json) VALUES (?,?,?,'pending','')"
+  ).bind(scope, keyHash, requestHash).run();
+
+  if (Number(res.meta?.changes || 0) === 1) {
+    return { reserved: true, keyHash };
+  }
+
+  const existing = await env.DB.prepare(
+    "SELECT request_hash,response_json FROM owner_idempotency_keys WHERE scope=? AND key_hash=? LIMIT 1"
+  ).bind(scope, keyHash).first();
+  if (!existing) return { reserved: false, status: 409, body: { error: "Idempotency conflict", code: "idempotency_conflict" } };
+  if (existing.request_hash !== requestHash) {
+    return { reserved: false, status: 409, body: { error: "Idempotency-Key reused with different request parameters", code: "idempotency_conflict" } };
+  }
+  if (!existing.response_json) {
+    return { reserved: false, status: 409, body: { error: "Request with this Idempotency-Key is already in progress", code: "idempotency_in_progress" } };
+  }
+  return { reserved: false, status: 200, body: { ...JSON.parse(existing.response_json), idempotent_replay: true } };
+}
+
+async function getProfile(env, ownerEmailFallback = "") {
   const row = await env.DB.prepare("SELECT * FROM owner_profile WHERE id='owner' LIMIT 1").first().catch(() => null);
   if (!row) {
     return {
       configured: false,
-      owner_email: String(env.OWNER_ALLOWLIST_EMAIL || env.ADMIN_EMAIL || DEFAULT_OWNER_EMAIL).split(",")[0].trim().toLowerCase(),
-      upi_id: DEFAULT_UPI_ID,
-      payee_name: DEFAULT_PAYEE_NAME,
+      owner_email: getOwnerAllowlistEmail(env) || ownerEmailFallback,
+      upi_id: "",
+      payee_name: "",
       collection_enabled: false,
       confirmed_at: null,
       daily_cap_minor: 200000,
@@ -92,7 +115,7 @@ async function expireStaleOrders(env, merchantId) {
 }
 
 async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null, customerRef = null, expiryMinutes = 30 }) {
-  if (!profile.collection_enabled) {
+  if (!profile.configured || !profile.collection_enabled || !profile.upi_id || !profile.payee_name) {
     return { ok: false, status: 409, body: { error: "Confirm your UPI setup before creating collection orders", code: "collection_not_confirmed" } };
   }
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > profile.max_order_minor) {
@@ -107,6 +130,21 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   ).bind(merchantId).first();
   if (Number(openCountRow?.cnt || 0) >= profile.max_open_orders) {
     return { ok: false, status: 429, body: { error: "Too many open orders", code: "too_many_open_orders" } };
+  }
+
+  // M3: Enforce daily & monthly caps across confirmed + open orders.
+  const dailyRow = await env.DB.prepare(
+    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND date(created_at)=date('now')"
+  ).bind(merchantId).first();
+  if (Number(dailyRow?.minor || 0) + amountMinor > profile.daily_cap_minor) {
+    return { ok: false, status: 429, body: { error: "Daily collection cap reached", code: "daily_cap_reached" } };
+  }
+
+  const monthlyRow = await env.DB.prepare(
+    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND strftime('%Y-%m',created_at)=strftime('%Y-%m','now')"
+  ).bind(merchantId).first();
+  if (Number(monthlyRow?.minor || 0) + amountMinor > profile.monthly_cap_minor) {
+    return { ok: false, status: 429, body: { error: "Monthly collection cap reached", code: "monthly_cap_reached" } };
   }
 
   const ref = orderReference();
@@ -125,11 +163,12 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   }
 
   const id = crypto.randomUUID();
+  // M3: Snapshot upi_id & payee_name onto each order row.
   await env.DB.prepare(
     `INSERT INTO owner_orders
-       (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at)
-     VALUES (?,?,?, ?,0,?, 'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'))`
-  ).bind(id, merchantId, ref, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
+       (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at)
+     VALUES (?,?,?,?,?,?,0,?,'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'))`
+  ).bind(id, merchantId, ref, profile.upi_id, profile.payee_name, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
 
   const row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
   return {
@@ -145,8 +184,8 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
         currency: "INR",
         note: row.note,
         status: row.status,
-        upi_id: profile.upi_id,
-        payee_name: profile.payee_name,
+        upi_id: row.upi_id || profile.upi_id,
+        payee_name: row.payee_name || profile.payee_name,
         upi_intent: intent,
         qr_payload: intent,
         bank_verified: false,
@@ -268,13 +307,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
   if (pageMatch && request.method === "GET") {
     const token = pageMatch[1];
     const link = await env.DB.prepare("SELECT * FROM owner_payment_links WHERE token=? LIMIT 1").bind(token).first();
-    if (!link || !Number(link.enabled) || Number(link.uses) >= Number(link.max_uses) || (link.expires_at && Date.parse(link.expires_at) <= Date.now())) {
+    const profile = await getProfile(env);
+    // M4: Refuse /pay/:token when collection is disabled or profile unconfirmed.
+    if (!profile.collection_enabled || !link || !Number(link.enabled) || Number(link.uses) >= Number(link.max_uses) || (link.expires_at && Date.parse(link.expires_at) <= Date.now())) {
       return new Response("<html><body style='background:#04101E;color:#fff;font-family:sans-serif;padding:40px'><h2>Payment link unavailable or expired</h2></body></html>", {
         status: 410,
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
       });
     }
-    const profile = await getOrDefaultsProfile(env);
     return new Response(renderStage1LinkPage(origin, token, link, profile), {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
@@ -285,12 +325,15 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
   if (path.startsWith("/api/v1/checkout/")) {
     const getLink = path.match(/^\/api\/v1\/checkout\/([A-Za-z0-9_-]{12,80})$/);
     if (getLink && request.method === "GET") {
+      const profile = await getProfile(env);
+      if (!profile.collection_enabled) {
+        return json({ available: false, reason: "collection_disabled", bank_verified: false }, 410, origin);
+      }
       const link = await env.DB.prepare("SELECT * FROM owner_payment_links WHERE token=? LIMIT 1").bind(getLink[1]).first();
       if (!link) return json({ available: false, reason: "not_found", bank_verified: false }, 404, origin);
       if (!Number(link.enabled)) return json({ available: false, reason: "link_disabled", bank_verified: false }, 410, origin);
       if (link.expires_at && Date.parse(link.expires_at) <= Date.now()) return json({ available: false, reason: "link_expired", bank_verified: false }, 410, origin);
       if (Number(link.uses) >= Number(link.max_uses)) return json({ available: false, reason: "link_exhausted", bank_verified: false }, 410, origin);
-      const profile = await getOrDefaultsProfile(env);
       return json({
         available: true,
         label: link.label || null,
@@ -307,6 +350,10 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
     const claimLink = path.match(/^\/api\/v1\/checkout\/([A-Za-z0-9_-]{12,80})\/claim$/);
     if (claimLink && request.method === "POST") {
+      const profile = await getProfile(env);
+      if (!profile.collection_enabled) {
+        return json({ error: "Collection is currently disabled", code: "collection_disabled", bank_verified: false }, 410, origin);
+      }
       const link = await env.DB.prepare("SELECT * FROM owner_payment_links WHERE token=? LIMIT 1").bind(claimLink[1]).first();
       if (!link) return json({ error: "Payment link not found", code: "not_found" }, 404, origin);
       if (!Number(link.enabled)) return json({ error: "Payment link disabled", code: "link_disabled" }, 410, origin);
@@ -321,7 +368,6 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         return json({ error: "Payment link unavailable", code: "link_unavailable" }, 410, origin);
       }
 
-      const profile = await getOrDefaultsProfile(env);
       const created = await createTrackedOwnerOrder(env, profile, {
         amountMinor: Number(link.amount_minor),
         note: link.note || link.label || null
@@ -373,12 +419,38 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     if (utrRoute && request.method === "POST") {
       const mapping = await env.DB.prepare("SELECT order_id,merchant_id FROM owner_public_orders WHERE public_token=?").bind(utrRoute[1]).first();
       if (!mapping) return json({ error: "Order not found", code: "not_found" }, 404, origin);
+      await expireStaleOrders(env, mapping.merchant_id);
+      const order = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=? AND merchant_id=?").bind(mapping.order_id, mapping.merchant_id).first();
+      if (!order) return json({ error: "Order not found", code: "not_found" }, 404, origin);
+      if (order.status === "expired" || (order.expires_at && Date.parse(order.expires_at) <= Date.now())) {
+        return json({ error: "Order has expired; UTR claim refused", code: "order_expired", bank_verified: false }, 410, origin);
+      }
+      if (!["pending", "observed_paid"].includes(order.status)) {
+        return json({ error: "Order cannot accept UTR in status " + order.status, code: "invalid_state", bank_verified: false }, 409, origin);
+      }
+
       const body = await request.json().catch(() => ({}));
       const utr = text(body?.utr, 30);
       if (!UTR_RE.test(utr)) return json({ error: "Valid UTR reference is required", code: "invalid_utr" }, 400, origin);
       const utrHash = await sha256Hex(utr.toUpperCase());
 
-      // W3: Check duplicate UTR across confirmed orders & observations
+      // M4: Accept optional paid amount_minor; if mismatched, flag and do NOT match.
+      if (body?.amount_minor !== undefined && body?.amount_minor !== null) {
+        const paidMinor = Number(body.amount_minor);
+        if (!Number.isSafeInteger(paidMinor) || paidMinor !== Number(order.payable_amount_minor)) {
+          await env.DB.prepare(
+            "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'amount_mismatch',?)"
+          ).bind(crypto.randomUUID(), mapping.merchant_id, mapping.order_id, utrHash, JSON.stringify({ expected_minor: Number(order.payable_amount_minor), claimed_minor: body.amount_minor, utr_masked: maskUtr(utr) })).run();
+          return json({
+            recorded: false,
+            amount_mismatch: true,
+            error: "Claimed paid amount does not match order amount",
+            code: "amount_mismatch",
+            bank_verified: false
+          }, 422, origin);
+        }
+      }
+
       const dupOrder = await env.DB.prepare(
         "SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND id<>? AND status='confirmed' LIMIT 1"
       ).bind(mapping.merchant_id, utrHash, mapping.order_id).first();
@@ -397,7 +469,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       ).bind(utrHash, maskUtr(utr), mapping.order_id).run();
       return json({
         recorded: true,
-        status: "pending",
+        status: order.status,
         utr_masked: maskUtr(utr),
         bank_verified: false,
         note: "UTR recorded. Payment remains pending until confirmed by owner."
@@ -416,17 +488,23 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
   // Profile GET / PATCH
   if (path === "/api/v1/owner/profile" && request.method === "GET") {
-    return json(await getOrDefaultsProfile(env), 200, origin);
+    return json(await getProfile(env, session.email), 200, origin);
   }
   if (path === "/api/v1/owner/profile" && request.method === "PATCH") {
     const body = await request.json().catch(() => ({}));
-    const current = await getOrDefaultsProfile(env);
+    const current = await getProfile(env, session.email);
     const upiId = body.upi_id !== undefined ? text(body.upi_id, 128) : current.upi_id;
     const payeeName = body.payee_name !== undefined ? text(body.payee_name, 100) : current.payee_name;
     if (!UPI_RE.test(upiId)) return json({ error: "Invalid UPI ID", code: "invalid_upi_id" }, 400, origin);
     if (!payeeName) return json({ error: "Payee name is required", code: "invalid_payee_name" }, 400, origin);
-    const enabled = body.collection_enabled !== undefined ? Boolean(body.collection_enabled) : current.collection_enabled;
-    const confirmedAt = enabled ? (current.confirmed_at || new Date().toISOString()) : current.confirmed_at;
+
+    // M3: If UPI ID or payee name changed on an already-configured profile, reset collection_enabled=0 until re-confirmed.
+    const identityChanged = current.configured && (upiId !== current.upi_id || payeeName !== current.payee_name);
+    const enabled = identityChanged
+      ? false
+      : (body.collection_enabled !== undefined ? Boolean(body.collection_enabled) : current.collection_enabled);
+    const confirmedAt = identityChanged ? null : (enabled ? (current.confirmed_at || new Date().toISOString()) : current.confirmed_at);
+
     await env.DB.prepare(
       `INSERT INTO owner_profile (id,merchant_id,owner_email,upi_id,payee_name,collection_enabled,confirmed_at,daily_cap_minor,monthly_cap_minor,max_order_minor,max_open_orders,bank_verified)
        VALUES ('owner',?,?,?,?,?,?,?,?,?,?,0)
@@ -434,42 +512,40 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
          upi_id=excluded.upi_id,
          payee_name=excluded.payee_name,
          collection_enabled=excluded.collection_enabled,
-         confirmed_at=COALESCE(owner_profile.confirmed_at, excluded.confirmed_at),
+         confirmed_at=excluded.confirmed_at,
          updated_at=datetime('now')`
     ).bind(
       OWNER_MERCHANT_ID, session.email, upiId, payeeName, enabled ? 1 : 0, confirmedAt,
       current.daily_cap_minor, current.monthly_cap_minor, current.max_order_minor, current.max_open_orders
     ).run();
-    return json(await getOrDefaultsProfile(env), 200, origin);
+    return json(await getProfile(env, session.email), 200, origin);
   }
 
-  const profile = await getOrDefaultsProfile(env);
+  const profile = await getProfile(env, session.email);
   const merchantId = profile.merchant_id || OWNER_MERCHANT_ID;
 
   // Orders create / list / get / cancel / confirm / reject
   if (path === "/api/v1/owner/orders" && request.method === "POST") {
     const idem = requireIdempotencyKey(request, json, origin);
     if (!idem.ok) return idem.response;
-    const keyHash = await sha256Hex(idem.key);
-    const existing = await env.DB.prepare(
-      "SELECT response_json FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? LIMIT 1"
-    ).bind(keyHash).first();
-    if (existing) {
-      return json({ ...JSON.parse(existing.response_json), idempotent_replay: true }, 200, origin);
-    }
-
     const body = await request.json().catch(() => ({}));
     const amountMinor = Number(body.amount_minor);
-    const created = await createTrackedOwnerOrder(env, profile, {
-      amountMinor,
-      note: body.note,
-      customerRef: body.customer_ref,
-      expiryMinutes: body.expiry_minutes
-    });
-    if (!created.ok) return json(created.body, created.status, origin);
+    const note = text(body.note, 200) || null;
+    const customerRef = text(body.customer_ref, 120) || null;
+    const expiryMinutes = body.expiry_minutes ?? 30;
+    const requestHash = await sha256Hex(JSON.stringify({ amountMinor, note, customerRef, expiryMinutes }));
+
+    const reservation = await reserveIdempotency(env, "owner_order_create", idem.key, requestHash);
+    if (!reservation.reserved) return json(reservation.body, reservation.status, origin);
+
+    const created = await createTrackedOwnerOrder(env, profile, { amountMinor, note, customerRef, expiryMinutes });
+    if (!created.ok) {
+      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? AND resource_id='pending'").bind(reservation.keyHash).run();
+      return json(created.body, created.status, origin);
+    }
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,resource_id,response_json) VALUES ('owner_order_create',?,?,?)"
-    ).bind(keyHash, created.body.order.id, JSON.stringify(created.body)).run();
+      "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_order_create' AND key_hash=?"
+    ).bind(created.body.order.id, JSON.stringify(created.body), reservation.keyHash).run();
     return json(created.body, 201, origin);
   }
 
@@ -493,11 +569,11 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
     if (!action && request.method === "GET") {
       let upiIntent = null;
-      if (order.status === "pending") {
+      if (order.status === "pending" && (order.upi_id || profile.upi_id)) {
         try {
           upiIntent = buildUpiIntent({
-            upiId: profile.upi_id,
-            payeeName: profile.payee_name,
+            upiId: order.upi_id || profile.upi_id,
+            payeeName: order.payee_name || profile.payee_name,
             amountMinor: Number(order.payable_amount_minor),
             currency: "INR",
             transactionId: order.reference,
@@ -508,24 +584,31 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       return json({ order: { ...order, upi_intent: upiIntent, bank_verified: false }, bank_verified: false }, 200, origin);
     }
 
+    // H1: Status-guarded cancel with meta.changes === 1 check.
     if (action === "cancel" && request.method === "POST") {
-      if (order.status !== "pending") return json({ error: "Only pending orders can be cancelled", code: "invalid_state" }, 409, origin);
-      await env.DB.prepare("UPDATE owner_orders SET status='cancelled', updated_at=datetime('now') WHERE id=? AND status='pending'").bind(orderId).run();
+      const res = await env.DB.prepare(
+        "UPDATE owner_orders SET status='cancelled', updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status='pending'"
+      ).bind(orderId, merchantId).run();
+      if (Number(res.meta?.changes || 0) !== 1) {
+        return json({ error: "Only pending orders can be cancelled", code: "invalid_state" }, 409, origin);
+      }
       return json({ ok: true, status: "cancelled", bank_verified: false }, 200, origin);
     }
 
+    // H1: Status-guarded reject with meta.changes === 1 check.
     if (action === "reject" && request.method === "POST") {
-      if (!["pending", "observed_paid"].includes(order.status)) {
-        return json({ error: "Order cannot be rejected in status " + order.status, code: "invalid_state" }, 409, origin);
-      }
       const body = await request.json().catch(() => ({}));
       const reason = text(body.reason || "Rejected by owner", 200);
-      await env.DB.prepare(
-        "UPDATE owner_orders SET status='rejected', rejected_at=datetime('now'), rejection_reason=?, updated_at=datetime('now') WHERE id=?"
-      ).bind(reason, orderId).run();
+      const res = await env.DB.prepare(
+        "UPDATE owner_orders SET status='rejected', rejected_at=datetime('now'), rejection_reason=?, updated_at=datetime('now') WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')"
+      ).bind(reason, orderId, merchantId).run();
+      if (Number(res.meta?.changes || 0) !== 1) {
+        return json({ error: "Order cannot be rejected in current state", code: "invalid_state" }, 409, origin);
+      }
       return json({ ok: true, status: "rejected", rejection_reason: reason, bank_verified: false }, 200, origin);
     }
 
+    // H1: Atomic confirm + conditional INSERT ... SELECT WHERE status='confirmed' (no ledger entry if raced by reject/cancel).
     if (action === "confirm" && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       if (body.attestation !== true) {
@@ -560,21 +643,27 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       }
 
       try {
-        await env.DB.batch([
-          env.DB.prepare(
-            `UPDATE owner_orders
-                SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
-              WHERE id=? AND status IN ('pending','observed_paid')`
-          ).bind(utrHash, utrMasked, session.email, orderId),
-          env.DB.prepare(
-            `INSERT OR IGNORE INTO ledger_entries
-               (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
-             VALUES (?,?,?,'owner_collection','credit',?,'INR',?,?,0,?)`
-          ).bind(crypto.randomUUID(), merchantId, orderId, Number(order.payable_amount_minor), utrHash, session.email, order.note || order.reference)
-        ]);
+        const updateRes = await env.DB.prepare(
+          `UPDATE owner_orders
+              SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
+            WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
+        ).bind(utrHash, utrMasked, session.email, orderId, merchantId).run();
+
+        if (Number(updateRes.meta?.changes || 0) !== 1) {
+          return json({ error: "Order status changed concurrently; cannot confirm", code: "invalid_state" }, 409, origin);
+        }
+
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO ledger_entries
+             (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
+           SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, ?, 0, COALESCE(note, reference)
+             FROM owner_orders
+            WHERE id=? AND merchant_id=? AND status='confirmed'`
+        ).bind(crypto.randomUUID(), session.email, orderId, merchantId).run();
       } catch {
         return json({ error: "Duplicate UTR conflict", code: "duplicate_utr" }, 409, origin);
       }
+
       return json({
         ok: true,
         status: "confirmed",
@@ -585,34 +674,35 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     }
   }
 
-  // Payment links
+  // Payment links (M2 reserve-first idempotency)
   if (path === "/api/v1/owner/payment-links" && request.method === "POST") {
     const idem = requireIdempotencyKey(request, json, origin);
     if (!idem.ok) return idem.response;
-    const keyHash = await sha256Hex(idem.key);
-    const existing = await env.DB.prepare(
-      "SELECT response_json FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? LIMIT 1"
-    ).bind(keyHash).first();
-    if (existing) {
-      return json({ ...JSON.parse(existing.response_json), idempotent_replay: true }, 200, origin);
-    }
-
     const body = await request.json().catch(() => ({}));
     const amountMinor = Number(body.amount_minor);
+    const label = text(body.label, 120) || null;
+    const note = text(body.note, 200) || null;
+    const maxUses = Math.max(1, Math.min(1000, Number(body.max_uses || 1)));
+    const expiryMinutes = body.expiry_minutes ?? null;
+    const requestHash = await sha256Hex(JSON.stringify({ amountMinor, label, note, maxUses, expiryMinutes }));
+
+    const reservation = await reserveIdempotency(env, "owner_link_create", idem.key, requestHash);
+    if (!reservation.reserved) return json(reservation.body, reservation.status, origin);
+
     if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > profile.max_order_minor) {
+      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? AND resource_id='pending'").bind(reservation.keyHash).run();
       return json({ error: "Invalid link amount", code: "invalid_amount" }, 400, origin);
     }
     const id = crypto.randomUUID();
     const token = newToken(18);
-    const maxUses = Math.max(1, Math.min(1000, Number(body.max_uses || 1)));
-    const expiresAt = body.expiry_minutes
-      ? new Date(Date.now() + Math.max(5, Math.min(43200, Number(body.expiry_minutes))) * 60000).toISOString()
+    const expiresAt = expiryMinutes
+      ? new Date(Date.now() + Math.max(5, Math.min(43200, Number(expiryMinutes))) * 60000).toISOString()
       : null;
 
     await env.DB.prepare(
       `INSERT INTO owner_payment_links (id,merchant_id,token,label,amount_minor,currency,note,enabled,max_uses,uses,expires_at)
        VALUES (?,?,?,?,?,'INR',?,1,?,0,?)`
-    ).bind(id, merchantId, token, text(body.label, 120) || null, amountMinor, text(body.note, 200) || null, maxUses, expiresAt).run();
+    ).bind(id, merchantId, token, label, amountMinor, note, maxUses, expiresAt).run();
 
     const payload = {
       payment_link: {
@@ -621,8 +711,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         url: "/pay/" + token,
         amount_minor: amountMinor,
         currency: "INR",
-        label: text(body.label, 120) || null,
-        note: text(body.note, 200) || null,
+        label,
+        note,
         enabled: true,
         max_uses: maxUses,
         uses: 0,
@@ -631,8 +721,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       bank_verified: false
     };
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,resource_id,response_json) VALUES ('owner_link_create',?,?,?)"
-    ).bind(keyHash, id, JSON.stringify(payload)).run();
+      "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_link_create' AND key_hash=?"
+    ).bind(id, JSON.stringify(payload), reservation.keyHash).run();
     return json(payload, 201, origin);
   }
 

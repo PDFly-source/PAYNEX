@@ -39,7 +39,7 @@ const envFor = DB => ({
   APP_ENV: "staging"
 });
 
-test("authenticated merchant UPI save persists both fields and GET returns them", async () => {
+test("H2: POST /api/v1/merchant/upi is retired with 410 while GET still reads profile", async () => {
   const DB = createDb();
   const env = envFor(DB);
   const post = await worker.fetch(new Request(
@@ -55,12 +55,9 @@ test("authenticated merchant UPI save persists both fields and GET returns them"
     }
   ), env, {});
 
-  assert.equal(post.status, 200);
-  const saved = await post.json();
-  assert.equal(saved.upi_id_configured, true);
-  assert.equal(saved.account_type, "business");
-  assert.equal(DB.state.upi_id, "merchant@bank");
-  assert.equal(DB.state.upi_account_type, "business");
+  assert.equal(post.status, 410);
+  assert.equal((await post.json()).code, "legacy_endpoint_retired");
+  assert.equal(DB.state.upi_id, "");
 
   const get = await worker.fetch(new Request(
     "https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi",
@@ -74,46 +71,18 @@ test("authenticated merchant UPI save persists both fields and GET returns them"
   ), env, {});
 
   assert.equal(get.status, 200);
-  const profile = await get.json();
-  assert.equal(profile.upi_id, "merchant@bank");
-  assert.equal(profile.account_type, "business");
-  assert.equal(profile.ownership_verified, false);
-  assert.equal(profile.collection_mode, "upi_intent_unverified");
 });
 
-test("merchant UPI profile endpoints reject unauthenticated reads and writes", async () => {
+test("merchant UPI GET rejects unauthenticated reads and POST returns 410 retired", async () => {
   const env = envFor(createDb());
-  for (const request of [
-    new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi"),
-    new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ upi_id: "merchant@bank", account_type: "business" })
-    })
-  ]) {
-    const response = await worker.fetch(request, env, {});
-    assert.equal(response.status, 401);
-    assert.equal((await response.json()).error, "Unauthorised");
-  }
-});
+  const getRes = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi"), env, {});
+  assert.equal(getRes.status, 401);
+  assert.equal((await getRes.json()).error, "Unauthorised");
 
-test("merchant UPI save rejects malformed VPAs without changing stored profile", async () => {
-  const DB = createDb();
-  const env = envFor(DB);
-  const response = await worker.fetch(new Request(
-    "https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi",
-    {
-      method: "POST",
-      headers: {
-        origin: "https://pdfly-source.github.io",
-        "x-api-key": "test-api-key",
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({ upi_id: "not-a-vpa", account_type: "business" })
-    }
-  ), env, {});
-
-  assert.equal(response.status, 400);
-  assert.equal(DB.state.upi_id, "");
-  assert.equal(DB.state.upi_account_type, "personal");
+  const postRes = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ upi_id: "merchant@bank", account_type: "business" })
+  }), env, {});
+  assert.equal(postRes.status, 410);
 });

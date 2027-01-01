@@ -1,10 +1,13 @@
--- Stage 1: Owner orders (exact amount, zero paise offset), UTR uniqueness & quarantine.
+-- Stage 1: Owner orders (exact amount, zero paise offset, UPI snapshot),
+-- pre-migration duplicate UTR quarantine scan, and UTR unique partial indexes.
 -- Additive only, idempotent. Never silently deletes duplicate UTR rows.
 
 CREATE TABLE IF NOT EXISTS owner_orders (
   id TEXT PRIMARY KEY,
   merchant_id TEXT NOT NULL,
   reference TEXT NOT NULL UNIQUE,
+  upi_id TEXT NOT NULL DEFAULT '',
+  payee_name TEXT NOT NULL DEFAULT '',
   base_amount_minor INTEGER NOT NULL CHECK(base_amount_minor > 0),
   offset_paise INTEGER NOT NULL DEFAULT 0 CHECK(offset_paise = 0),
   payable_amount_minor INTEGER NOT NULL CHECK(payable_amount_minor > 0 AND payable_amount_minor = base_amount_minor),
@@ -32,15 +35,6 @@ CREATE INDEX IF NOT EXISTS idx_owner_orders_merchant_status
 CREATE INDEX IF NOT EXISTS idx_owner_orders_expiry
   ON owner_orders(expires_at);
 
--- W3: Unique partial index on (merchant_id, utr_hash) for confirmed orders and observations.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_orders_merchant_utr_confirmed
-  ON owner_orders(merchant_id, utr_hash)
-  WHERE utr_hash IS NOT NULL AND status = 'confirmed';
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_localproof_observations_merchant_utr
-  ON localproof_observations(merchant_id, utr_hash)
-  WHERE utr_hash IS NOT NULL;
-
 -- Pre-migration duplicate scan quarantine & runtime duplicate-UTR review queue.
 CREATE TABLE IF NOT EXISTS utr_quarantine (
   id TEXT PRIMARY KEY,
@@ -66,3 +60,38 @@ CREATE TABLE IF NOT EXISTS owner_utr_reviews (
 
 CREATE INDEX IF NOT EXISTS idx_owner_utr_reviews_merchant
   ON owner_utr_reviews(merchant_id, status, created_at DESC);
+
+-- H3: Pre-migration scan of duplicate (merchant_id, utr_hash) observations into utr_quarantine
+-- BEFORE creating the unique partial index, keeping the earliest row and preserving the rest.
+INSERT OR IGNORE INTO utr_quarantine (id, source_table, source_id, merchant_id, utr_hash, reason, payload_json)
+SELECT
+  'q:obs:' || o.id,
+  'localproof_observations',
+  o.id,
+  o.merchant_id,
+  o.utr_hash,
+  'pre_migration_duplicate_utr',
+  json_object('device_id', o.device_id, 'amount_minor', o.amount_minor, 'observed_at', o.observed_at, 'received_at', o.received_at)
+FROM localproof_observations o
+WHERE o.utr_hash IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM localproof_observations k
+    WHERE k.merchant_id = o.merchant_id
+      AND k.utr_hash = o.utr_hash
+      AND (k.received_at < o.received_at OR (k.received_at = o.received_at AND k.id < o.id))
+  );
+
+UPDATE localproof_observations
+   SET utr_hash = NULL
+ WHERE id IN (
+   SELECT source_id FROM utr_quarantine WHERE source_table = 'localproof_observations' AND reason = 'pre_migration_duplicate_utr'
+ );
+
+-- W3: Unique partial index on (merchant_id, utr_hash) for confirmed orders and observations.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_orders_merchant_utr_confirmed
+  ON owner_orders(merchant_id, utr_hash)
+  WHERE utr_hash IS NOT NULL AND status = 'confirmed';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_localproof_observations_merchant_utr
+  ON localproof_observations(merchant_id, utr_hash)
+  WHERE utr_hash IS NOT NULL;

@@ -234,6 +234,22 @@ jobs:
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0038_premium_modules.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Stage 1 owner profile singleton schema (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0039_owner_profile_singleton.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Stage 1 personal UTR uniqueness schema (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0040_personal_utr_uniqueness.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Stage 1 ledger entries schema (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0041_ledger_entries_stage1.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Stage 1 links and checkout schema (idempotent)
+        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0042_stage1_links_and_checkout.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
@@ -258,6 +274,8 @@ jobs:
           grep -q '"native_owner_sessions"' /tmp/native_owner_sessions.json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('merchant_customers,merchant_discounts,support_tickets,support_messages,merchant_branding,merchant_integrations,upi_mandates,loyalty_accounts,loyalty_points_ledger') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_customers_merchant,idx_discounts_merchant,idx_tickets_merchant,idx_messages_ticket,idx_integrations_merchant,idx_loyalty_ledger_merchant') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('owner_profile','owner_idempotency_keys','native_owner_refresh_history','owner_orders','utr_quarantine','owner_utr_reviews','ledger_entries','owner_payment_links','owner_public_orders') ORDER BY name" --json
+          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_owner_orders_merchant_utr_confirmed','idx_localproof_observations_merchant_utr') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_google_nonces'" --json > /tmp/native_owner_google_nonces.json
           grep -q '"native_owner_google_nonces"' /tmp/native_owner_google_nonces.json
         env:

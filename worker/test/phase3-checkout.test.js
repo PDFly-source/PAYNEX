@@ -58,26 +58,16 @@ test("Phase 3 migration stores sessions, provider credentials and bounded unique
   assert.match(migration, /status TEXT NOT NULL DEFAULT 'pending_review'/);
 });
 
-test("unified checkout session API only creates pending direct-UPI transactions and SSE is capability-token protected", () => {
+test("W1: legacy /api/checkout-sessions is retired with 410 Gone and zero orders created", () => {
   assert.ok(worker.includes('url.pathname === "/api/checkout-sessions"'));
-  assert.ok(worker.includes("status,method,verification_source,provider_code,provider_order_id,base_amount_minor,unique_paise_offset_minor"));
-  assert.ok(worker.includes("const paymentMethod = paytmEnabled ? \"paytm_pg\" : \"upi_intent\""));
-  assert.ok(worker.includes("const verificationSource = paytmEnabled ? \"paytm_pg\" : \"unverified\""));
-  assert.ok(worker.includes("VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?)"));
-  assert.ok(worker.includes('url.pathname.match(/^\\/api\\/checkout-sessions'));
-  assert.ok(worker.includes('content-type":"text/event-stream'));
-  assert.ok(worker.includes('secretMatches(await sha256(token),session.token_hash)'));
-  assert.ok(worker.includes('TERMINAL_CHECKOUT_STATES.includes(row.status)'));
-  assert.ok(checkout.includes('new EventSource(url)'));
-  assert.ok(checkout.includes('api("/api/checkout-sessions"'));
+  assert.ok(worker.includes('code: "legacy_endpoint_retired"'));
+  assert.ok(worker.includes('410, origin'));
 });
 
-test("unique-paise amount is bounded, disclosed and never treated as payment evidence", () => {
-  assert.ok(worker.includes("chooseUniquePaiseOffset"));
-  assert.ok(worker.includes("unique_paise_offset_minor:offset"));
-  assert.ok(worker.includes("No unique-paise amount is currently available"));
-  assert.ok(worker.includes('provider_order_id,base_amount_minor,unique_paise_offset_minor'));
-  assert.ok(worker.includes("UPI intent is not payment confirmation"));
+test("Stage 1 owner orders use exact amount (zero paise offset) and never mark bank_verified", async () => {
+  const stage1 = await import("node:fs/promises").then(fs => fs.readFile(new URL("../src/owner-stage1.js", import.meta.url), "utf8"));
+  assert.ok(stage1.includes("offset_paise: 0"));
+  assert.ok(stage1.includes("bank_verified: false"));
 });
 
 test("BYOK credential onboarding encrypts credentials and leaves every connection pending review", () => {

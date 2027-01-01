@@ -21,12 +21,13 @@ import { handleCspReportRequest, pruneCspReports } from "./csp-reports.js";
 import { pruneRateLimits } from "./rate-limits.js";
 import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
 import { handleNativeOwnerAuthRequest, verifyNativeOwnerAccess } from "./native-owner-auth.js";
+import { handleOwnerStage1Request } from "./owner-stage1.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature,x-paynex-device",
     "access-control-max-age": "600",
     "vary": "Origin",
@@ -630,22 +631,50 @@ export default {
       const nativeAuthResponse = await handleNativeOwnerAuthRequest(request, env, origin);
       if (nativeAuthResponse) return nativeAuthResponse;
     }
+    if (url.pathname.startsWith("/api/v1/owner/") || url.pathname.startsWith("/api/v1/checkout/") || /^\/pay\/[A-Za-z0-9_-]{12,80}$/.test(url.pathname)) {
+      const stage1Response = await handleOwnerStage1Request(request, env, origin, json);
+      if (stage1Response) return stage1Response;
+    }
     const cspReportResponse = await handleCspReportRequest(request, env);
     if (cspReportResponse) return cspReportResponse;
     if (url.pathname.startsWith("/api/v1/personal/public/")) {
       const publicCheckoutResponse = await handlePublicCheckoutRequest(request, env, origin, json);
       if (publicCheckoutResponse) return publicCheckoutResponse;
     }
+    const authenticateOwnerOrReject = async (req, envArg) => {
+      const ownerSession = await verifyNativeOwnerAccess(req, envArg);
+      if (ownerSession) {
+        const prof = await envArg.DB.prepare("SELECT merchant_id FROM owner_profile WHERE id='owner' LIMIT 1").first().catch(() => null);
+        return prof?.merchant_id || "owner-singleton";
+      }
+      return null;
+    };
     if (url.pathname.startsWith("/api/v1/personal/sweep")) {
-      const sweepResponse = await handlePersonalSweepRequest(request, env, origin, authenticate, json);
+      const ownerSession = await verifyNativeOwnerAccess(request, env);
+      if (!ownerSession && request.headers.get("x-api-key")) {
+        return json({ error: "Personal collection lane is owner-only", code: "owner_only" }, 403, origin);
+      }
+      const sweepResponse = await handlePersonalSweepRequest(request, env, origin, authenticateOwnerOrReject, json);
       if (sweepResponse) return sweepResponse;
     }
     if (url.pathname.startsWith("/api/v1/personal/")) {
-      const personalResponse = await handlePersonalLaneRequest(request, env, origin, authenticate, json);
+      const ownerSession = await verifyNativeOwnerAccess(request, env);
+      if (!ownerSession && request.headers.get("x-api-key")) {
+        return json({ error: "Personal collection lane is owner-only", code: "owner_only" }, 403, origin);
+      }
+      const personalResponse = await handlePersonalLaneRequest(request, env, origin, authenticateOwnerOrReject, json);
       if (personalResponse) return personalResponse;
     }
     if (url.pathname.startsWith("/api/v1/localproof/")) {
-      const localProofResponse = await handleLocalProofRequest(request, env, origin, authenticate, json);
+      const authenticateLocalProof = async (req, envArg) => {
+        const ownerSession = await verifyNativeOwnerAccess(req, envArg);
+        if (ownerSession) {
+          const prof = await envArg.DB.prepare("SELECT merchant_id FROM owner_profile WHERE id='owner' LIMIT 1").first().catch(() => null);
+          return prof?.merchant_id || "owner-singleton";
+        }
+        return authenticate(req, envArg);
+      };
+      const localProofResponse = await handleLocalProofRequest(request, env, origin, authenticateLocalProof, json);
       if (localProofResponse) return localProofResponse;
     }
     if (url.pathname.startsWith("/api/admin/premium")) {
@@ -1460,201 +1489,14 @@ export default {
         if (!row) return json({error:"Transaction not found"},404,origin);
         return json({transaction_id:row.id,status:row.status,amount_minor:row.amount_minor,currency:row.currency,verified_at:row.verified_at,fulfillment_status:row.fulfillment_status || null,subscription_expires_at:row.subscription_expires_at || null},200,origin);
       }
-      if (request.method === "GET" && url.pathname.startsWith("/api/pay/")) {
-        const linkId = url.pathname.split("/").pop();
-        const row = await env.DB.prepare(
-          "SELECT p.id,p.title,p.description,p.amount_minor,p.currency,p.status,p.expires_at,m.business_name,m.upi_id,o.kind AS offer_kind,o.duration_days AS offer_duration_days FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id WHERE p.id=? AND p.status='active' AND m.status='active'"
-        ).bind(linkId).first();
-        if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
-        if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
-        return json({ payment_link: row, verification: "Payment remains pending until confirmed by an authorised provider." }, 200, origin);
+      if (request.method === "GET" && url.pathname.startsWith("/api/pay/") && !url.pathname.startsWith("/api/pay/status/")) {
+        return json({ error: "Legacy payment link endpoint retired; use Stage 1 personal collection orders", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
       }
       if (request.method === "POST" && url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate")) {
-        const linkId = url.pathname.split("/")[3];
-        const row = await env.DB.prepare(
-          "SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name,o.id AS offer_id,o.kind AS offer_kind FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id AND o.status='active' WHERE p.id=? AND p.status='active' AND m.status='active'"
-        ).bind(linkId).first();
-        if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
-        if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
-        const customerBody = await request.json().catch(() => ({}));
-        const customerRef = String(customerBody.customer_ref || "").trim().slice(0,120) || null;
-        const customerEmail = String(customerBody.customer_email || "").trim().slice(0,254) || null;
-        if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
-        const idempotencyKey = request.headers.get("idempotency-key");
-        if (idempotencyKey && (idempotencyKey.length > 200 || !/^[!-~]+$/.test(idempotencyKey))) {
-          return json({ error: "Invalid Idempotency-Key header" }, 400, origin);
-        }
-        const transactionId = makeId();
-        const paytmEnabled = env.PAYTM_ENABLED === "true" && env.PAYTM_OWNER_MERCHANT_ID && env.PAYTM_OWNER_MERCHANT_ID === row.merchant_id;
-        if (paytmEnabled && row.currency !== "INR") return json({error:"Paytm PG currently supports INR checkout only"},400,origin);
-        if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({error:"Paytm is enabled but merchant credentials are not configured"},503,origin);
-        const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-", "").toUpperCase() : null;
-        let upiIntent = null;
-        if (row.upi_id && !paytmEnabled) {
-          try {
-            upiIntent = buildUpiIntent({
-              upiId: row.upi_id,
-              payeeName: row.business_name,
-              amountMinor: Number(row.amount_minor),
-              currency: row.currency,
-              transactionId
-            });
-          } catch {
-            return json({ error: "Merchant UPI details are invalid; contact the merchant." }, 503, origin);
-          }
-        }
-        const responseBody = paytmEnabled ? {
-          transaction_id: transactionId,
-          status: "pending",
-          payment_provider: "paytm",
-          provider_order_id: providerOrderId,
-          message: "Complete Paytm Checkout; PAYNEX verifies final status server-to-server."
-        } : {
-          transaction_id: transactionId,
-          status: "pending",
-          upi_intent: upiIntent,
-          message: "Opening a UPI app or returning from it does not confirm payment."
-        };
-        if (idempotencyKey) {
-          const recordKey = await sha256(row.merchant_id + ":" + idempotencyKey);
-          const results = await env.DB.batch([
-            env.DB.prepare(
-              "INSERT OR IGNORE INTO idempotency_keys (key,merchant_id,response_json) VALUES (?,?,?)"
-            ).bind(recordKey, row.merchant_id, JSON.stringify(responseBody)),
-            env.DB.prepare(
-              "INSERT OR IGNORE INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,provider_code,provider_order_id) SELECT ?,?,?,?,?, 'pending',?,?,?,? WHERE EXISTS (SELECT 1 FROM idempotency_keys WHERE key=? AND merchant_id=? AND response_json=?)"
-            ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency, paytmEnabled ? 'paytm_pg' : 'upi_intent', paytmEnabled ? 'paytm_pg' : 'unverified', paytmEnabled ? 'paytm' : null, providerOrderId, recordKey, row.merchant_id, JSON.stringify(responseBody))
-          ]);
-          if (!results[0]?.meta?.changes) {
-            const prior = await env.DB.prepare(
-              "SELECT response_json FROM idempotency_keys WHERE key=? AND merchant_id=?"
-            ).bind(recordKey, row.merchant_id).first();
-            if (!prior) return json({ error: "Could not resolve idempotent request; retry safely." }, 503, origin);
-            let priorResponse;
-            try { priorResponse = JSON.parse(prior.response_json); } catch {
-              return json({ error: "Stored idempotency response is invalid; contact support." }, 503, origin);
-            }
-            const priorTransactionId = String(priorResponse.transaction_id || "");
-            const priorTransaction = await env.DB.prepare(
-              "SELECT payment_link_id,amount_minor,currency FROM transactions WHERE id=? AND merchant_id=?"
-            ).bind(priorTransactionId, row.merchant_id).first();
-            if (!priorTransaction) {
-              return json({ error: "Original idempotent transaction is unavailable; contact support." }, 503, origin);
-            }
-            if (!matchesIdempotentPaymentRequest(priorTransaction, row)) {
-              return json({ error: "Idempotency-Key was already used for a different payment request." }, 409, origin);
-            }
-            return json(priorResponse, 200, origin);
-          }
-        } else {
-          await env.DB.prepare(
-            "INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,provider_code,provider_order_id) VALUES (?,?,?,?,?,'pending',?,?,?,?)"
-          ).bind(transactionId, row.merchant_id, row.id, row.amount_minor, row.currency, paytmEnabled ? 'paytm_pg' : 'upi_intent', paytmEnabled ? 'paytm_pg' : 'unverified', paytmEnabled ? 'paytm' : null, providerOrderId).run();
-        }
-        if (row.offer_id) {
-          await env.DB.prepare("INSERT OR IGNORE INTO payment_fulfillments (transaction_id,merchant_id,offer_id,customer_ref,customer_email,status) VALUES (?,?,?,?,?,'pending')").bind(transactionId,row.merchant_id,row.offer_id,customerRef,customerEmail).run();
-        }
-        if (paytmEnabled) {
-          try {
-            const config = getPaytmConfig(env);
-            const callbackUrl = new URL("/api/providers/paytm/callback", request.url).toString();
-            const checkout = await initiatePaytmPayment({
-              ...config, orderId: providerOrderId, amountMinor: row.amount_minor,
-              customerId: customerRef || transactionId, customerEmail, callbackUrl
-            });
-            const paytmResponse = {
-              ...responseBody,
-              paytm: {
-                mid: config.mid, order_id: checkout.orderId, txn_token: checkout.txnToken,
-                amount: checkout.amount,
-                checkout_host: config.environment === "production" ? "secure.paytmpayments.com" : "securestage.paytmpayments.com"
-              }
-            };
-            if (idempotencyKey) {
-              const recordKey = await sha256(row.merchant_id + ":" + idempotencyKey);
-              await env.DB.prepare("UPDATE idempotency_keys SET response_json=? WHERE key=? AND merchant_id=?").bind(JSON.stringify(paytmResponse), recordKey, row.merchant_id).run();
-            }
-            return json(paytmResponse, 201, origin);
-          } catch (error) {
-            await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,reason_code) VALUES (?,?,'paytm','status_api','error',?)").bind(makeId(), transactionId, String(error?.message || 'paytm_initiate_error').slice(0,180)).run();
-            return json({error:"Paytm checkout could not be initiated; transaction remains pending for reconciliation.",transaction_id:transactionId},502,origin);
-          }
-        }
-        return json(responseBody, 201, origin);
+        return json({ error: "Legacy payment initiation endpoint retired; use Stage 1 personal collection orders", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
       }
       if (request.method === "POST" && url.pathname === "/api/checkout-sessions") {
-        const body = await request.json().catch(() => ({}));
-        const linkId = String(body.payment_link_id || "");
-        if (!/^[a-f0-9]{32}$/i.test(linkId)) return json({ error: "A valid payment_link_id is required" }, 400, origin);
-        const row = await env.DB.prepare("SELECT p.id,p.merchant_id,p.amount_minor,p.currency,p.expires_at,m.upi_id,m.business_name,o.id AS offer_id FROM payment_links p JOIN merchants m ON m.id=p.merchant_id LEFT JOIN offer_payment_links opl ON opl.payment_link_id=p.id LEFT JOIN offer_catalog o ON o.id=opl.offer_id AND o.status='active' WHERE p.id=? AND p.status='active' AND m.status='active'")
-          .bind(linkId).first();
-        if (!row) return json({ error: "Payment link not found or inactive" }, 404, origin);
-        if (row.expires_at && Date.parse(row.expires_at) < Date.now()) return json({ error: "Payment link expired" }, 410, origin);
-        const paytmEnabled = env.PAYTM_ENABLED === "true" && env.PAYTM_OWNER_MERCHANT_ID && env.PAYTM_OWNER_MERCHANT_ID === row.merchant_id;
-        if ((paytmEnabled || row.currency === "INR") && row.currency !== "INR") return json({ error: "This checkout provider currently supports INR only." }, 400, origin);
-        if (paytmEnabled && (!env.PAYTM_MID || !env.PAYTM_MERCHANT_KEY)) return json({ error: "Paytm is enabled but merchant credentials are not configured." }, 503, origin);
-        if (!paytmEnabled && !row.upi_id) return json({ error: "Merchant has no direct UPI profile configured. Use an enabled official provider checkout." }, 409, origin);
-        const customerRef = String(body.customer_ref || "").trim().slice(0,120) || null;
-        const customerEmail = String(body.customer_email || "").trim().slice(0,254) || null;
-        if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return json({ error: "Invalid customer_email" }, 400, origin);
-        const transactionId = makeId();
-        const preferences = await env.DB.prepare("SELECT unique_paise_enabled,max_offset_paise FROM merchant_checkout_preferences WHERE merchant_id=?").bind(row.merchant_id).first();
-        let offset = 0;
-        if (!paytmEnabled && preferences?.unique_paise_enabled === 1) {
-          await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE datetime(expires_at)<=datetime('now')").run();
-          const occupiedRows = await env.DB.prepare("SELECT offset_paise FROM merchant_unique_paise_slots WHERE merchant_id=? AND base_amount_minor=? AND datetime(expires_at)>datetime('now')").bind(row.merchant_id,row.amount_minor).all();
-          offset = chooseUniquePaiseOffset({ occupiedOffsets:(occupiedRows.results||[]).map(x=>x.offset_paise),maxOffsetPaise:Number(preferences.max_offset_paise||3) });
-          if (offset === null) return json({ error:"No unique-paise amount is currently available for this base amount. Retry later or disable the optional offset.", code:"UNIQUE_PAISE_CAPACITY" },409,origin);
-          try {
-            await env.DB.prepare("INSERT INTO merchant_unique_paise_slots (merchant_id,base_amount_minor,offset_paise,transaction_id,expires_at) VALUES (?,?,?,?,datetime('now','+30 minutes'))").bind(row.merchant_id,row.amount_minor,offset,transactionId).run();
-          } catch {
-            return json({ error:"A concurrent checkout reserved this unique-paise amount. Retry safely.",code:"UNIQUE_PAISE_RACE" },409,origin);
-          }
-        }
-        const payableAmount = Number(row.amount_minor) + offset;
-        if (!Number.isSafeInteger(payableAmount) || payableAmount > 100000000) return json({ error:"Payable amount exceeds supported UPI limit" },400,origin);
-        let upiIntent = null;
-        if (!paytmEnabled) {
-          try { upiIntent = buildUpiIntent({ upiId:row.upi_id,payeeName:row.business_name,amountMinor:payableAmount,currency:row.currency,transactionId }); }
-          catch {
-            if (offset) await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
-            return json({ error:"Merchant UPI details are invalid; contact the merchant." },503,origin);
-          }
-        }
-        const providerOrderId = paytmEnabled ? "PNX" + transactionId.replaceAll("-","").toUpperCase() : null;
-        const paymentMethod = paytmEnabled ? "paytm_pg" : "upi_intent";
-        const verificationSource = paytmEnabled ? "paytm_pg" : "unverified";
-        const sessionId = makeId();
-        const sessionToken = createCheckoutSessionToken();
-        const tokenHash = await sha256(sessionToken);
-        const expiresAt = new Date(Date.now()+30*60*1000).toISOString();
-        const statements = [
-          env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'checkout_session',?,?)").bind(makeId(),row.merchant_id,"checkout_session.created",sessionId,JSON.stringify({transaction_id:transactionId,base_amount_minor:row.amount_minor,amount_minor:payableAmount,unique_paise_offset_minor:offset})),
-          env.DB.prepare("INSERT INTO transactions (id,merchant_id,payment_link_id,amount_minor,currency,status,method,verification_source,provider_code,provider_order_id,base_amount_minor,unique_paise_offset_minor) VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?)").bind(transactionId,row.merchant_id,row.id,payableAmount,row.currency,paymentMethod,verificationSource,paytmEnabled?"paytm":null,providerOrderId,row.amount_minor,offset),
-          env.DB.prepare("INSERT INTO checkout_sessions (id,transaction_id,merchant_id,token_hash,expires_at) VALUES (?,?,?,?,?)").bind(sessionId,transactionId,row.merchant_id,tokenHash,expiresAt)
-        ];
-        if (row.offer_id) statements.push(env.DB.prepare("INSERT OR IGNORE INTO payment_fulfillments (transaction_id,merchant_id,offer_id,customer_ref,customer_email,status) VALUES (?,?,?,?,?,'pending')").bind(transactionId,row.merchant_id,row.offer_id,customerRef,customerEmail));
-        try { await env.DB.batch(statements); }
-        catch {
-          await env.DB.prepare("DELETE FROM merchant_unique_paise_slots WHERE transaction_id=?").bind(transactionId).run();
-          return json({ error:"Could not create checkout session. No payment was initiated." },503,origin);
-        }
-        const checkoutSession = {id:sessionId,token:sessionToken,expires_at:expiresAt,events_url:"/api/checkout-sessions/"+sessionId+"/events"};
-        if (paytmEnabled) {
-          try {
-            const config = getPaytmConfig(env);
-            const checkout = await initiatePaytmPayment({ ...config,orderId:providerOrderId,amountMinor:payableAmount,customerId:customerRef||transactionId,customerEmail,callbackUrl:new URL("/api/providers/paytm/callback",request.url).toString() });
-            return json({transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:0,currency:row.currency,payment_provider:"paytm",paytm:{mid:config.mid,order_id:checkout.orderId,txn_token:checkout.txnToken,amount:checkout.amount,checkout_host:config.environment==="production"?"secure.paytmpayments.com":"securestage.paytmpayments.com"},checkout_session:checkoutSession,message:"Paytm checkout is initiated; PAYNEX confirms payment only after signed server-to-server status verification."},201,origin);
-          } catch (error) {
-            await env.DB.prepare("INSERT INTO verification_attempts (id,transaction_id,provider,attempt_type,outcome,reason_code) VALUES (?,?,'paytm','status_api','error',?)").bind(makeId(),transactionId,String(error?.message||"paytm_initiate_error").slice(0,180)).run();
-            return json({error:"Paytm checkout could not be initiated; transaction remains pending for reconciliation.",transaction_id:transactionId},502,origin);
-          }
-        }
-        return json({
-          transaction_id:transactionId,status:"pending",amount_minor:payableAmount,base_amount_minor:Number(row.amount_minor),unique_paise_offset_minor:offset,currency:row.currency,upi_intent:upiIntent,payment_provider:"direct_upi",
-          checkout_session:checkoutSession,
-          message:"UPI intent is not payment confirmation. Status remains pending until an authorised bank/provider confirms the transaction."
-        },201,origin);
+        return json({ error: "Legacy checkout-sessions endpoint retired; use Stage 1 personal collection orders", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
       }
       const checkoutEventsMatch = url.pathname.match(/^\/api\/checkout-sessions\/([0-9a-f-]{36})\/events$/i);
       if (request.method === "GET" && checkoutEventsMatch) {

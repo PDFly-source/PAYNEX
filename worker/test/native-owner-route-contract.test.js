@@ -5,10 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const appPath = join(root, "android/ownerApp/src/main/java/com/paynex/owner/MainActivity.kt");
-// The Android app lives in the native-app branches. When this suite runs on a
-// worker-only branch the contract cannot be checked, so those assertions skip
-// instead of failing on a missing file.
+const appPath = join(root, "android/ownerApp/src/main/java/com/paynex/owner/PaynexApi.kt");
 const appPresent = existsSync(appPath);
 const workerSrc = join(root, "worker/src");
 

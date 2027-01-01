@@ -1,5 +1,6 @@
 const ACCESS_TTL_SECONDS = 15 * 60;
 const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
+const DEFAULT_OWNER_EMAIL = "prasantakrdas690@gmail.com";
 
 const b64url = (bytes) => {
   let binary = "";
@@ -13,7 +14,7 @@ const randomToken = (bytes = 32) => {
   return b64url(value);
 };
 
-async function sha256Hex(value) {
+export async function sha256Hex(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -25,8 +26,8 @@ function response(data, status, origin) {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "access-control-allow-origin": origin,
-      "access-control-allow-methods": "GET,POST,OPTIONS",
-      "access-control-allow-headers": "content-type,authorization",
+      "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+      "access-control-allow-headers": "content-type,authorization,idempotency-key",
       "vary": "Origin"
     }
   });
@@ -48,6 +49,16 @@ async function secretMatches(candidate, configured) {
   let difference = 0;
   for (let index = 0; index < a.length; index++) difference |= a[index] ^ b[index];
   return difference === 0;
+}
+
+export function getOwnerAllowlistEmails(env) {
+  const raw = String(env.OWNER_ALLOWLIST_EMAIL || env.ADMIN_EMAIL || DEFAULT_OWNER_EMAIL);
+  return new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
 }
 
 async function issueSession(env, request, email, authMethod) {
@@ -87,7 +98,6 @@ async function issueSession(env, request, email, authMethod) {
   };
 }
 
-
 function decodeBase64Url(value) {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
   return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
@@ -95,29 +105,49 @@ function decodeBase64Url(value) {
 
 async function verifyGoogleIdToken(token, env, expectedNonce) {
   const parts = String(token || "").split(".");
-  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) {
+    return { ok: false, status: 401, code: "invalid_google_token", error: "Google identity token is malformed" };
+  }
   try {
     const header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0])));
     const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
-    if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
+    if (header.alg !== "RS256" || typeof header.kid !== "string") {
+      return { ok: false, status: 401, code: "invalid_google_header", error: "Google token header is invalid" };
+    }
     const audience = String(env.NATIVE_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || "").trim();
-    const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
-    if (!audience || !allowedEmail) return null;
+    const allowlist = getOwnerAllowlistEmails(env);
+    if (!audience || allowlist.size === 0) {
+      return { ok: false, status: 503, code: "google_auth_not_configured", error: "Google sign-in is not configured on the server" };
+    }
     const now = Math.floor(Date.now() / 1000);
-    if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) return null;
+    if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) {
+      return { ok: false, status: 401, code: "invalid_issuer", error: "Google token issuer mismatch" };
+    }
     const allowedAzp = new Set([audience, String(env.NATIVE_GOOGLE_ANDROID_CLIENT_ID || "").trim()].filter(Boolean));
-    if (claims.aud !== audience || (claims.azp && !allowedAzp.has(claims.azp))) return null;
-    if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3600) return null;
-    if (!Number.isSafeInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) return null;
-    if (typeof claims.sub !== "string" || claims.sub.length < 5 || claims.email_verified !== true) return null;
-    if (!expectedNonce || claims.nonce !== expectedNonce) return null;
-    const email = String(claims.email || "").trim().toLowerCase();
-    if (!email || email !== allowedEmail) return null;
+    if (claims.aud !== audience || (claims.azp && !allowedAzp.has(claims.azp))) {
+      return { ok: false, status: 401, code: "invalid_audience", error: "Google token audience mismatch" };
+    }
+    if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3600) {
+      return { ok: false, status: 401, code: "token_expired", error: "Google token expired" };
+    }
+    if (!Number.isSafeInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) {
+      return { ok: false, status: 401, code: "invalid_iat", error: "Google token issue time invalid" };
+    }
+    if (typeof claims.sub !== "string" || claims.sub.length < 5 || claims.email_verified !== true) {
+      return { ok: false, status: 401, code: "email_not_verified", error: "Google email must be verified" };
+    }
+    if (!expectedNonce || claims.nonce !== expectedNonce) {
+      return { ok: false, status: 401, code: "nonce_mismatch", error: "Google sign-in challenge nonce mismatch" };
+    }
     const keyResponse = await fetch("https://www.googleapis.com/oauth2/v3/certs", { cf: { cacheTtl: 300, cacheEverything: true } });
-    if (!keyResponse.ok) return null;
+    if (!keyResponse.ok) {
+      return { ok: false, status: 503, code: "jwks_unavailable", error: "Google JWKS keys are unavailable" };
+    }
     const keySet = await keyResponse.json();
     const jwk = keySet.keys?.find((key) => key.kid === header.kid && key.kty === "RSA" && key.use === "sig");
-    if (!jwk) return null;
+    if (!jwk) {
+      return { ok: false, status: 401, code: "unknown_signing_key", error: "Google signing key not found" };
+    }
     const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(
       { name: "RSASSA-PKCS1-v1_5" },
@@ -125,15 +155,19 @@ async function verifyGoogleIdToken(token, env, expectedNonce) {
       decodeBase64Url(parts[2]),
       new TextEncoder().encode(parts[0] + "." + parts[1])
     );
-    return verified ? { email, subject: claims.sub } : null;
+    if (!verified) {
+      return { ok: false, status: 401, code: "invalid_signature", error: "Google token signature verification failed" };
+    }
+    const email = String(claims.email || "").trim().toLowerCase();
+    if (!email || !allowlist.has(email)) {
+      return { ok: false, status: 403, code: "not_owner", error: "This Google account is not on the owner allowlist" };
+    }
+    return { ok: true, email, subject: claims.sub };
   } catch {
-    return null;
+    return { ok: false, status: 401, code: "google_verification_failed", error: "Google identity could not be verified" };
   }
 }
 
-// Fail closed when migration 0037 has not been applied. Without the table every
-// native route would surface a 500 and the app would show a generic error; a 503
-// with a named migration is honest and actionable.
 const NATIVE_SCHEMA_MISSING = {
   error: "Native Owner sessions are not provisioned. Apply migration 0037_native_owner_sessions.sql first.",
   code: "native_sessions_not_provisioned"
@@ -153,7 +187,6 @@ async function ensureNativeSchema(env) {
     return true;
   } catch (error) {
     if (isMissingNativeSessions(error)) return false;
-    // Any other database problem is left to the route so it can report its own status.
     return true;
   }
 }
@@ -162,13 +195,14 @@ export async function verifyNativeOwnerAccess(request, env) {
   const token = bearer(request);
   if (!token) return null;
   try {
+    const now = Math.floor(Date.now() / 1000);
     const row = await env.DB.prepare(
       "SELECT id,owner_email,auth_method FROM native_owner_sessions WHERE access_token_hash=? AND access_expires_at>? AND refresh_expires_at>? AND revoked_at IS NULL LIMIT 1"
-    ).bind(await sha256Hex(token), Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000)).first();
+    ).bind(await sha256Hex(token), now, now).first();
     if (!row) return null;
     await env.DB.prepare("UPDATE native_owner_sessions SET last_used_at=? WHERE id=? AND revoked_at IS NULL")
-      .bind(Math.floor(Date.now() / 1000), row.id).run();
-    return { ok: true, email: row.owner_email, authMethod: row.auth_method, sessionId: row.id };
+      .bind(now, row.id).run();
+    return { ok: true, email: row.owner_email, authMethod: row.auth_method, sessionId: row.id, principal: "owner_session" };
   } catch {
     return null;
   }
@@ -177,13 +211,15 @@ export async function verifyNativeOwnerAccess(request, env) {
 export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/native/owner/")) return null;
-  if (request.method !== "POST" && !(request.method === "GET" && url.pathname === "/api/native/owner/session")) {
-    return response({ error: "Method not allowed" }, 405, origin);
+  const p = url.pathname;
+  const isGetMe = request.method === "GET" && (p === "/api/native/owner/session" || p === "/api/native/owner/me");
+  if (request.method !== "POST" && !isGetMe) {
+    return response({ error: "Method not allowed", code: "method_not_allowed" }, 405, origin);
   }
 
   if (!(await ensureNativeSchema(env))) return response(NATIVE_SCHEMA_MISSING, 503, origin);
 
-  if (request.method === "POST" && url.pathname === "/api/native/owner/google-nonce") {
+  if (request.method === "POST" && (p === "/api/native/owner/google-nonce" || p === "/api/native/owner/nonce")) {
     try {
       const nonce = randomToken();
       const now = Math.floor(Date.now() / 1000);
@@ -191,88 +227,124 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
         .bind(await sha256Hex(nonce), now + 300, now).run();
       return response({ nonce, expires_in: 300 }, 200, origin);
     } catch {
-      return response({ error: "Google sign-in challenge service is unavailable" }, 503, origin);
+      return response({ error: "Google sign-in challenge service is unavailable", code: "nonce_service_unavailable" }, 503, origin);
     }
   }
 
-  if (request.method === "POST" && url.pathname === "/api/native/owner/google-login") {
+  if (request.method === "POST" && (p === "/api/native/owner/google-login" || p === "/api/native/owner/google")) {
     const raw = await request.text();
-    if (raw.length > 16384) return response({ error: "Invalid request" }, 413, origin);
+    if (raw.length > 16384) return response({ error: "Invalid request", code: "payload_too_large" }, 413, origin);
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
-    const identity = await verifyGoogleIdToken(body?.id_token, env, body?.nonce);
-    if (!identity) return response({ error: "Google identity could not be verified or is not authorised" }, 401, origin);
+    const result = await verifyGoogleIdToken(body?.id_token, env, body?.nonce);
+    if (!result.ok) {
+      return response({ error: result.error, code: result.code }, result.status, origin);
+    }
     try {
       const nonceHash = await sha256Hex(String(body?.nonce || ""));
       const now = Math.floor(Date.now() / 1000);
       const consumed = await env.DB.prepare(
         "UPDATE native_owner_google_nonces SET consumed_at=? WHERE nonce_hash=? AND expires_at>? AND consumed_at IS NULL RETURNING nonce_hash"
       ).bind(now, nonceHash, now).first();
-      if (!consumed) return response({ error: "Google sign-in challenge expired or already used" }, 401, origin);
-      return response(await issueSession(env, request, identity.email, "google"), 200, origin);
+      if (!consumed) {
+        return response({ error: "Google sign-in challenge expired or already used", code: "nonce_consumed_or_expired" }, 401, origin);
+      }
+      return response(await issueSession(env, request, result.email, "google"), 200, origin);
     } catch {
-      return response({ error: "Native Owner session storage is unavailable" }, 503, origin);
+      return response({ error: "Native Owner session storage is unavailable", code: "session_storage_unavailable" }, 503, origin);
     }
   }
 
-  if (request.method === "POST" && url.pathname === "/api/native/owner/admin-key-login") {
+  if (request.method === "POST" && (p === "/api/native/owner/admin-key-login" || p === "/api/native/owner/admin-key")) {
     const configured = String(env.ADMIN_ACCESS_KEY || "");
-    if (!/^[0-9a-f]{64}$/i.test(configured)) return response({ error: "Native Admin Key authentication is not configured" }, 503, origin);
+    if (!/^[0-9a-f]{64}$/i.test(configured)) {
+      return response({ error: "Native Admin Key authentication is not configured", code: "admin_key_not_configured" }, 503, origin);
+    }
     const raw = await request.text();
-    if (raw.length > 4096) return response({ error: "Invalid request" }, 413, origin);
+    if (raw.length > 4096) return response({ error: "Invalid request", code: "payload_too_large" }, 413, origin);
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
     const candidate = typeof body?.key === "string" ? body.key.trim() : "";
     if (!/^[0-9a-f]{64}$/i.test(candidate) || !(await secretMatches(candidate, configured))) {
-      return response({ error: "Invalid Admin Key" }, 401, origin);
+      return response({ error: "Invalid Admin Key", code: "invalid_admin_key" }, 401, origin);
     }
-    const email = String(env.ADMIN_EMAIL || "").trim().toLowerCase() || "admin-secret-key";
+    const email = String(env.OWNER_ALLOWLIST_EMAIL || env.ADMIN_EMAIL || DEFAULT_OWNER_EMAIL).split(",")[0].trim().toLowerCase();
     try {
       return response(await issueSession(env, request, email, "admin_key"), 200, origin);
     } catch {
-      return response({ error: "Native Owner session storage is unavailable" }, 503, origin);
+      return response({ error: "Native Owner session storage is unavailable", code: "session_storage_unavailable" }, 503, origin);
     }
   }
 
-  if (request.method === "POST" && url.pathname === "/api/native/owner/refresh") {
+  if (request.method === "POST" && p === "/api/native/owner/refresh") {
     const raw = await request.text();
-    if (raw.length > 4096) return response({ error: "Invalid request" }, 413, origin);
+    if (raw.length > 4096) return response({ error: "Invalid request", code: "payload_too_large" }, 413, origin);
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
     const refreshToken = typeof body?.refresh_token === "string" ? body.refresh_token : "";
-    if (!/^[A-Za-z0-9_-]{40,}$/.test(refreshToken)) return response({ error: "Invalid refresh token" }, 401, origin);
+    if (!/^[A-Za-z0-9_-]{40,}$/.test(refreshToken)) {
+      return response({ error: "Invalid refresh token", code: "invalid_refresh_token" }, 401, origin);
+    }
     try {
       const oldHash = await sha256Hex(refreshToken);
+      const now = Math.floor(Date.now() / 1000);
+
+      // Reuse detection: if this refresh token was already rotated, revoke the entire session!
+      const reused = await env.DB.prepare(
+        "SELECT session_id FROM native_owner_refresh_history WHERE token_hash=? LIMIT 1"
+      ).bind(oldHash).first().catch(() => null);
+      if (reused) {
+        await env.DB.prepare(
+          "UPDATE native_owner_sessions SET revoked_at=?, revoke_reason='refresh_token_reuse' WHERE id=? AND revoked_at IS NULL"
+        ).bind(now, reused.session_id).run().catch(() => {});
+        return response({ error: "Refresh token reuse detected; session revoked", code: "refresh_token_reused" }, 401, origin);
+      }
+
       const nextAccess = randomToken();
       const nextRefresh = randomToken();
-      const now = Math.floor(Date.now() / 1000);
       const row = await env.DB.prepare(
         "UPDATE native_owner_sessions SET access_token_hash=?,access_expires_at=?,refresh_token_hash=?,refresh_expires_at=?,last_used_at=? WHERE refresh_token_hash=? AND refresh_expires_at>? AND revoked_at IS NULL RETURNING id,owner_email,auth_method"
       ).bind(
         await sha256Hex(nextAccess), now + ACCESS_TTL_SECONDS, await sha256Hex(nextRefresh),
         now + REFRESH_TTL_SECONDS, now, oldHash, now
       ).first();
-      if (!row) return response({ error: "Refresh token expired, revoked or already rotated" }, 401, origin);
+      if (!row) {
+        return response({ error: "Refresh token expired, revoked or already rotated", code: "refresh_token_invalid" }, 401, origin);
+      }
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO native_owner_refresh_history (token_hash,session_id,rotated_at) VALUES (?,?,?)"
+      ).bind(oldHash, row.id, now).run().catch(() => {});
       return response({
         authenticated: true, auth_method: row.auth_method, owner_email: row.owner_email,
         session_id: row.id, access_token: nextAccess, access_expires_in: ACCESS_TTL_SECONDS,
         refresh_token: nextRefresh, refresh_expires_in: REFRESH_TTL_SECONDS, token_type: "Bearer"
       }, 200, origin);
     } catch {
-      return response({ error: "Session refresh is unavailable" }, 503, origin);
+      return response({ error: "Session refresh is unavailable", code: "refresh_unavailable" }, 503, origin);
     }
   }
 
-  if (request.method === "POST" && url.pathname === "/api/native/owner/logout") {
+  if (request.method === "POST" && p === "/api/native/owner/logout") {
     const raw = await request.text();
     let body;
     try { body = JSON.parse(raw || "{}"); } catch { body = {}; }
-    const token = typeof body?.refresh_token === "string" ? body.refresh_token : "";
-    if (!token) return response({ error: "Refresh token required" }, 400, origin);
+    const refreshToken = typeof body?.refresh_token === "string" ? body.refresh_token : "";
+    const accessToken = bearer(request);
+    if (!refreshToken && !accessToken) {
+      return response({ error: "Refresh token or Bearer access token required", code: "token_required" }, 400, origin);
+    }
     try {
-      const result = await env.DB.prepare(
-        "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE refresh_token_hash=? AND revoked_at IS NULL RETURNING id,owner_email"
-      ).bind(Math.floor(Date.now() / 1000), await sha256Hex(token)).all();
+      const now = Math.floor(Date.now() / 1000);
+      let result;
+      if (refreshToken) {
+        result = await env.DB.prepare(
+          "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE refresh_token_hash=? AND revoked_at IS NULL RETURNING id,owner_email"
+        ).bind(now, await sha256Hex(refreshToken)).all();
+      } else {
+        result = await env.DB.prepare(
+          "UPDATE native_owner_sessions SET revoked_at=?,revoke_reason='owner_logout' WHERE access_token_hash=? AND revoked_at IS NULL RETURNING id,owner_email"
+        ).bind(now, await sha256Hex(accessToken)).all();
+      }
       for (const row of result.results || []) {
         await env.DB.prepare(
           "INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,NULL,?,'native_owner.session.revoked','native_owner_session',?,?)"
@@ -280,16 +352,16 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
       }
       return response({ revoked: (result.results || []).length > 0 }, 200, origin);
     } catch {
-      return response({ error: "Session revocation is unavailable" }, 503, origin);
+      return response({ error: "Session revocation is unavailable", code: "logout_unavailable" }, 503, origin);
     }
   }
 
-  if (request.method === "GET" && url.pathname === "/api/native/owner/session") {
+  if (isGetMe) {
     const session = await verifyNativeOwnerAccess(request, env);
     return session
-      ? response({ authenticated: true, owner_email: session.email, auth_method: session.authMethod, session_id: session.sessionId }, 200, origin)
-      : response({ authenticated: false }, 401, origin);
+      ? response({ authenticated: true, owner_email: session.email, auth_method: session.authMethod, session_id: session.sessionId, principal: "owner_session" }, 200, origin)
+      : response({ authenticated: false, code: "unauthenticated" }, 401, origin);
   }
 
-  return response({ error: "Native Owner authentication route not found" }, 404, origin);
+  return response({ error: "Native Owner authentication route not found", code: "not_found" }, 404, origin);
 }

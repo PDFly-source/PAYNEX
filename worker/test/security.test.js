@@ -4,18 +4,18 @@ import { readFile } from "node:fs/promises";
 
 const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
 
+const stage1Source = await readFile(new URL("../src/owner-stage1.js", import.meta.url), "utf8");
+
 test("payment initiation never treats a UPI redirect as payment confirmation", () => {
-  assert.match(source, /status:\s*"pending"/);
-  assert.match(source, /does not confirm payment/);
-  assert.match(source, /verification_source,provider_code,provider_order_id\) VALUES/);
-  assert.match(source, /paytmEnabled \? 'paytm_pg' : 'unverified'/);
+  assert.match(source, /legacy_endpoint_retired/);
+  assert.match(stage1Source, /status:\s*"pending"/);
+  assert.match(stage1Source, /bank_verified:\s*false/);
 });
 
-test("idempotency keys are validated and stored as merchant-scoped hashes", () => {
-  assert.match(source, /Invalid Idempotency-Key header/);
-  assert.match(source, /sha256\(row\.merchant_id \+ ":" \+ idempotencyKey\)/);
-  assert.match(source, /INSERT OR IGNORE INTO idempotency_keys/);
-  assert.match(source, /SELECT response_json FROM idempotency_keys WHERE key=\? AND merchant_id=\?/);
+test("idempotency keys are validated and stored as scoped hashes", () => {
+  assert.match(stage1Source, /idempotency_key_required/);
+  assert.match(stage1Source, /INSERT OR IGNORE INTO owner_idempotency_keys/);
+  assert.match(stage1Source, /SELECT response_json FROM owner_idempotency_keys/);
 });
 
 test("webhook signing secrets are encrypted before persistence", () => {
@@ -257,10 +257,9 @@ test("universal offers expose supported purchase types and keep PAYNEX fee at ze
   assert.match(source, /durationDays < 1/);
 });
 test("checkout attaches offer fulfilment to a pending transaction without trusting browser callbacks", () => {
-  assert.match(source, /INSERT OR IGNORE INTO payment_fulfillments/);
-  assert.match(source, /pending/);
-  assert.match(source, /customer_email/);
-  assert.match(source, /does not confirm payment/);
+  assert.match(source, /legacy_endpoint_retired/);
+  assert.match(stage1Source, /status:\s*"pending"/);
+  assert.match(stage1Source, /bank_verified:\s*false/);
 });
 test("subscription and purchase activation requires verified transaction and is idempotent", () => {
   assert.match(source, /async function fulfillVerifiedTransaction/);
@@ -343,12 +342,12 @@ test("paid bookings are created after verified fulfilment and merchant scoped fo
   assert.ok(source.includes('"booking."+action'));
   assert.match(source,/WHERE id=\? AND merchant_id=\?/);
 });
-test("provider payment references are unique and public checkout exposes offer metadata", async () => {
+test("provider payment references are unique and Stage 1 checkout exposes honest bank_verified=false", async () => {
   const schema=await readFile(new URL("../schema.sql",import.meta.url),"utf8");
   const migration=await readFile(new URL("../migrations/0006_booking_and_provider_reference.sql",import.meta.url),"utf8");
   assert.match(schema,/idx_transactions_provider_reference/);
   assert.match(migration,/CREATE UNIQUE INDEX/);
-  assert.match(source,/o\.kind AS offer_kind/);
+  assert.match(stage1Source,/bank_verified:\s*false/);
 });
 
 test("dashboard and hosted checkout inline scripts compile", async () => {

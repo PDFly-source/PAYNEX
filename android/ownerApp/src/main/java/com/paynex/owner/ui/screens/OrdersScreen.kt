@@ -478,9 +478,9 @@ private fun CountUpAmount(minor: Long, style: TextStyle, color: Color) {
 }
 
 @Composable
-private fun paynexChipColors(): FilterChipColors {
+private fun paynexChipColors() = run {
     val c = LocalPaynexColors.current
-    return FilterChipDefaults.filterChipColors(
+    FilterChipDefaults.filterChipColors(
         containerColor = c.glassFill,
         labelColor = c.textSecondary,
         selectedContainerColor = c.accentCyan.copy(alpha = 0.24f),

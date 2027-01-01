@@ -7,7 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -460,7 +460,7 @@ private fun HonestBanner(text: String, tint: androidx.compose.ui.graphics.Color)
 }
 
 @Composable
-private fun paynexChipColors(): FilterChipColors {
+private fun paynexChipColors()
     val c = LocalPaynexColors.current
     return FilterChipDefaults.filterChipColors(
         containerColor = c.glassFill,

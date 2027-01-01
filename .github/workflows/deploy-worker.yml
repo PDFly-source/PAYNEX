@@ -260,6 +260,39 @@ jobs:
           set -euo pipefail
           out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name IN ('app_id','mode','receipt','metadata_json','return_url','cancel_url','checkout_token_hash')" --json)"
           if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*7'; then echo "0044 already applied, skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0044_gateway.sql --env staging; fi
+      - name: Apply master settings migration 0045 guarded
+        working-directory: worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='owner_settings';" --json)"
+          echo "$out"
+          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0045 already applied (owner_settings exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file ./migrations/0045_master_settings.sql; fi
+      - name: Apply master orders/evidence migration 0046 guarded
+        working-directory: worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name='archived_at';" --json)"
+          echo "$out"
+          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0046 already applied (owner_orders.archived_at exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file ./migrations/0046_master_orders_evidence.sql; fi
+      - name: Verify master schema
+        working-directory: worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name IN ('owner_settings','owner_upi_accounts','owner_customers','owner_tags','owner_order_tags','owner_parser_rules','owner_telegram_config','owner_evidence','owner_unmatched_credits','owner_expenses','owner_bank_matches');" --json)"
+          echo "$out"
+          printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*11\b' || { echo "::error::Master schema tables missing (expected 11)"; exit 1; }
+          out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name IN ('archived_at','confirmation_label');" --json)"
+          echo "$out"
+          printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2\b' || { echo "::error::Master owner_orders columns missing (expected archived_at,confirmation_label count 2)"; exit 1; }
       - name: Verify Stage 1.3 schema columns (count-based PRAGMA assertions)
         working-directory: worker
         shell: bash

@@ -460,9 +460,9 @@ private fun HonestBanner(text: String, tint: androidx.compose.ui.graphics.Color)
 }
 
 @Composable
-private fun paynexChipColors()
+private fun paynexChipColors() = run {
     val c = LocalPaynexColors.current
-    return FilterChipDefaults.filterChipColors(
+    FilterChipDefaults.filterChipColors(
         containerColor = c.glassFill,
         labelColor = c.textSecondary,
         selectedContainerColor = c.accentCyan.copy(alpha = 0.24f),

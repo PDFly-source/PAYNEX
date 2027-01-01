@@ -15,8 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.paynex.owner.ui.components.OwnerTab
 import com.paynex.owner.ui.components.PaynexBottomBar
@@ -69,23 +71,42 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 val nonce = vm.requestGoogleNonce()
+                val credentialManager = CredentialManager.create(this@MainActivity)
                 val googleIdOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(clientId)
                     .setNonce(nonce)
                     .build()
-                val req = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
-                    .build()
-                val credentialManager = CredentialManager.create(this@MainActivity)
-                val result = credentialManager.getCredential(this@MainActivity, req)
-                val cred = result.credential
+                val cred = try {
+                    credentialManager.getCredential(
+                        this@MainActivity,
+                        GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+                    ).credential
+                } catch (e: NoCredentialException) {
+                    // Bottom-sheet flow found no credential (new SHA-1 still
+                    // propagating, or no previously authorized account).
+                    // Fall back to the explicit Sign in with Google button
+                    // flow, which always shows the account picker.
+                    val signInOption = GetSignInWithGoogleOption.Builder(clientId)
+                        .setNonce(nonce)
+                        .build()
+                    credentialManager.getCredential(
+                        this@MainActivity,
+                        GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
+                    ).credential
+                }
                 if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
                     vm.completeGoogleSignIn(googleCred.idToken, nonce)
                 } else {
                     vm.reportError("Unexpected Google credential type returned")
                 }
+            } catch (e: NoCredentialException) {
+                vm.reportError(
+                    "No Google account available for sign-in. Check the owner Google account is signed in on this phone, " +
+                        "the Android SHA-1 was saved in Google Cloud, and the owner email is a test user on the OAuth consent screen. " +
+                        "Wait a few minutes after saving, then try again."
+                )
             } catch (e: Exception) {
                 vm.reportError(e.localizedMessage ?: "Google Sign-In failed (${e::class.java.simpleName})")
             }

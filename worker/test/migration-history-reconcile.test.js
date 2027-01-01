@@ -77,10 +77,10 @@ test("the plan separates present, missing and unverifiable migrations", () => {
   assert.deepEqual(plan.missing[0].absent, [{ type: "index", index: "ib" }]);
 });
 
-test("the repository's own migrations parse and end at 0042", () => {
+test("the repository's own migrations parse and end at 0043", () => {
   const migrations = readMigrations();
-  assert.equal(migrations.length, 42);
-  assert.equal(migrations.at(-1).name, "0042_stage1_links_and_checkout.sql");
+  assert.equal(migrations.length, 43);
+  assert.equal(migrations.at(-1).name, "0043_owner_ledger_entries_and_backfill.sql");
   assert.ok(migrations.every((m) => typeof m.sql === "string" && m.sql.length > 0));
   const names = migrations.map((m) => m.name);
   assert.equal(new Set(names).size, names.length, "migration filenames must be unique");

@@ -53,25 +53,26 @@ function requireIdempotencyKey(request, json, origin) {
 
 async function reserveIdempotency(env, scope, key, requestHash) {
   const keyHash = await sha256Hex(key);
+  const fence = "pending:" + crypto.randomUUID();
   await env.DB.prepare(
-    "DELETE FROM owner_idempotency_keys WHERE scope=? AND key_hash=? AND resource_id='pending' AND datetime(created_at)<=datetime('now','-60 seconds')"
+    "DELETE FROM owner_idempotency_keys WHERE scope=? AND key_hash=? AND resource_id LIKE 'pending:%' AND datetime(created_at)<=datetime('now','-60 seconds')"
   ).bind(scope, keyHash).run().catch(() => {});
   const res = await env.DB.prepare(
-    "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json) VALUES (?,?,?,'pending','')"
-  ).bind(scope, keyHash, requestHash).run();
+    "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json) VALUES (?,?,?,?,'')"
+  ).bind(scope, keyHash, requestHash, fence).run();
 
   if (Number(res.meta?.changes || 0) === 1) {
-    return { reserved: true, keyHash };
+    return { reserved: true, keyHash, fence };
   }
 
   const existing = await env.DB.prepare(
-    "SELECT request_hash,response_json FROM owner_idempotency_keys WHERE scope=? AND key_hash=? LIMIT 1"
+    "SELECT request_hash,resource_id,response_json FROM owner_idempotency_keys WHERE scope=? AND key_hash=? LIMIT 1"
   ).bind(scope, keyHash).first();
   if (!existing) return { reserved: false, status: 409, body: { error: "Idempotency conflict", code: "idempotency_conflict" } };
   if (existing.request_hash !== requestHash) {
     return { reserved: false, status: 409, body: { error: "Idempotency-Key reused with different request parameters", code: "idempotency_conflict" } };
   }
-  if (!existing.response_json) {
+  if (!existing.response_json || String(existing.resource_id || "").startsWith("pending:")) {
     return { reserved: false, status: 409, body: { error: "Request with this Idempotency-Key is already in progress", code: "idempotency_in_progress" } };
   }
   return { reserved: false, status: 200, body: { ...JSON.parse(existing.response_json), idempotent_replay: true } };
@@ -549,12 +550,12 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
     const created = await createTrackedOwnerOrder(env, profile, { amountMinor, note, customerRef, expiryMinutes });
     if (!created.ok) {
-      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? AND resource_id='pending'").bind(reservation.keyHash).run();
+      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? AND resource_id=?").bind(reservation.keyHash, reservation.fence).run();
       return json(created.body, created.status, origin);
     }
     await env.DB.prepare(
-      "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_order_create' AND key_hash=?"
-    ).bind(created.body.order.id, JSON.stringify(created.body), reservation.keyHash).run();
+      "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_order_create' AND key_hash=? AND resource_id=?"
+    ).bind(created.body.order.id, JSON.stringify(created.body), reservation.keyHash, reservation.fence).run();
     return json(created.body, 201, origin);
   }
 
@@ -625,12 +626,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       }
       if (order.status === "confirmed") {
         await env.DB.prepare(
-          `INSERT OR IGNORE INTO ledger_entries
+          `INSERT OR IGNORE INTO owner_ledger_entries
              (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
            SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, COALESCE(confirmed_by, ?), 0, COALESCE(note, reference)
              FROM owner_orders
             WHERE id=? AND merchant_id=? AND status='confirmed'`
         ).bind(crypto.randomUUID(), session.email, orderId, merchantId).run();
+        const ledgerOk = await env.DB.prepare("SELECT 1 AS ok FROM owner_ledger_entries WHERE order_id=? LIMIT 1").bind(orderId).first();
+        if (!ledgerOk) return json({ error: "Could not verify ledger entry", code: "ledger_missing" }, 500, origin);
         return json({ ok: true, status: "confirmed", already_confirmed: true, bank_verified: false }, 200, origin);
       }
       if (!["pending", "observed_paid"].includes(order.status)) {
@@ -666,7 +669,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
               WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
           ).bind(utrHash, utrMasked, session.email, orderId, merchantId),
           env.DB.prepare(
-            `INSERT OR IGNORE INTO ledger_entries
+            `INSERT OR IGNORE INTO owner_ledger_entries
                (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
              SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, ?, 0, COALESCE(note, reference)
                FROM owner_orders
@@ -676,6 +679,11 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         const updateChanges = Number(results?.[0]?.meta?.changes || 0);
         if (updateChanges !== 1) {
           return json({ error: "Order status changed concurrently; cannot confirm", code: "invalid_state" }, 409, origin);
+        }
+        const ledgerChanges = Number(results?.[1]?.meta?.changes || 0);
+        if (ledgerChanges !== 1) {
+          const exists = await env.DB.prepare("SELECT 1 AS ok FROM owner_ledger_entries WHERE order_id=? LIMIT 1").bind(orderId).first();
+          if (!exists) return json({ error: "Ledger posting failed", code: "ledger_post_failed" }, 500, origin);
         }
       } catch (err) {
         const msg = String(err?.message || err || "");
@@ -695,8 +703,11 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     }
   }
 
-  // Payment links (M2 reserve-first idempotency)
+  // Payment links (M2 reserve-first idempotency + profile check)
   if (path === "/api/v1/owner/payment-links" && request.method === "POST") {
+    if (!profile.configured || !profile.collection_enabled || !profile.upi_id || !profile.payee_name) {
+      return json({ error: "Confirm your UPI setup before creating payment links", code: "collection_not_confirmed" }, 409, origin);
+    }
     const idem = requireIdempotencyKey(request, json, origin);
     if (!idem.ok) return idem.response;
     const body = await request.json().catch(() => ({}));
@@ -711,7 +722,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     if (!reservation.reserved) return json(reservation.body, reservation.status, origin);
 
     if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > profile.max_order_minor) {
-      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? AND resource_id='pending'").bind(reservation.keyHash).run();
+      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? AND resource_id=?").bind(reservation.keyHash, reservation.fence).run();
       return json({ error: "Invalid link amount", code: "invalid_amount" }, 400, origin);
     }
     const id = crypto.randomUUID();
@@ -744,8 +755,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       bank_verified: false
     };
     await env.DB.prepare(
-      "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_link_create' AND key_hash=?"
-    ).bind(id, JSON.stringify(payload), reservation.keyHash).run();
+      "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_link_create' AND key_hash=? AND resource_id=?"
+    ).bind(id, JSON.stringify(payload), reservation.keyHash, reservation.fence).run();
     return json(payload, 201, origin);
   }
 
@@ -800,20 +811,20 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
   if (path === "/api/v1/owner/dashboard/timeseries" && request.method === "GET") {
     const days = Math.max(7, Math.min(30, Number(url.searchParams.get("days") || 7)));
     const rows = await env.DB.prepare(
-      `SELECT date(confirmed_at) AS day, COALESCE(SUM(payable_amount_minor),0) AS total_minor, COUNT(*) AS count
+      `SELECT date(datetime(confirmed_at,'+330 minutes')) AS day, COALESCE(SUM(payable_amount_minor),0) AS total_minor, COUNT(*) AS count
          FROM owner_orders
-        WHERE merchant_id=? AND status='confirmed' AND datetime(confirmed_at) >= datetime('now','-' || ? || ' days')
-        GROUP BY date(confirmed_at)
+        WHERE merchant_id=? AND status='confirmed' AND datetime(confirmed_at,'+330 minutes') >= datetime('now','+330 minutes','-' || ? || ' days')
+        GROUP BY date(datetime(confirmed_at,'+330 minutes'))
         ORDER BY day ASC`
     ).bind(merchantId, days).all();
     return json({ days, points: rows.results || [], bank_verified: false }, 200, origin);
   }
 
-  // Ledger list & summary
+  // Ledger list & summary (dedicated owner_ledger_entries table)
   if (path === "/api/v1/owner/ledger" && request.method === "GET") {
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 50)));
     const rows = await env.DB.prepare(
-      "SELECT * FROM ledger_entries WHERE merchant_id=? ORDER BY created_at DESC LIMIT ?"
+      "SELECT * FROM owner_ledger_entries WHERE merchant_id=? ORDER BY created_at DESC LIMIT ?"
     ).bind(merchantId, limit).all();
     return json({
       entries: rows.results || [],
@@ -826,7 +837,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     const row = await env.DB.prepare(
       `SELECT COALESCE(SUM(CASE WHEN direction='credit' THEN amount_minor ELSE -amount_minor END),0) AS net_minor,
               COUNT(*) AS entry_count
-         FROM ledger_entries WHERE merchant_id=?`
+         FROM owner_ledger_entries WHERE merchant_id=?`
     ).bind(merchantId).first();
     return json({
       net_minor: Number(row?.net_minor || 0),

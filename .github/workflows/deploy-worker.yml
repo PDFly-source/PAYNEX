@@ -52,12 +52,16 @@ jobs:
           curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/paynex-api-v2-staging/secrets" \
             > /tmp/paynex-staging-secrets.json
-          for secret in BETTER_AUTH_SECRET ADMIN_ACCESS_KEY OWNER_ALLOWLIST_EMAIL; do
+          for secret in BETTER_AUTH_SECRET ADMIN_ACCESS_KEY OWNER_ALLOWLIST_EMAIL ADMIN_EMAIL; do
             if ! jq -e --arg name "$secret" '.result[]? | select(.name == $name)' /tmp/paynex-staging-secrets.json >/dev/null; then
               echo "::error::Missing required staging Worker secret: $secret"
               exit 1
             fi
           done
+          if ! jq -e '.result[]? | select(.name == "NATIVE_GOOGLE_CLIENT_ID" or .name == "GOOGLE_CLIENT_ID")' /tmp/paynex-staging-secrets.json >/dev/null; then
+            echo "::error::Missing required staging Google client ID secret: NATIVE_GOOGLE_CLIENT_ID or GOOGLE_CLIENT_ID"
+            exit 1
+          fi
           echo "Required staging Worker secret names are present (values not read)."
       - name: Export staging D1 backup before migrations
         working-directory: worker
@@ -231,6 +235,20 @@ jobs:
       - name: Apply Stage 1 links and checkout schema (idempotent)
         working-directory: worker
         run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0042_stage1_links_and_checkout.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Apply Stage 1.3 owner_ledger_entries and backfill (idempotent)
+        working-directory: worker
+        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0043_owner_ledger_entries_and_backfill.sql --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify Stage 1.3 owner_ledger_entries and owner_payment_links columns
+        working-directory: worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT name FROM pragma_table_info('owner_ledger_entries') WHERE name IN ('order_id','attested_by','bank_verified') ORDER BY name" --json | grep -q '"order_id"'
+          npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT name FROM pragma_table_info('owner_payment_links') WHERE name IN ('upi_id','payee_name') ORDER BY name" --json | grep -q '"upi_id"'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify native Owner session schema

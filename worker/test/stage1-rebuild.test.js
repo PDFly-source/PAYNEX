@@ -46,9 +46,11 @@ function createRealSqliteD1({ seedDuplicateObservations = false } = {}) {
     `);
   }
 
+  sqlite.exec(readMigration("0020_v2_double_entry_ledger.sql"));
   sqlite.exec(readMigration("0040_personal_utr_uniqueness.sql"));
   sqlite.exec(readMigration("0041_ledger_entries_stage1.sql"));
   sqlite.exec(readMigration("0042_stage1_links_and_checkout.sql"));
+  sqlite.exec(readMigration("0043_owner_ledger_entries_and_backfill.sql"));
 
   const normalizeBindings = (args) => args.map((v) => (v === undefined ? null : v));
 
@@ -181,7 +183,7 @@ test("M1 & A1: fail closed 503 when allowlist unset/comma-list, Google non-owner
   const env = {
     DB: db,
     ADMIN_ACCESS_KEY: adminKey,
-    OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com",
+    OWNER_ALLOWLIST_EMAIL: "owner@example.test",
     NATIVE_GOOGLE_CLIENT_ID: "test-client-id.apps.googleusercontent.com"
   };
   const nonceRes = await (await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/nonce", { method: "POST" }), env)).json();
@@ -244,7 +246,7 @@ test("M1 & A1: fail closed 503 when allowlist unset/comma-list, Google non-owner
 
 test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
   const db = createRealSqliteD1();
-  const env = { DB: db, ADMIN_ACCESS_KEY: "d".repeat(64), OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com" };
+  const env = { DB: db, ADMIN_ACCESS_KEY: "d".repeat(64), OWNER_ALLOWLIST_EMAIL: "owner@example.test" };
   const s = await signAdminIn(env);
   const auth = { authorization: "Bearer " + s.access_token };
 
@@ -256,7 +258,7 @@ test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
   // Confirm profile
   await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
     method: "PATCH", headers: auth,
-    body: JSON.stringify({ upi_id: "kr69@ptyes", payee_name: "prasanta kr das", collection_enabled: true })
+    body: JSON.stringify({ upi_id: "owner@upi", payee_name: "Example Owner", collection_enabled: true })
   }), env, "*", json);
 
   // M2: Concurrent double-create with same Idempotency-Key -> 1 order
@@ -289,8 +291,8 @@ test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
   }), env, "*", json)).json();
 
   // M3: Order snapshot preserved
-  assert.equal(oRs5.upi_id, "kr69@ptyes");
-  assert.equal(oRs5.payee_name, "prasanta kr das");
+  assert.equal(oRs5.upi_id, "owner@upi");
+  assert.equal(oRs5.payee_name, "Example Owner");
 
   // H1: Confirm-vs-reject concurrency on oRs9 -> one wins (200), one gets 409
   const [resConfirm, resReject] = await Promise.all([
@@ -347,7 +349,7 @@ test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
 
   // M3: Changing UPI resets collection_enabled=0, and M4 /pay + /checkout GET refuse with 410
   const changed = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
-    method: "PATCH", headers: auth, body: JSON.stringify({ upi_id: "newupi@ptyes", payee_name: "prasanta kr das" })
+    method: "PATCH", headers: auth, body: JSON.stringify({ upi_id: "newupi@ptyes", payee_name: "Example Owner" })
   }), env, "*", json)).json();
   assert.equal(changed.collection_enabled, false);
 
@@ -360,7 +362,7 @@ test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
 
 test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired link 410, CHECK probe, batch rollback, self-heal, M2 TTL, H2 all methods", async () => {
   const db = createRealSqliteD1();
-  const env = { DB: db, ADMIN_ACCESS_KEY: "e".repeat(64), OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com" };
+  const env = { DB: db, ADMIN_ACCESS_KEY: "e".repeat(64), OWNER_ALLOWLIST_EMAIL: "owner@example.test" };
 
   // H2: GET & DELETE on retired legacy routes also return 410 Gone
   for (const [method, url] of [
@@ -394,7 +396,7 @@ test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired 
   const auth = { authorization: "Bearer " + s2.access_token };
   await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
     method: "PATCH", headers: auth,
-    body: JSON.stringify({ upi_id: "kr69@ptyes", payee_name: "prasanta kr das", collection_enabled: true })
+    body: JSON.stringify({ upi_id: "owner@upi", payee_name: "Example Owner", collection_enabled: true })
   }), env, "*", json);
 
   // Duplicate UTR confirm -> 409 duplicate_utr + owner_utr_reviews entry
@@ -416,7 +418,7 @@ test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired 
 
   // Expired link -> 410 link_expired
   db.sqlite.prepare(
-    "INSERT INTO owner_payment_links (id,merchant_id,token,upi_id,payee_name,label,amount_minor,enabled,max_uses,uses,expires_at) VALUES ('l-exp','owner-singleton','expired_token_123456','kr69@ptyes','prasanta kr das','Old',500,1,5,0,datetime('now','-10 minutes'))"
+    "INSERT INTO owner_payment_links (id,merchant_id,token,upi_id,payee_name,label,amount_minor,enabled,max_uses,uses,expires_at) VALUES ('l-exp','owner-singleton','expired_token_123456','owner@upi','Example Owner','Old',500,1,5,0,datetime('now','-10 minutes'))"
   ).run();
   const expGet = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/checkout/expired_token_123456"), env, "*", json);
   assert.equal(expGet.status, 410);
@@ -424,21 +426,21 @@ test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired 
 
   // CHECK constraint probes: bank_verified=1 and offset_paise=1 must fail
   assert.throws(() => {
-    db.sqlite.prepare("INSERT INTO ledger_entries (id,merchant_id,order_id,entry_type,direction,amount_minor,attested_by,bank_verified) VALUES ('le-bad','owner-singleton','ord-bad','owner_collection','credit',100,'x',1)").run();
+    db.sqlite.prepare("INSERT INTO owner_ledger_entries (id,merchant_id,order_id,entry_type,direction,amount_minor,attested_by,bank_verified) VALUES ('le-bad','owner-singleton','ord-bad','owner_collection','credit',100,'x',1)").run();
   }, /CHECK constraint failed/);
   assert.throws(() => {
     db.sqlite.prepare("INSERT INTO owner_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,expires_at) VALUES ('o-bad','owner-singleton','REF-BAD',100,1,100,datetime('now','+10 minutes'))").run();
   }, /CHECK constraint failed/);
 
   // already_confirmed replay self-heals a crash-orphaned confirmed order missing ledger_entries
-  db.sqlite.prepare("DELETE FROM ledger_entries WHERE order_id=?").run(o1.order.id);
-  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM ledger_entries WHERE order_id=?").get(o1.order.id).c, 0);
+  db.sqlite.prepare("DELETE FROM owner_ledger_entries WHERE order_id=?").run(o1.order.id);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_ledger_entries WHERE order_id=?").get(o1.order.id).c, 0);
   const healRes = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o1.order.id}/confirm`, {
     method: "POST", headers: auth, body: JSON.stringify({ attestation: true })
   }), env, "*", json);
   assert.equal(healRes.status, 200);
   assert.equal((await healRes.json()).already_confirmed, true);
-  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM ledger_entries WHERE order_id=?").get(o1.order.id).c, 1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_ledger_entries WHERE order_id=?").get(o1.order.id).c, 1);
 
   // batch() rollback failure test: if 2nd statement in batch throws, 1st statement (order update) rolls back
   const o3 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
@@ -462,16 +464,59 @@ test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired 
   }), { ...env, DB: failingDb }, "*", json);
   assert.equal(rbRes.status, 500);
   assert.equal(db.sqlite.prepare("SELECT status FROM owner_orders WHERE id=?").get(o3.order.id).status, "pending");
-  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM ledger_entries WHERE order_id=?").get(o3.order.id).c, 0);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_ledger_entries WHERE order_id=?").get(o3.order.id).c, 0);
 
   // M2 stale pending reservation TTL cleanup (>60s old pending row is evicted and retried)
   const cryptoMod = await import("node:crypto");
   const staleHash = cryptoMod.createHash("sha256").update("stale-idem-key").digest("hex");
   db.sqlite.prepare(
-    "INSERT INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json,created_at) VALUES ('owner_order_create',?,'old','pending','',datetime('now','-120 seconds'))"
+    "INSERT INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json,created_at) VALUES ('owner_order_create',?,'old','pending:old-fence','',datetime('now','-120 seconds'))"
   ).run(staleHash);
   const retryRes = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
     method: "POST", headers: { ...auth, "idempotency-key": "stale-idem-key" }, body: JSON.stringify({ amount_minor: 100 })
   }), env, "*", json);
   assert.equal(retryRes.status, 201);
+});
+
+test("Stage 1.3: 0020+0043 co-exist, remaining merchant routes retired (410), link creation refused when disabled, and 0043 backfill", async () => {
+  const db = createRealSqliteD1();
+  const env = { DB: db, ADMIN_ACCESS_KEY: "f".repeat(64), OWNER_ALLOWLIST_EMAIL: "owner@example.test" };
+
+  // Remaining merchant routes retired with 410 Gone
+  for (const [method, url] of [
+    ["GET", "https://paynex.test/api/v1/transactions"],
+    ["GET", "https://paynex.test/api/v1/refunds"],
+    ["POST", "https://paynex.test/api/v1/refunds"],
+    ["GET", "https://paynex.test/api/v1/webhooks"],
+    ["GET", "https://paynex.test/api/v1/ledger/journals"],
+    ["GET", "https://paynex.test/api/v1/limited/profile"],
+    ["GET", "https://paynex.test/api/v1/sandbox/me"]
+  ]) {
+    const r = await worker.fetch(new Request(url, { method, body: method === "POST" ? "{}" : undefined }), env);
+    assert.equal(r.status, 410, `Expected 410 for ${method} ${url}`);
+  }
+
+  // Link creation refused when profile unconfigured / collection disabled
+  const s = await signAdminIn(env);
+  const auth = { authorization: "Bearer " + s.access_token };
+  const linkBlocked = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/payment-links", {
+    method: "POST", headers: { ...auth, "idempotency-key": "blk-lnk-1" }, body: JSON.stringify({ amount_minor: 500 })
+  }), env, "*", json);
+  assert.equal(linkBlocked.status, 409);
+  assert.equal((await linkBlocked.json()).code, "collection_not_confirmed");
+
+  // 0043 backfill populates empty upi_id/payee_name on owner_payment_links from owner_profile
+  db.sqlite.prepare("INSERT INTO owner_profile (id,merchant_id,owner_email,upi_id,payee_name,collection_enabled) VALUES ('owner','owner-singleton','owner@example.test','owner@upi','Example Owner',1)").run();
+  db.sqlite.prepare("INSERT INTO owner_payment_links (id,merchant_id,token,upi_id,payee_name,amount_minor) VALUES ('lnk-bf','owner-singleton','tok_backfill_12345','','',500)").run();
+  db.sqlite.exec(readMigration("0043_owner_ledger_entries_and_backfill.sql"));
+  const backfilled = db.sqlite.prepare("SELECT upi_id,payee_name FROM owner_payment_links WHERE id='lnk-bf'").get();
+  assert.equal(backfilled.upi_id, "owner@upi");
+  assert.equal(backfilled.payee_name, "Example Owner");
+
+  // Confirm 0020 ledger_entries and 0043 owner_ledger_entries both exist with distinct schemas
+  const cols0020 = db.sqlite.prepare("SELECT name FROM pragma_table_info('ledger_entries')").all().map((r) => r.name);
+  const cols0043 = db.sqlite.prepare("SELECT name FROM pragma_table_info('owner_ledger_entries')").all().map((r) => r.name);
+  assert.ok(cols0020.includes("journal_id"));
+  assert.ok(cols0043.includes("order_id"));
+  assert.ok(cols0043.includes("bank_verified"));
 });

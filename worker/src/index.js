@@ -655,7 +655,12 @@ export default {
       url.pathname === "/api/v1/orders" || url.pathname.startsWith("/api/v1/orders/") ||
       url.pathname === "/api/v1/payment-attempts" || url.pathname.startsWith("/api/v1/payment-attempts/") ||
       url.pathname === "/api/v1/payment-links" || url.pathname.startsWith("/api/v1/payment-links/") ||
-      url.pathname === "/api/v1/limited/api-keys" || url.pathname.startsWith("/api/v1/limited/api-keys/")
+      url.pathname === "/api/v1/limited" || url.pathname.startsWith("/api/v1/limited/") ||
+      url.pathname === "/api/v1/sandbox" || url.pathname.startsWith("/api/v1/sandbox/") ||
+      url.pathname === "/api/v1/transactions" || url.pathname.startsWith("/api/v1/transactions/") ||
+      url.pathname === "/api/v1/refunds" || url.pathname.startsWith("/api/v1/refunds/") ||
+      url.pathname === "/api/v1/webhooks" || url.pathname.startsWith("/api/v1/webhooks/") ||
+      url.pathname === "/api/v1/ledger" || url.pathname.startsWith("/api/v1/ledger/")
     ) {
       return json({ error: "Legacy merchant endpoint retired; use Stage 1 owner endpoints", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
     }

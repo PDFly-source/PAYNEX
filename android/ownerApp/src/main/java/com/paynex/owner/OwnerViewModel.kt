@@ -114,6 +114,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     val ui: StateFlow<OwnerUiState> = _ui.asStateFlow()
 
     init {
+        prefs.edit().remove("base_url").apply()
         bootstrap()
     }
 

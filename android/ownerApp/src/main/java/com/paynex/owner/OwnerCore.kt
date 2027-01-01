@@ -12,13 +12,11 @@ enum class SessionState { NONE, ACTIVE, EXPIRED }
  */
 object OwnerCore {
     const val DEFAULT_STAGING_BASE = "https://paynex-api-v2-staging.sbn50088.workers.dev"
-    const val DEFAULT_PROD_BASE = "https://paynex-api.sbn50088.workers.dev"
     const val DEFAULT_UPI_ID = "kr69@ptyes"
     const val DEFAULT_PAYEE_NAME = "prasanta kr das"
 
     val PINNED_HOSTS = setOf(
-        "paynex-api-v2-staging.sbn50088.workers.dev",
-        "paynex-api.sbn50088.workers.dev"
+        "paynex-api-v2-staging.sbn50088.workers.dev"
     )
 
     private val AMOUNT = Regex("^\\d{1,9}(\\.\\d{1,2})?$")

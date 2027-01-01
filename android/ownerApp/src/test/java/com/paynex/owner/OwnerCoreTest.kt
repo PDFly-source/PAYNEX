@@ -39,8 +39,8 @@ class OwnerCoreTest {
     @Test
     fun `worker url must be https and pinned`() {
         assertNull(OwnerCore.validateHttpsBase("https://paynex-api-v2-staging.sbn50088.workers.dev"))
-        assertNull(OwnerCore.validateHttpsBase("https://paynex-api.sbn50088.workers.dev"))
-        assertNotNull(OwnerCore.validateHttpsBase("http://paynex-api.sbn50088.workers.dev"))
+        assertNotNull(OwnerCore.validateHttpsBase("https://paynex-api.sbn50088.workers.dev"))
+        assertNotNull(OwnerCore.validateHttpsBase("http://paynex-api-v2-staging.sbn50088.workers.dev"))
         assertNotNull(OwnerCore.validateHttpsBase("https://evil.example.com"))
         assertNotNull(OwnerCore.validateHttpsBase(""))
     }

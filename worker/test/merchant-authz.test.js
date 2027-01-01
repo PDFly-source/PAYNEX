@@ -74,9 +74,9 @@ test("H2: /api/v1/merchant/upi GET and POST are retired with 410 and zero writes
   }
 });
 
-test("a limited key without an owner session cannot open limited routes", async () => {
+test("H2: /api/v1/limited/profile is retired with 410", async () => {
   const { response } = await call("/api/v1/limited/profile", { key: LIMITED_KEY, env: fakeEnv({ limitedKeyRegistered: true }) });
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 410);
 });
 
 test("a merchant key never reaches an admin surface", async () => {

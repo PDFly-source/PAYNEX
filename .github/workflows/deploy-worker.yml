@@ -269,7 +269,7 @@ jobs:
           set -euo pipefail
           out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='owner_settings';" --json)"
           echo "$out"
-          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0045 already applied (owner_settings exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file ./migrations/0045_master_settings.sql; fi
+          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0045 already applied (owner_settings exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=./migrations/0045_master_settings.sql; fi
       - name: Apply master orders/evidence migration 0046 guarded
         working-directory: worker
         shell: bash
@@ -279,7 +279,7 @@ jobs:
           set -euo pipefail
           out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name='archived_at';" --json)"
           echo "$out"
-          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0046 already applied (owner_orders.archived_at exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file ./migrations/0046_master_orders_evidence.sql; fi
+          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0046 already applied (owner_orders.archived_at exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=./migrations/0046_master_orders_evidence.sql; fi
       - name: Verify master schema
         working-directory: worker
         shell: bash

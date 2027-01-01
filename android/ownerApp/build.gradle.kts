@@ -26,6 +26,8 @@ android {
             // apksigner a2f121...). Local builds without the env var keep the
             // AGP default behaviour.
             val ciKeystore = System.getenv("PAYNEX_DEBUG_KEYSTORE_PATH")
+                ?: System.getenv("HOME")?.let { "$it/.android/debug.keystore" }
+                    ?.takeIf { file(it).exists() }
             if (!ciKeystore.isNullOrBlank()) {
                 storeFile = file(ciKeystore)
                 storePassword = System.getenv("PAYNEX_DEBUG_KEYSTORE_PASS") ?: "android"

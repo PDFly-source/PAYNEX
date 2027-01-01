@@ -16,6 +16,11 @@ on:
         required: true
         type: boolean
         default: false
+      stage1_launch_confirmation:
+        description: Optional — type APPLY-STAGE-1 to apply Stage 1 migrations 0039-0043
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -58,7 +63,7 @@ jobs:
           curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/paynex-api/secrets" \
             > /tmp/paynex-production-secrets.json
-          for secret in BETTER_AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAIL WEBHOOK_ENCRYPTION_KEY; do
+          for secret in BETTER_AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ADMIN_EMAIL WEBHOOK_ENCRYPTION_KEY ADMIN_ACCESS_KEY OWNER_ALLOWLIST_EMAIL NATIVE_GOOGLE_CLIENT_ID; do
             if ! jq -e --arg name "$secret" '.result[]? | select(.name == $name)' /tmp/paynex-production-secrets.json >/dev/null; then
               echo "::error::Missing required production Worker secret: $secret"
               exit 1
@@ -235,22 +240,40 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply Stage 1 owner profile singleton schema (idempotent)
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0039_owner_profile_singleton.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply Stage 1 personal UTR uniqueness schema (idempotent)
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0040_personal_utr_uniqueness.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      - name: Apply Stage 1 ledger entries schema (idempotent)
-        run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0041_ledger_entries_stage1.sql
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply Stage 1 links and checkout schema (idempotent)
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0042_stage1_links_and_checkout.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Guarded ALTER for Stage 1.3 columns if missing
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          add_col_if_missing() {
+            local tbl="$1" col="$2" def="$3"
+            local out
+            out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('${tbl}') WHERE name='${col}'" --json)"
+            if ! printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
+              npx wrangler@4.173.0 d1 execute paynex-db --remote --command "ALTER TABLE ${tbl} ADD COLUMN ${col} ${def}"
+            fi
+          }
+          add_col_if_missing owner_payment_links upi_id "TEXT NOT NULL DEFAULT ''"
+          add_col_if_missing owner_payment_links payee_name "TEXT NOT NULL DEFAULT ''"
+          add_col_if_missing owner_idempotency_keys request_hash "TEXT NOT NULL DEFAULT ''"
       - name: Apply Stage 1.3 owner_ledger_entries and backfill (idempotent)
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
         run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0043_owner_ledger_entries_and_backfill.sql
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -278,14 +301,26 @@ jobs:
           grep -q '"native_owner_sessions"' /tmp/native_owner_sessions.json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('merchant_customers,merchant_discounts,support_tickets,support_messages,merchant_branding,merchant_integrations,upi_mandates,loyalty_accounts,loyalty_points_ledger') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_customers_merchant,idx_discounts_merchant,idx_tickets_merchant,idx_messages_ticket,idx_integrations_merchant,idx_loyalty_ledger_merchant') ORDER BY name" --json
-          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('owner_profile','owner_idempotency_keys','native_owner_refresh_history','owner_orders','utr_quarantine','owner_utr_reviews','owner_ledger_entries','owner_payment_links','owner_public_orders') ORDER BY name" --json
-          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('owner_ledger_entries') WHERE name IN ('order_id','attested_by','bank_verified') ORDER BY name" --json
-          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM pragma_table_info('owner_payment_links') WHERE name IN ('upi_id','payee_name') ORDER BY name" --json
-          npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_owner_orders_merchant_utr_confirmed','idx_localproof_observations_merchant_utr') ORDER BY name" --json
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name='native_owner_google_nonces'" --json > /tmp/native_owner_google_nonces.json
           grep -q '"native_owner_google_nonces"' /tmp/native_owner_google_nonces.json
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Verify Stage 1.3 production schema columns (count-based PRAGMA assertions)
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          check_cols() {
+            local tbl="$1" cols="$2" expected="$3"
+            local out
+            out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS cnt FROM pragma_table_info('${tbl}') WHERE name IN (${cols})" --json)"
+            printf '%s' "$out" | grep -Eq "\"cnt\"[[:space:]]*:[[:space:]]*${expected}\\b" || { echo "::error::${tbl} missing expected columns (${expected})"; exit 1; }
+          }
+          check_cols owner_ledger_entries "'id','merchant_id','order_id','entry_type','direction','amount_minor','currency','utr_hash','attested_by','bank_verified','note','created_at'" 12
+          check_cols owner_payment_links "'upi_id','payee_name'" 2
+          check_cols owner_idempotency_keys "'request_hash'" 1
       - name: Deploy production Worker and dashboard assets
         run: npx wrangler@4.173.0 deploy
         env:

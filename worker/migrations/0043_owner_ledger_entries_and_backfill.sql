@@ -1,4 +1,4 @@
--- Stage 1.3: Dedicated owner_ledger_entries table (avoiding collision with 0020 double-entry ledger_entries)
+-- Stage 1.3/1.4: Dedicated owner_ledger_entries table (avoiding collision with 0020 double-entry ledger_entries)
 -- and idempotent backfill of owner_payment_links UPI/payee snapshot from owner_profile.
 -- Additive and idempotent.
 
@@ -23,4 +23,4 @@ CREATE INDEX IF NOT EXISTS idx_owner_ledger_entries_merchant_created
 UPDATE owner_payment_links
    SET upi_id = COALESCE(NULLIF(upi_id, ''), (SELECT upi_id FROM owner_profile WHERE id = 'owner'), ''),
        payee_name = COALESCE(NULLIF(payee_name, ''), (SELECT payee_name FROM owner_profile WHERE id = 'owner'), '')
- WHERE upi_id = '' OR payee_name = '';
+ WHERE upi_id IS NULL OR upi_id = '' OR payee_name IS NULL OR payee_name = '';

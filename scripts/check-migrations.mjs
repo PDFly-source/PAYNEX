@@ -249,8 +249,9 @@ const appliedByPackageScripts = appliedIn(packageScripts);
 const appliedEverywhere = new Set([...appliedByWorkflows, ...appliedByPackageScripts].map((entry) => entry.file));
 
 // 3. every migration must be applied by some executable deployment path
+const SUPERSEDED_NOOP_MIGRATIONS = new Set(["0041_ledger_entries_stage1.sql"]);
 for (const migration of migrations) {
-  if (LEGACY_UNTRACKED.has(migration.file)) continue;
+  if (LEGACY_UNTRACKED.has(migration.file) || SUPERSEDED_NOOP_MIGRATIONS.has(migration.file)) continue;
   if (!appliedEverywhere.has(migration.file)) {
     fail(
       `${migration.file} is not applied by any executable \`d1 execute --file\` workflow command or ` +
@@ -264,7 +265,7 @@ const stagingSource = workflowSources.get(STAGING_DEPLOYER);
 if (!stagingSource) fail(`${STAGING_DEPLOYER} is missing, so staging migration coverage cannot be verified`);
 const stagingReferences = appliedIn(stagingSource ? stagingSource.text : "");
 const stagingCounts = countByFile(stagingReferences);
-for (const migration of migrations.filter((entry) => entry.number >= STAGING_REQUIRED_FROM)) {
+for (const migration of migrations.filter((entry) => entry.number >= STAGING_REQUIRED_FROM && !SUPERSEDED_NOOP_MIGRATIONS.has(entry.file))) {
   const count = stagingCounts.get(migration.file) || 0;
   if (count === 0) fail(`${STAGING_DEPLOYER} never applies ${migration.file}`);
   if (count > 1) fail(`${STAGING_DEPLOYER} applies ${migration.file} ${count} times`);
@@ -287,7 +288,7 @@ const productionCommands = productionSource ? productionSource.text : "";
 const productionReferences = appliedIn(productionCommands);
 const productionCounts = countByFile(productionReferences);
 
-for (const migration of migrations.filter((entry) => entry.number >= PRODUCTION_REQUIRED_FROM)) {
+for (const migration of migrations.filter((entry) => entry.number >= PRODUCTION_REQUIRED_FROM && !SUPERSEDED_NOOP_MIGRATIONS.has(entry.file))) {
   const count = productionCounts.get(migration.file) || 0;
   if (count === 0) fail(`${PRODUCTION_WORKFLOW} never applies ${migration.file}, which production requires`);
   if (count > 1) fail(`${PRODUCTION_WORKFLOW} applies ${migration.file} ${count} times`);
@@ -450,7 +451,7 @@ if (problems.length > 0) {
 }
 
 const highest = String(migrations[migrations.length - 1].number).padStart(4, "0");
-const productionRequired = migrations.filter((entry) => entry.number >= PRODUCTION_REQUIRED_FROM).length;
+const productionRequired = migrations.filter((entry) => entry.number >= PRODUCTION_REQUIRED_FROM && !SUPERSEDED_NOOP_MIGRATIONS.has(entry.file)).length;
 for (const note of notes) console.log(`note: ${note}`);
 console.log(
   `Migration tracking OK: ${migrations.length} files (highest ${highest}); every file is applied by an executable path; ` +

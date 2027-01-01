@@ -55,7 +55,7 @@ async function reserveIdempotency(env, scope, key, requestHash) {
   const keyHash = await sha256Hex(key);
   const fence = "pending:" + crypto.randomUUID();
   await env.DB.prepare(
-    "DELETE FROM owner_idempotency_keys WHERE scope=? AND key_hash=? AND resource_id LIKE 'pending:%' AND datetime(created_at)<=datetime('now','-60 seconds')"
+    "DELETE FROM owner_idempotency_keys WHERE scope=? AND key_hash=? AND (resource_id='pending' OR resource_id LIKE 'pending:%') AND datetime(created_at)<=datetime('now','-60 seconds')"
   ).bind(scope, keyHash).run().catch(() => {});
   const res = await env.DB.prepare(
     "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json) VALUES (?,?,?,?,'')"
@@ -72,7 +72,7 @@ async function reserveIdempotency(env, scope, key, requestHash) {
   if (existing.request_hash !== requestHash) {
     return { reserved: false, status: 409, body: { error: "Idempotency-Key reused with different request parameters", code: "idempotency_conflict" } };
   }
-  if (!existing.response_json || String(existing.resource_id || "").startsWith("pending:")) {
+  if (!existing.response_json || existing.resource_id === "pending" || String(existing.resource_id || "").startsWith("pending:")) {
     return { reserved: false, status: 409, body: { error: "Request with this Idempotency-Key is already in progress", code: "idempotency_in_progress" } };
   }
   return { reserved: false, status: 200, body: { ...JSON.parse(existing.response_json), idempotent_replay: true } };
@@ -553,9 +553,18 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? AND resource_id=?").bind(reservation.keyHash, reservation.fence).run();
       return json(created.body, created.status, origin);
     }
-    await env.DB.prepare(
+    const upd = await env.DB.prepare(
       "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_order_create' AND key_hash=? AND resource_id=?"
     ).bind(created.body.order.id, JSON.stringify(created.body), reservation.keyHash, reservation.fence).run();
+    if (Number(upd.meta?.changes || 0) !== 1) {
+      const latest = await env.DB.prepare(
+        "SELECT request_hash,resource_id,response_json FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? LIMIT 1"
+      ).bind(reservation.keyHash).first();
+      if (latest && latest.request_hash === requestHash && latest.response_json && latest.resource_id !== "pending" && !String(latest.resource_id || "").startsWith("pending:")) {
+        return json({ ...JSON.parse(latest.response_json), idempotent_replay: true }, 200, origin);
+      }
+      return json({ error: "Idempotency conflict", code: "idempotency_conflict" }, 409, origin);
+    }
     return json(created.body, 201, origin);
   }
 
@@ -712,23 +721,32 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     if (!idem.ok) return idem.response;
     const body = await request.json().catch(() => ({}));
     const amountMinor = Number(body.amount_minor);
+    if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > profile.max_order_minor) {
+      return json({ error: "Invalid link amount", code: "invalid_amount" }, 400, origin);
+    }
+    const maxUses = body.max_uses === undefined || body.max_uses === null ? 1 : Number(body.max_uses);
+    if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 1000) {
+      return json({ error: "Invalid max_uses (must be 1..1000)", code: "invalid_max_uses" }, 400, origin);
+    }
+    let expiryMinutes = null;
+    if (body.expiry_minutes !== undefined && body.expiry_minutes !== null && body.expiry_minutes !== "") {
+      const expNum = Number(body.expiry_minutes);
+      if (!Number.isFinite(expNum) || expNum < 5 || expNum > 43200) {
+        return json({ error: "Invalid expiry_minutes (must be 5..43200)", code: "invalid_expiry" }, 400, origin);
+      }
+      expiryMinutes = expNum;
+    }
     const label = text(body.label, 120) || null;
     const note = text(body.note, 200) || null;
-    const maxUses = Math.max(1, Math.min(1000, Number(body.max_uses || 1)));
-    const expiryMinutes = body.expiry_minutes ?? null;
     const requestHash = await sha256Hex(JSON.stringify({ amountMinor, label, note, maxUses, expiryMinutes }));
 
     const reservation = await reserveIdempotency(env, "owner_link_create", idem.key, requestHash);
     if (!reservation.reserved) return json(reservation.body, reservation.status, origin);
 
-    if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > profile.max_order_minor) {
-      await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? AND resource_id=?").bind(reservation.keyHash, reservation.fence).run();
-      return json({ error: "Invalid link amount", code: "invalid_amount" }, 400, origin);
-    }
     const id = crypto.randomUUID();
     const token = newToken(18);
     const expiresAt = expiryMinutes
-      ? new Date(Date.now() + Math.max(5, Math.min(43200, Number(expiryMinutes))) * 60000).toISOString()
+      ? new Date(Date.now() + expiryMinutes * 60000).toISOString()
       : null;
 
     await env.DB.prepare(
@@ -754,9 +772,18 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       },
       bank_verified: false
     };
-    await env.DB.prepare(
+    const upd = await env.DB.prepare(
       "UPDATE owner_idempotency_keys SET resource_id=?, response_json=? WHERE scope='owner_link_create' AND key_hash=? AND resource_id=?"
     ).bind(id, JSON.stringify(payload), reservation.keyHash, reservation.fence).run();
+    if (Number(upd.meta?.changes || 0) !== 1) {
+      const latest = await env.DB.prepare(
+        "SELECT request_hash,resource_id,response_json FROM owner_idempotency_keys WHERE scope='owner_link_create' AND key_hash=? LIMIT 1"
+      ).bind(reservation.keyHash).first();
+      if (latest && latest.request_hash === requestHash && latest.response_json && latest.resource_id !== "pending" && !String(latest.resource_id || "").startsWith("pending:")) {
+        return json({ ...JSON.parse(latest.response_json), idempotent_replay: true }, 200, origin);
+      }
+      return json({ error: "Idempotency conflict", code: "idempotency_conflict" }, 409, origin);
+    }
     return json(payload, 201, origin);
   }
 

@@ -57,6 +57,12 @@ jobs:
         run: |
           APK="android/ownerApp/build/outputs/apk/debug/ownerApp-debug.apk"
           test -s "$APK"
+          echo "APK size bytes: $(stat -c %s "$APK")"
+          sha256sum "$APK"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK"
           python3 - "$APK" <<'PY'
           import sys, zipfile
           p=sys.argv[1]

@@ -166,13 +166,10 @@ test("merchant approval is conditional, audited and issues only hashed API keys"
   assert.match(script, /COMMIT/);
 });
 
-test("audit log API is authenticated, merchant-scoped and bounded", () => {
-  const route = source.slice(source.indexOf('/api/v1/audit-logs'), source.indexOf('/api/v1/audit-logs') + 1500);
-  assert.match(route, /authenticate\(request, env\)/);
-  assert.match(route, /WHERE merchant_id=\?/);
-  assert.match(route, /limitRaw > 100/);
-  assert.match(route, /offsetRaw > 10000/);
-  assert.match(route, /ORDER BY created_at DESC,id DESC/);
+test("audit log API is retired in Stage 1", () => {
+  const route = source.slice(source.indexOf('/api/v1/audit-logs'), source.indexOf('/api/v1/audit-logs') + 1200);
+  assert.match(route, /legacy_endpoint_retired/);
+  assert.match(route, /410/);
 });
 
 test("dashboard renders merchant security activity history", async () => {
@@ -192,13 +189,13 @@ test("admin API requires a verified session and exact configured email allowlist
   assert.doesNotMatch(source, /ADMIN_API_TOKEN/);
 });
 
-test("admin merchant actions validate status transitions and audit changes", () => {
+test("admin merchant actions validate status transitions, audit changes, and retire pn_live_ issuance", () => {
   assert.match(source, /url\.searchParams\.get\("status"\) \|\| "pending"/);
   assert.match(source, /\["pending", "active", "suspended"\]/);
   assert.match(source, /WHERE id=\? AND status=\?/);
   assert.match(source, /merchant\.approved|merchant\." \+ action/);
-  assert.match(source, /Initial admin-approved key/);
-  assert.match(source, /await sha256\(issuedKey\)/);
+  assert.match(source, /api_key_issuance_retired:\s*true/);
+  assert.doesNotMatch(source, /Initial admin-approved key/);
 });
 
 test("admin dashboard uses Google sign-in and supports merchant review", async () => {
@@ -214,22 +211,18 @@ test("admin dashboard uses Google sign-in and supports merchant review", async (
   assert.doesNotMatch(dashboard, /x-admin-token|id="token"/);
 });
 
-test("webhook delivery history is authenticated, merchant-scoped and paginated", () => {
+test("webhook delivery history is retired in Stage 1", () => {
   const start = source.indexOf('/api/v1/webhook-deliveries');
-  const route = source.slice(start, start + 2600);
-  assert.match(route, /authenticate\(request, env\)/);
-  assert.match(route, /e\.merchant_id=\?/);
-  assert.match(route, /limitRaw > 100/);
-  assert.match(route, /offsetRaw > 10000/);
+  const route = source.slice(start, start + 1500);
+  assert.match(route, /legacy_endpoint_retired/);
+  assert.match(route, /410/);
 });
 
-test("webhook retry only requeues failed deliveries for the owning merchant enabled endpoint", () => {
+test("webhook retry is retired in Stage 1", () => {
   const start = source.indexOf('/api/v1/webhook-deliveries/');
-  const route = source.slice(start, start + 1900);
-  assert.match(route, /status='failed'/);
-  assert.match(route, /merchant_id=\?/);
-  assert.match(route, /enabled=1/);
-  assert.match(route, /webhook\.delivery_retried/);
+  const route = source.slice(start, start + 1500);
+  assert.match(route, /legacy_endpoint_retired/);
+  assert.match(route, /410/);
 });
 
 test("merchant dashboard supports endpoint creation, disable, secret reveal and delivery retry", async () => {

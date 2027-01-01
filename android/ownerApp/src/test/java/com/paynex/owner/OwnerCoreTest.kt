@@ -30,10 +30,10 @@ class OwnerCoreTest {
 
     @Test
     fun `upi ids are validated before any intent is built`() {
-        assertTrue(OwnerCore.isValidUpiId("kr69@ptyes"))
-        assertFalse(OwnerCore.isValidUpiId("kr69"))
-        assertFalse(OwnerCore.isValidUpiId("@ptyes"))
-        assertFalse(OwnerCore.isValidUpiId("kr 69@ptyes"))
+        assertTrue(OwnerCore.isValidUpiId("owner@upi"))
+        assertFalse(OwnerCore.isValidUpiId("owner"))
+        assertFalse(OwnerCore.isValidUpiId("@upi"))
+        assertFalse(OwnerCore.isValidUpiId("owner 1@upi"))
     }
 
     @Test
@@ -47,9 +47,9 @@ class OwnerCoreTest {
 
     @Test
     fun `upi intent uses exact amount, URL-encoded payee name, and order reference`() {
-        val intent = OwnerCore.buildUpiIntent("kr69@ptyes", "prasanta kr das", 500L, "PNX123456", "Coffee")
+        val intent = OwnerCore.buildUpiIntent("owner@upi", "Example Owner", 500L, "PNX123456", "Coffee")
         assertEquals(
-            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR&tr=PNX123456&tn=Coffee",
+            "upi://pay?pa=owner%40upi&pn=Example%20Owner&am=5.00&cu=INR&tr=PNX123456&tn=Coffee",
             intent
         )
     }

@@ -652,6 +652,9 @@ export default {
     if (
       url.pathname === "/api/v1/api-keys" || url.pathname.startsWith("/api/v1/api-keys/") ||
       url.pathname === "/api/v1/merchant/upi" ||
+      url.pathname === "/api/v1/merchant/checkout-preferences" || url.pathname.startsWith("/api/v1/merchant/checkout-preferences/") ||
+      url.pathname === "/api/v1/merchant/provider-connections" || url.pathname.startsWith("/api/v1/merchant/provider-connections/") ||
+      url.pathname === "/api/v1/merchant/limited-dashboard" || url.pathname.startsWith("/api/v1/merchant/limited-dashboard/") ||
       url.pathname === "/api/v1/orders" || url.pathname.startsWith("/api/v1/orders/") ||
       url.pathname === "/api/v1/payment-attempts" || url.pathname.startsWith("/api/v1/payment-attempts/") ||
       url.pathname === "/api/v1/payment-links" || url.pathname.startsWith("/api/v1/payment-links/") ||
@@ -660,7 +663,18 @@ export default {
       url.pathname === "/api/v1/transactions" || url.pathname.startsWith("/api/v1/transactions/") ||
       url.pathname === "/api/v1/refunds" || url.pathname.startsWith("/api/v1/refunds/") ||
       url.pathname === "/api/v1/webhooks" || url.pathname.startsWith("/api/v1/webhooks/") ||
-      url.pathname === "/api/v1/ledger" || url.pathname.startsWith("/api/v1/ledger/")
+      url.pathname === "/api/v1/webhook-deliveries" || url.pathname.startsWith("/api/v1/webhook-deliveries/") ||
+      url.pathname === "/api/v1/ledger" || url.pathname.startsWith("/api/v1/ledger/") ||
+      url.pathname === "/api/v1/offers" || url.pathname.startsWith("/api/v1/offers/") ||
+      url.pathname === "/api/v1/subscriptions" || url.pathname.startsWith("/api/v1/subscriptions/") ||
+      url.pathname === "/api/v1/purchases" || url.pathname.startsWith("/api/v1/purchases/") ||
+      url.pathname === "/api/v1/bookings" || url.pathname.startsWith("/api/v1/bookings/") ||
+      url.pathname === "/api/v1/customer-entitlements" || url.pathname.startsWith("/api/v1/customer-entitlements/") ||
+      url.pathname === "/api/v1/billing" || url.pathname.startsWith("/api/v1/billing/") ||
+      url.pathname === "/api/v1/audit-logs" || url.pathname.startsWith("/api/v1/audit-logs/") ||
+      url.pathname === "/api/v1/summary" || url.pathname.startsWith("/api/v1/summary/") ||
+      url.pathname === "/api/v1/analytics" || url.pathname.startsWith("/api/v1/analytics/") ||
+      url.pathname === "/api/v1/foundation" || url.pathname.startsWith("/api/v1/foundation/")
     ) {
       return json({ error: "Legacy merchant endpoint retired; use Stage 1 owner endpoints", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
     }
@@ -682,13 +696,20 @@ export default {
       if (personalResponse) return personalResponse;
     }
     if (url.pathname.startsWith("/api/v1/localproof/")) {
+      const isObservationPost = url.pathname === "/api/v1/localproof/observations" && request.method === "POST";
+      if (!isObservationPost) {
+        const ownerSession = await verifyNativeOwnerAccess(request, env);
+        if (!ownerSession && isMerchantApiKey) {
+          return json({ error: "LocalProof management is owner-only", code: "owner_only" }, 403, origin);
+        }
+      }
       const authenticateLocalProof = async (req, envArg) => {
         const ownerSession = await verifyNativeOwnerAccess(req, envArg);
         if (ownerSession) {
           const prof = await envArg.DB.prepare("SELECT merchant_id FROM owner_profile WHERE id='owner' LIMIT 1").first().catch(() => null);
           return prof?.merchant_id || "owner-singleton";
         }
-        return authenticate(req, envArg);
+        return null;
       };
       const localProofResponse = await handleLocalProofRequest(request, env, origin, authenticateLocalProof, json);
       if (localProofResponse) return localProofResponse;
@@ -1221,15 +1242,9 @@ export default {
           const updated = await env.DB.prepare("UPDATE merchants SET status=? WHERE id=? AND status=?")
             .bind(nextStatus, merchantId, expectedStatus).run();
           if (!updated.meta?.changes) return json({ error: "Merchant not found or status has changed" }, 409, origin);
-          let issuedKey = null;
-          if (action === "approve") {
-            issuedKey = "pn_live_" + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
-            await env.DB.prepare("INSERT INTO api_keys (id,merchant_id,key_hash,label) VALUES (?,?,?,'Initial admin-approved key')")
-              .bind(makeId(), merchantId, await sha256(issuedKey)).run();
-          }
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) VALUES (?,?,'admin',?,'merchant',?)")
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
-          return json({ merchant_id: merchantId, status: nextStatus, ...(issuedKey ? { api_key: issuedKey, warning: "Copy this key now. It cannot be shown again." } : {}) }, 200, origin);
+          return json({ merchant_id: merchantId, status: nextStatus, ...(action === "approve" ? { api_key_issuance_retired: true } : {}) }, 200, origin);
         }
         if (request.method === "POST" && url.pathname === "/api/admin/legacy-applications/import") {
           const rawBody = await request.text();

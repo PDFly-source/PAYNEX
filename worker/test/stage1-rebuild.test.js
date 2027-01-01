@@ -520,3 +520,137 @@ test("Stage 1.3: 0020+0043 co-exist, remaining merchant routes retired (410), li
   assert.ok(cols0043.includes("order_id"));
   assert.ok(cols0043.includes("bank_verified"));
 });
+
+test("Stage 1.4: retired merchant surface returns 410 (GET/POST/DELETE bare+subpath), Bearer pn_ -> 403 owner_only, old-0042+guard+0043, and M2 validation", async () => {
+  const db = createRealSqliteD1();
+  const env = { DB: db, ADMIN_ACCESS_KEY: "a".repeat(64), OWNER_ALLOWLIST_EMAIL: "owner@example.test" };
+
+  const retiredPrefixes = [
+    "/api/v1/webhook-deliveries",
+    "/api/v1/merchant/checkout-preferences",
+    "/api/v1/merchant/provider-connections",
+    "/api/v1/merchant/limited-dashboard",
+    "/api/v1/offers",
+    "/api/v1/subscriptions",
+    "/api/v1/purchases",
+    "/api/v1/bookings",
+    "/api/v1/customer-entitlements",
+    "/api/v1/billing",
+    "/api/v1/audit-logs",
+    "/api/v1/summary",
+    "/api/v1/analytics",
+    "/api/v1/foundation"
+  ];
+  for (const prefix of retiredPrefixes) {
+    for (const path of [prefix, `${prefix}/sub-123`]) {
+      for (const method of ["GET", "POST", "DELETE"]) {
+        const res = await worker.fetch(new Request(`https://paynex.test${path}`, {
+          method,
+          headers: method === "POST" ? { "content-type": "application/json" } : {},
+          body: method === "POST" ? "{}" : undefined
+        }), env);
+        assert.equal(res.status, 410, `Expected 410 for ${method} ${path}, got ${res.status}`);
+        const body = await res.json();
+        assert.equal(body.code, "legacy_endpoint_retired");
+      }
+    }
+  }
+
+  // Bearer pn_ on owner / personal / sweep / localproof management routes -> 403 owner_only (not 401)
+  for (const [method, path] of [
+    ["GET", "/api/v1/owner/profile"],
+    ["GET", "/api/v1/personal/orders"],
+    ["POST", "/api/v1/personal/sweep"],
+    ["GET", "/api/v1/localproof/devices"]
+  ]) {
+    const res = await worker.fetch(new Request(`https://paynex.test${path}`, {
+      method,
+      headers: { authorization: "Bearer pn_live_merchant_key_test" },
+      body: method === "POST" ? "{}" : undefined
+    }), env);
+    assert.equal(res.status, 403, `Expected 403 owner_only for ${method} ${path}, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.code, "owner_only");
+  }
+
+  // Old-shaped 0042 (missing upi_id/payee_name on owner_payment_links and request_hash on owner_idempotency_keys) + PRAGMA-guarded ALTER + 0043
+  const { DatabaseSync } = await import("node:sqlite");
+  const oldDb = new DatabaseSync(":memory:");
+  oldDb.exec(readMigration("0020_v2_double_entry_ledger.sql"));
+  oldDb.exec(`
+    CREATE TABLE owner_profile (
+      id TEXT PRIMARY KEY DEFAULT 'owner',
+      merchant_id TEXT NOT NULL,
+      owner_email TEXT NOT NULL,
+      upi_id TEXT NOT NULL,
+      payee_name TEXT NOT NULL,
+      collection_enabled INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE owner_payment_links (
+      id TEXT PRIMARY KEY,
+      merchant_id TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      label TEXT,
+      amount_minor INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      note TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      max_uses INTEGER NOT NULL DEFAULT 1,
+      uses INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT,
+      disabled_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE owner_idempotency_keys (
+      scope TEXT NOT NULL,
+      key_hash TEXT NOT NULL,
+      resource_id TEXT NOT NULL,
+      response_json TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (scope, key_hash)
+    );
+  `);
+  oldDb.prepare("INSERT INTO owner_profile (id,merchant_id,owner_email,upi_id,payee_name,collection_enabled) VALUES ('owner','owner-singleton','owner@example.test','owner@upi','Example Owner',1)").run();
+  oldDb.prepare("INSERT INTO owner_payment_links (id,merchant_id,token,amount_minor) VALUES ('old-lnk','owner-singleton','tok_old_123456',500)").run();
+  // Apply PRAGMA-guarded ALTERs just like deploy workflows
+  const hasCol = (tbl, col) => oldDb.prepare(`SELECT COUNT(*) AS c FROM pragma_table_info('${tbl}') WHERE name=?`).get(col).c > 0;
+  if (!hasCol("owner_payment_links", "upi_id")) oldDb.exec("ALTER TABLE owner_payment_links ADD COLUMN upi_id TEXT NOT NULL DEFAULT ''");
+  if (!hasCol("owner_payment_links", "payee_name")) oldDb.exec("ALTER TABLE owner_payment_links ADD COLUMN payee_name TEXT NOT NULL DEFAULT ''");
+  if (!hasCol("owner_idempotency_keys", "request_hash")) oldDb.exec("ALTER TABLE owner_idempotency_keys ADD COLUMN request_hash TEXT NOT NULL DEFAULT ''");
+  oldDb.exec(readMigration("0043_owner_ledger_entries_and_backfill.sql"));
+  const oldBackfill = oldDb.prepare("SELECT upi_id,payee_name FROM owner_payment_links WHERE id='old-lnk'").get();
+  assert.equal(oldBackfill.upi_id, "owner@upi");
+  assert.equal(oldBackfill.payee_name, "Example Owner");
+  assert.ok(oldDb.prepare("SELECT name FROM pragma_table_info('ledger_entries')").all().some((r) => r.name === "journal_id"));
+  assert.ok(oldDb.prepare("SELECT name FROM pragma_table_info('owner_ledger_entries')").all().some((r) => r.name === "order_id"));
+
+  // M2: invalid link numerics rejected BEFORE reserving idempotency; active Stage 1 routes (/pay, checkout claim, ledger) work
+  const s = await signAdminIn(env);
+  const auth = { authorization: "Bearer " + s.access_token };
+  await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
+    method: "PATCH", headers: auth,
+    body: JSON.stringify({ upi_id: "owner@upi", payee_name: "Example Owner", collection_enabled: true })
+  }), env, "*", json);
+
+  const badLink = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/payment-links", {
+    method: "POST", headers: { ...auth, "idempotency-key": "m2-preval-1" },
+    body: JSON.stringify({ amount_minor: 500, max_uses: 0 })
+  }), env, "*", json);
+  assert.equal(badLink.status, 400);
+  const goodLink = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/payment-links", {
+    method: "POST", headers: { ...auth, "idempotency-key": "m2-preval-1" },
+    body: JSON.stringify({ amount_minor: 500, max_uses: 2, expiry_minutes: 30 })
+  }), env, "*", json);
+  assert.equal(goodLink.status, 201);
+  const { payment_link } = await goodLink.json();
+
+  // /pay/:token and checkout claim still work
+  const payPage = await worker.fetch(new Request(`https://paynex.test/pay/${payment_link.token}`), env);
+  assert.equal(payPage.status, 200);
+  const claim = await worker.fetch(new Request(`https://paynex.test/api/v1/checkout/${payment_link.token}/claim`, { method: "POST" }), env);
+  assert.equal(claim.status, 201);
+  const ledger = await worker.fetch(new Request("https://paynex.test/api/v1/owner/ledger", { headers: auth }), env);
+  assert.equal(ledger.status, 200);
+});
+

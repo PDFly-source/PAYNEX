@@ -127,11 +127,20 @@ async function verifyGoogleIdToken(token, env, expectedNonce) {
     if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) {
       return { ok: false, status: 401, code: "invalid_issuer", error: "Google token issuer mismatch" };
     }
-    const allowedAzp = new Set([audience, String(env.NATIVE_GOOGLE_ANDROID_CLIENT_ID || "").trim()].filter(Boolean));
-    if (claims.aud !== audience || (claims.azp && !allowedAzp.has(claims.azp))) {
-      return { ok: false, status: 401, code: "invalid_audience", error: "Google token audience mismatch" };
+    const allowedAzp = new Set([audience, ...String(env.NATIVE_GOOGLE_ANDROID_CLIENT_ID || "").split(",").map((v) => v.trim())].filter(Boolean));
+    // Android Credential Manager tokens: aud = web client, azp = Android client.
+    // Accept azp from the same Google Cloud project as the audience (same
+    // project-number prefix) so every registered Android client works without
+    // a fragile single-ID secret; explicit list above also honoured.
+    const projectOf = (id) => /^([0-9]+)-[a-z0-9]+\.apps\.googleusercontent\.com$/.exec(String(id || ""))?.[1] || "";
+    const azpOk = !claims.azp || allowedAzp.has(claims.azp) || (projectOf(claims.azp) && projectOf(claims.azp) === projectOf(audience));
+    if (claims.aud !== audience) {
+      return { ok: false, status: 401, code: "aud_mismatch", error: "Google token audience mismatch" };
     }
-    if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3600) {
+    if (!azpOk) {
+      return { ok: false, status: 401, code: "azp_mismatch", error: "Google token authorized-party mismatch" };
+    }
+    if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 3900) {
       return { ok: false, status: 401, code: "token_expired", error: "Google token expired" };
     }
     if (!Number.isSafeInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) {
@@ -228,8 +237,8 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
       const nonce = randomToken();
       const now = Math.floor(Date.now() / 1000);
       await env.DB.prepare("INSERT INTO native_owner_google_nonces (nonce_hash,expires_at,created_at,consumed_at) VALUES (?,?,?,NULL)")
-        .bind(await sha256Hex(nonce), now + 300, now).run();
-      return response({ nonce, expires_in: 300 }, 200, origin);
+        .bind(await sha256Hex(nonce), now + 600, now).run();
+      return response({ nonce, expires_in: 600 }, 200, origin);
     } catch {
       return response({ error: "Google sign-in challenge service is unavailable", code: "nonce_service_unavailable" }, 503, origin);
     }

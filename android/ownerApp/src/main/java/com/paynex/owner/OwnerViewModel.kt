@@ -153,10 +153,13 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 val res = PaynexApi.postRefresh(_ui.value.baseUrl, refresh)
                 applyAuthResponse(res)
                 loadProfileAndRoute()
-            } catch (_: Exception) {
-                sessionStore.clear()
-                accessToken = ""
-                _ui.update { it.copy(route = AppRoute.Login) }
+            } catch (e: Exception) {
+                // Only a definitive 401 kills the saved session; offline/5xx keeps it.
+                if (e is PaynexHttpException && e.statusCode == 401) {
+                    sessionStore.clear()
+                    accessToken = ""
+                }
+                _ui.update { it.copy(route = AppRoute.Login, errorMessage = if (e is PaynexHttpException && e.statusCode == 401) null else "Could not restore session (${e.message ?: "network"}). Your saved login is kept; check connection and reopen.") }
             }
         }
     }
@@ -214,6 +217,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyAuthResponse(res: org.json.JSONObject) {
         accessToken = res.optString("access_token", "")
         val refresh = res.optString("refresh_token", "")
+        require(accessToken.isNotBlank() && refresh.isNotBlank()) { "Server sign-in response missing tokens (keys: ${res.keys().asSequence().joinToString()})" }
         if (refresh.isNotBlank()) sessionStore.saveRefreshToken(refresh)
         _ui.update {
             it.copy(

@@ -89,7 +89,11 @@ object OwnerCore {
         "collection_not_confirmed" -> "Confirm your UPI setup before creating orders."
         "idempotency_key_required" -> "Request safety key missing; please retry."
         "attestation_required" -> "Check the attestation box after verifying your bank/UPI app."
-        else -> if (statusCode == 401) "Session expired. Please sign in again."
+        "azp_mismatch", "aud_mismatch", "invalid_audience" -> "Google sign-in rejected: app client mismatch ($code). Please report this code."
+        "nonce_mismatch", "nonce_consumed_or_expired" -> "Google sign-in challenge expired. Please try again."
+        "token_expired" -> "Google token expired. Please try again."
+        else -> if (statusCode == 401 && code.isNullOrBlank()) "Session expired. Please sign in again."
+        else if (statusCode == 401) "Sign-in rejected ($code). $rawMessage"
         else rawMessage.ifBlank { "Request failed ($statusCode)" }
     }
 }

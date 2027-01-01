@@ -53,6 +53,9 @@ function requireIdempotencyKey(request, json, origin) {
 
 async function reserveIdempotency(env, scope, key, requestHash) {
   const keyHash = await sha256Hex(key);
+  await env.DB.prepare(
+    "DELETE FROM owner_idempotency_keys WHERE scope=? AND key_hash=? AND resource_id='pending' AND datetime(created_at)<=datetime('now','-60 seconds')"
+  ).bind(scope, keyHash).run().catch(() => {});
   const res = await env.DB.prepare(
     "INSERT OR IGNORE INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json) VALUES (?,?,?,'pending','')"
   ).bind(scope, keyHash, requestHash).run();
@@ -114,8 +117,10 @@ async function expireStaleOrders(env, merchantId) {
   ).bind(merchantId).run().catch(() => {});
 }
 
-async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null, customerRef = null, expiryMinutes = 30 }) {
-  if (!profile.configured || !profile.collection_enabled || !profile.upi_id || !profile.payee_name) {
+async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null, customerRef = null, expiryMinutes = 30, upiSnapshot = null }) {
+  const effectiveUpi = upiSnapshot?.upi_id || profile.upi_id;
+  const effectivePayee = upiSnapshot?.payee_name || profile.payee_name;
+  if (!profile.configured || !profile.collection_enabled || !effectiveUpi || !effectivePayee) {
     return { ok: false, status: 409, body: { error: "Confirm your UPI setup before creating collection orders", code: "collection_not_confirmed" } };
   }
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > profile.max_order_minor) {
@@ -132,16 +137,16 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
     return { ok: false, status: 429, body: { error: "Too many open orders", code: "too_many_open_orders" } };
   }
 
-  // M3: Enforce daily & monthly caps across confirmed + open orders.
+  // M3: Enforce daily & monthly caps in Asia/Kolkata (UTC+05:30 = +330 minutes).
   const dailyRow = await env.DB.prepare(
-    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND date(created_at)=date('now')"
+    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND date(datetime(created_at,'+330 minutes'))=date(datetime('now','+330 minutes'))"
   ).bind(merchantId).first();
   if (Number(dailyRow?.minor || 0) + amountMinor > profile.daily_cap_minor) {
     return { ok: false, status: 429, body: { error: "Daily collection cap reached", code: "daily_cap_reached" } };
   }
 
   const monthlyRow = await env.DB.prepare(
-    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND strftime('%Y-%m',created_at)=strftime('%Y-%m','now')"
+    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND strftime('%Y-%m',datetime(created_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))"
   ).bind(merchantId).first();
   if (Number(monthlyRow?.minor || 0) + amountMinor > profile.monthly_cap_minor) {
     return { ok: false, status: 429, body: { error: "Monthly collection cap reached", code: "monthly_cap_reached" } };
@@ -151,8 +156,8 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   let intent;
   try {
     intent = buildUpiIntent({
-      upiId: profile.upi_id,
-      payeeName: profile.payee_name,
+      upiId: effectiveUpi,
+      payeeName: effectivePayee,
       amountMinor,
       currency: "INR",
       transactionId: ref,
@@ -163,12 +168,11 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   }
 
   const id = crypto.randomUUID();
-  // M3: Snapshot upi_id & payee_name onto each order row.
   await env.DB.prepare(
     `INSERT INTO owner_orders
        (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at)
      VALUES (?,?,?,?,?,?,0,?,'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'))`
-  ).bind(id, merchantId, ref, profile.upi_id, profile.payee_name, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
+  ).bind(id, merchantId, ref, effectiveUpi, effectivePayee, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
 
   const row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
   return {
@@ -315,7 +319,11 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
       });
     }
-    return new Response(renderStage1LinkPage(origin, token, link, profile), {
+    return new Response(renderStage1LinkPage(origin, token, link, {
+      ...profile,
+      upi_id: link.upi_id || profile.upi_id,
+      payee_name: link.payee_name || profile.payee_name
+    }), {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
     });
@@ -340,8 +348,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         note: link.note || null,
         amount_minor: Number(link.amount_minor),
         currency: "INR",
-        payee_name: profile.payee_name,
-        upi_id: profile.upi_id,
+        payee_name: link.payee_name || profile.payee_name,
+        upi_id: link.upi_id || profile.upi_id,
         uses_remaining: Math.max(0, Number(link.max_uses) - Number(link.uses)),
         expires_at: link.expires_at || null,
         bank_verified: false
@@ -370,7 +378,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
       const created = await createTrackedOwnerOrder(env, profile, {
         amountMinor: Number(link.amount_minor),
-        note: link.note || link.label || null
+        note: link.note || link.label || null,
+        upiSnapshot: (link.upi_id && link.payee_name) ? { upi_id: link.upi_id, payee_name: link.payee_name } : null
       });
       if (!created.ok) {
         await env.DB.prepare("UPDATE owner_payment_links SET uses=max(uses-1,0), updated_at=datetime('now') WHERE id=?").bind(link.id).run();
@@ -608,13 +617,20 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       return json({ ok: true, status: "rejected", rejection_reason: reason, bank_verified: false }, 200, origin);
     }
 
-    // H1: Atomic confirm + conditional INSERT ... SELECT WHERE status='confirmed' (no ledger entry if raced by reject/cancel).
+    // H1: Atomic confirm + ledger in one batch(); already_confirmed replay self-heals missing ledger entry.
     if (action === "confirm" && request.method === "POST") {
       const body = await request.json().catch(() => ({}));
       if (body.attestation !== true) {
         return json({ error: "Explicit owner attestation checkbox is required", code: "attestation_required" }, 400, origin);
       }
       if (order.status === "confirmed") {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO ledger_entries
+             (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
+           SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, COALESCE(confirmed_by, ?), 0, COALESCE(note, reference)
+             FROM owner_orders
+            WHERE id=? AND merchant_id=? AND status='confirmed'`
+        ).bind(crypto.randomUUID(), session.email, orderId, merchantId).run();
         return json({ ok: true, status: "confirmed", already_confirmed: true, bank_verified: false }, 200, origin);
       }
       if (!["pending", "observed_paid"].includes(order.status)) {
@@ -643,25 +659,30 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       }
 
       try {
-        const updateRes = await env.DB.prepare(
-          `UPDATE owner_orders
-              SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
-            WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
-        ).bind(utrHash, utrMasked, session.email, orderId, merchantId).run();
-
-        if (Number(updateRes.meta?.changes || 0) !== 1) {
+        const results = await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE owner_orders
+                SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
+              WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
+          ).bind(utrHash, utrMasked, session.email, orderId, merchantId),
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO ledger_entries
+               (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
+             SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, ?, 0, COALESCE(note, reference)
+               FROM owner_orders
+              WHERE id=? AND merchant_id=? AND status='confirmed'`
+          ).bind(crypto.randomUUID(), session.email, orderId, merchantId)
+        ]);
+        const updateChanges = Number(results?.[0]?.meta?.changes || 0);
+        if (updateChanges !== 1) {
           return json({ error: "Order status changed concurrently; cannot confirm", code: "invalid_state" }, 409, origin);
         }
-
-        await env.DB.prepare(
-          `INSERT OR IGNORE INTO ledger_entries
-             (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
-           SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, ?, 0, COALESCE(note, reference)
-             FROM owner_orders
-            WHERE id=? AND merchant_id=? AND status='confirmed'`
-        ).bind(crypto.randomUUID(), session.email, orderId, merchantId).run();
-      } catch {
-        return json({ error: "Duplicate UTR conflict", code: "duplicate_utr" }, 409, origin);
+      } catch (err) {
+        const msg = String(err?.message || err || "");
+        if (/UNIQUE/i.test(msg)) {
+          return json({ error: "Duplicate UTR conflict", code: "duplicate_utr" }, 409, origin);
+        }
+        return json({ error: "Could not confirm order", code: "confirm_failed" }, 500, origin);
       }
 
       return json({
@@ -700,15 +721,17 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       : null;
 
     await env.DB.prepare(
-      `INSERT INTO owner_payment_links (id,merchant_id,token,label,amount_minor,currency,note,enabled,max_uses,uses,expires_at)
-       VALUES (?,?,?,?,?,'INR',?,1,?,0,?)`
-    ).bind(id, merchantId, token, label, amountMinor, note, maxUses, expiresAt).run();
+      `INSERT INTO owner_payment_links (id,merchant_id,token,upi_id,payee_name,label,amount_minor,currency,note,enabled,max_uses,uses,expires_at)
+       VALUES (?,?,?,?,?,?,?,'INR',?,1,?,0,?)`
+    ).bind(id, merchantId, token, profile.upi_id, profile.payee_name, label, amountMinor, note, maxUses, expiresAt).run();
 
     const payload = {
       payment_link: {
         id,
         token,
         url: "/pay/" + token,
+        upi_id: profile.upi_id,
+        payee_name: profile.payee_name,
         amount_minor: amountMinor,
         currency: "INR",
         label,
@@ -740,14 +763,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     return json({ ok: true, enabled: false }, 200, origin);
   }
 
-  // Dashboard stats & timeseries
+  // Dashboard stats & timeseries (Asia/Kolkata day/month)
   if (path === "/api/v1/owner/dashboard/stats" && request.method === "GET") {
     await expireStaleOrders(env, merchantId);
     const todayRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND date(confirmed_at)=date('now')"
+      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND date(datetime(confirmed_at,'+330 minutes'))=date(datetime('now','+330 minutes'))"
     ).bind(merchantId).first();
     const monthRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND strftime('%Y-%m',confirmed_at)=strftime('%Y-%m','now')"
+      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND strftime('%Y-%m',datetime(confirmed_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))"
     ).bind(merchantId).first();
     const pendingRow = await env.DB.prepare(
       "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='pending'"

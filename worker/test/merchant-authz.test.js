@@ -66,30 +66,12 @@ function call(path, { method = "GET", key, env = fakeEnv() } = {}) {
   return worker.fetch(request, env).then(async (response) => ({ response, body: await response.text(), env }));
 }
 
-test("merchant route rejects a request with no key", async () => {
-  const { response } = await call("/api/v1/merchant/upi");
-  assert.equal(response.status, 401);
-});
-
-test("merchant route rejects an unknown key", async () => {
-  const { response, body } = await call("/api/v1/merchant/upi", { key: UNKNOWN_KEY });
-  assert.equal(response.status, 401);
-  assert.equal(body.includes("Unauthorised"), true);
-});
-
-test("a full merchant key authenticates and only binds its own merchant", async () => {
-  const { response, body, env } = await call("/api/v1/merchant/upi", { key: FULL_KEY });
-  assert.equal(response.status, 200);
-  assert.equal(JSON.parse(body).business_name, "OxigenDev Fixture");
-  const profileQuery = env.calls.find((c) => /FROM merchants WHERE id=\? AND status='active'/.test(c.sql));
-  assert.deepEqual(profileQuery.args, [MERCHANT]);
-  assert.equal(env.calls.some((c) => c.args.includes(OTHER_MERCHANT)), false);
-});
-
-test("a pn_test limited key cannot reach a full merchant route", async () => {
-  const { response, env } = await call("/api/v1/merchant/upi", { key: LIMITED_KEY, env: fakeEnv({ limitedKeyRegistered: true }) });
-  assert.equal(response.status, 401);
-  assert.equal(env.writes.length, 0);
+test("H2: /api/v1/merchant/upi GET and POST are retired with 410 and zero writes", async () => {
+  for (const key of [undefined, UNKNOWN_KEY, FULL_KEY, LIMITED_KEY]) {
+    const { response, env } = await call("/api/v1/merchant/upi", { key, env: fakeEnv({ limitedKeyRegistered: true }) });
+    assert.equal(response.status, 410);
+    assert.equal(env.writes.length, 0);
+  }
 });
 
 test("a limited key without an owner session cannot open limited routes", async () => {
@@ -115,20 +97,10 @@ test("a merchant key gets 401 from admin surfaces once the allowlist is configur
   }
 });
 
-test("a full key can read the payment link list without writing", async () => {
-  const { response, env } = await call("/api/v1/payment-links", { key: FULL_KEY });
-  assert.equal(response.status, 200);
-  const mutating = env.writes.filter((w) => !/UPDATE api_keys SET last_used_at/.test(w.sql));
-  assert.deepEqual(mutating, []);
-});
-
-test("H2: POST /api/v1/payment-links is retired with 410 and zero writes", async () => {
-  const { response, env } = await call("/api/v1/payment-links", { method: "POST", key: LIMITED_KEY, env: fakeEnv({ limitedKeyRegistered: true }) });
-  assert.equal(response.status, 410);
-  assert.equal(env.writes.length, 0);
-});
-
-test("a sandbox key hash is not accepted through the live key table", async () => {
-  const { response } = await call("/api/v1/merchant/upi", { key: LIMITED_KEY, env: fakeEnv({ limitedKeyRegistered: false }) });
-  assert.equal(response.status, 401);
+test("H2: /api/v1/payment-links GET and POST are retired with 410 and zero writes", async () => {
+  for (const method of ["GET", "POST"]) {
+    const { response, env } = await call("/api/v1/payment-links", { method, key: FULL_KEY });
+    assert.equal(response.status, 410);
+    assert.equal(env.writes.length, 0);
+  }
 });

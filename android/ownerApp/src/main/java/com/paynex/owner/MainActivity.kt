@@ -47,18 +47,17 @@ class MainActivity : ComponentActivity() {
     private fun startGoogleSignIn(clientId: String) {
         if (clientId.isBlank()) {
             vm.clearMessages()
-            // Surface honest message if server didn't provide Google client ID
             lifecycleScope.launch {
                 try {
                     val cfg = PaynexApi.getPublicConfig(vm.ui.value.baseUrl)
-                    val cid = cfg.optString("native_google_client_id", "")
+                    val cid = cfg.optString("native_google_client_id", "").trim()
                     if (cid.isBlank()) {
-                        vm.signInWithAdminKey("") // triggers validation error or use fallback
+                        vm.reportError("Google Sign-In is not configured on this server (missing native_google_client_id). Use Admin Key fallback.")
                     } else {
                         launchCredentialManager(cid)
                     }
-                } catch (_: Exception) {
-                    vm.signInWithAdminKey("")
+                } catch (e: Exception) {
+                    vm.reportError(e.message ?: "Failed to load server auth configuration")
                 }
             }
             return
@@ -84,9 +83,11 @@ class MainActivity : ComponentActivity() {
                 if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
                     vm.completeGoogleSignIn(googleCred.idToken, nonce)
+                } else {
+                    vm.reportError("Unexpected Google credential type returned")
                 }
             } catch (e: Exception) {
-                // Handled gracefully without crashing main thread
+                vm.reportError(e.localizedMessage ?: "Google Sign-In failed (${e::class.java.simpleName})")
             }
         }
     }

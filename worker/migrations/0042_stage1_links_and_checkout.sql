@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS owner_payment_links (
   id TEXT PRIMARY KEY,
   merchant_id TEXT NOT NULL,
   token TEXT NOT NULL UNIQUE,
+  upi_id TEXT NOT NULL DEFAULT '',
+  payee_name TEXT NOT NULL DEFAULT '',
   label TEXT,
   amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
   currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency = 'INR'),

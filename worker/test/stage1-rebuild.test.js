@@ -78,8 +78,10 @@ function createRealSqliteD1({ seedDuplicateObservations = false } = {}) {
     async batch(stmts) {
       sqlite.exec("BEGIN");
       try {
-        for (const s of stmts) await s.run();
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
         sqlite.exec("COMMIT");
+        return out;
       } catch (err) {
         sqlite.exec("ROLLBACK");
         throw err;
@@ -354,4 +356,122 @@ test("H1, M2, M3, M4 & Ledger/Dashboard math on real SQLite", async () => {
   const checkoutDisabled = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/checkout/${token}`), env, "*", json);
   assert.equal(checkoutDisabled.status, 410);
   assert.equal((await checkoutDisabled.json()).reason, "collection_disabled");
+});
+
+test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired link 410, CHECK probe, batch rollback, self-heal, M2 TTL, H2 all methods", async () => {
+  const db = createRealSqliteD1();
+  const env = { DB: db, ADMIN_ACCESS_KEY: "e".repeat(64), OWNER_ALLOWLIST_EMAIL: "prasantakrdas690@gmail.com" };
+
+  // H2: GET & DELETE on retired legacy routes also return 410 Gone
+  for (const [method, url] of [
+    ["GET", "https://paynex.test/api/v1/api-keys"],
+    ["GET", "https://paynex.test/api/v1/orders"],
+    ["GET", "https://paynex.test/api/v1/payment-attempts"],
+    ["GET", "https://paynex.test/api/v1/limited/api-keys"],
+    ["DELETE", "https://paynex.test/api/v1/payment-links/lnk-1"]
+  ]) {
+    const r = await worker.fetch(new Request(url, { method }), env);
+    assert.equal(r.status, 410, `Expected 410 for ${method} ${url}`);
+  }
+
+  // Refresh-reuse detection revokes session
+  const s1 = await signAdminIn(env);
+  const rot = await (await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
+    method: "POST", body: JSON.stringify({ refresh_token: s1.refresh_token })
+  }), env)).json();
+  const reuse = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
+    method: "POST", body: JSON.stringify({ refresh_token: s1.refresh_token })
+  }), env);
+  assert.equal(reuse.status, 401);
+  assert.equal((await reuse.json()).code, "refresh_token_reused");
+  const afterReuse = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
+    method: "POST", body: JSON.stringify({ refresh_token: rot.refresh_token })
+  }), env);
+  assert.equal(afterReuse.status, 401);
+
+  // Setup owner profile
+  const s2 = await signAdminIn(env);
+  const auth = { authorization: "Bearer " + s2.access_token };
+  await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/profile", {
+    method: "PATCH", headers: auth,
+    body: JSON.stringify({ upi_id: "kr69@ptyes", payee_name: "prasanta kr das", collection_enabled: true })
+  }), env, "*", json);
+
+  // Duplicate UTR confirm -> 409 duplicate_utr + owner_utr_reviews entry
+  const o1 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "dup-1" }, body: JSON.stringify({ amount_minor: 100 })
+  }), env, "*", json)).json();
+  const o2 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "dup-2" }, body: JSON.stringify({ amount_minor: 500 })
+  }), env, "*", json)).json();
+  assert.equal((await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o1.order.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "DUPUTR123456" })
+  }), env, "*", json)).status, 200);
+  const dupRes = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o2.order.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "DUPUTR123456" })
+  }), env, "*", json);
+  assert.equal(dupRes.status, 409);
+  assert.equal((await dupRes.json()).code, "duplicate_utr");
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_utr_reviews WHERE reason='duplicate_utr'").get().c, 1);
+
+  // Expired link -> 410 link_expired
+  db.sqlite.prepare(
+    "INSERT INTO owner_payment_links (id,merchant_id,token,upi_id,payee_name,label,amount_minor,enabled,max_uses,uses,expires_at) VALUES ('l-exp','owner-singleton','expired_token_123456','kr69@ptyes','prasanta kr das','Old',500,1,5,0,datetime('now','-10 minutes'))"
+  ).run();
+  const expGet = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/checkout/expired_token_123456"), env, "*", json);
+  assert.equal(expGet.status, 410);
+  assert.equal((await expGet.json()).reason, "link_expired");
+
+  // CHECK constraint probes: bank_verified=1 and offset_paise=1 must fail
+  assert.throws(() => {
+    db.sqlite.prepare("INSERT INTO ledger_entries (id,merchant_id,order_id,entry_type,direction,amount_minor,attested_by,bank_verified) VALUES ('le-bad','owner-singleton','ord-bad','owner_collection','credit',100,'x',1)").run();
+  }, /CHECK constraint failed/);
+  assert.throws(() => {
+    db.sqlite.prepare("INSERT INTO owner_orders (id,merchant_id,reference,base_amount_minor,offset_paise,payable_amount_minor,expires_at) VALUES ('o-bad','owner-singleton','REF-BAD',100,1,100,datetime('now','+10 minutes'))").run();
+  }, /CHECK constraint failed/);
+
+  // already_confirmed replay self-heals a crash-orphaned confirmed order missing ledger_entries
+  db.sqlite.prepare("DELETE FROM ledger_entries WHERE order_id=?").run(o1.order.id);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM ledger_entries WHERE order_id=?").get(o1.order.id).c, 0);
+  const healRes = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o1.order.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true })
+  }), env, "*", json);
+  assert.equal(healRes.status, 200);
+  assert.equal((await healRes.json()).already_confirmed, true);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM ledger_entries WHERE order_id=?").get(o1.order.id).c, 1);
+
+  // batch() rollback failure test: if 2nd statement in batch throws, 1st statement (order update) rolls back
+  const o3 = await (await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "rb-1" }, body: JSON.stringify({ amount_minor: 900 })
+  }), env, "*", json)).json();
+  const failingDb = {
+    prepare: db.prepare.bind(db),
+    async batch(stmts) {
+      db.sqlite.exec("BEGIN");
+      try {
+        await stmts[0].run();
+        throw new Error("Simulated D1 batch failure on 2nd statement");
+      } catch (e) {
+        db.sqlite.exec("ROLLBACK");
+        throw e;
+      }
+    }
+  };
+  const rbRes = await handleOwnerStage1Request(new Request(`https://paynex.test/api/v1/owner/orders/${o3.order.id}/confirm`, {
+    method: "POST", headers: auth, body: JSON.stringify({ attestation: true, utr: "UTRROLLBACK99" })
+  }), { ...env, DB: failingDb }, "*", json);
+  assert.equal(rbRes.status, 500);
+  assert.equal(db.sqlite.prepare("SELECT status FROM owner_orders WHERE id=?").get(o3.order.id).status, "pending");
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS c FROM ledger_entries WHERE order_id=?").get(o3.order.id).c, 0);
+
+  // M2 stale pending reservation TTL cleanup (>60s old pending row is evicted and retried)
+  const cryptoMod = await import("node:crypto");
+  const staleHash = cryptoMod.createHash("sha256").update("stale-idem-key").digest("hex");
+  db.sqlite.prepare(
+    "INSERT INTO owner_idempotency_keys (scope,key_hash,request_hash,resource_id,response_json,created_at) VALUES ('owner_order_create',?,'old','pending','',datetime('now','-120 seconds'))"
+  ).run(staleHash);
+  const retryRes = await handleOwnerStage1Request(new Request("https://paynex.test/api/v1/owner/orders", {
+    method: "POST", headers: { ...auth, "idempotency-key": "stale-idem-key" }, body: JSON.stringify({ amount_minor: 100 })
+  }), env, "*", json);
+  assert.equal(retryRes.status, 201);
 });

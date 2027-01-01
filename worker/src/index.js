@@ -650,14 +650,12 @@ export default {
       return null;
     };
     if (
-      (request.method === "POST" && (
-        url.pathname === "/api/v1/api-keys" ||
-        url.pathname === "/api/v1/merchant/upi" ||
-        url.pathname === "/api/v1/orders" ||
-        url.pathname === "/api/v1/payment-attempts" ||
-        url.pathname === "/api/v1/payment-links" ||
-        /^\/api\/v1\/payment-attempts\/[^/]+\/confirm-direct-upi$/.test(url.pathname)
-      ))
+      url.pathname === "/api/v1/api-keys" || url.pathname.startsWith("/api/v1/api-keys/") ||
+      url.pathname === "/api/v1/merchant/upi" ||
+      url.pathname === "/api/v1/orders" || url.pathname.startsWith("/api/v1/orders/") ||
+      url.pathname === "/api/v1/payment-attempts" || url.pathname.startsWith("/api/v1/payment-attempts/") ||
+      url.pathname === "/api/v1/payment-links" || url.pathname.startsWith("/api/v1/payment-links/") ||
+      url.pathname === "/api/v1/limited/api-keys" || url.pathname.startsWith("/api/v1/limited/api-keys/")
     ) {
       return json({ error: "Legacy merchant endpoint retired; use Stage 1 owner endpoints", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
     }

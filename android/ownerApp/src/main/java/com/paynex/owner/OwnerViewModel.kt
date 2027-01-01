@@ -108,7 +108,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     private val _ui = MutableStateFlow(
         OwnerUiState(
             darkTheme = prefs.getBoolean("dark_theme", true),
-            baseUrl = prefs.getString("base_url", OwnerCore.DEFAULT_STAGING_BASE) ?: OwnerCore.DEFAULT_STAGING_BASE
+            baseUrl = OwnerCore.DEFAULT_STAGING_BASE
         )
     )
     val ui: StateFlow<OwnerUiState> = _ui.asStateFlow()
@@ -123,14 +123,17 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(darkTheme = next) }
     }
 
+    fun reportError(message: String) {
+        _ui.update { it.copy(loading = false, errorMessage = message) }
+    }
+
     fun setBaseUrl(url: String) {
-        val err = OwnerCore.validateHttpsBase(url)
-        if (err != null) {
-            _ui.update { it.copy(errorMessage = err) }
+        if (url != OwnerCore.DEFAULT_STAGING_BASE) {
+            _ui.update { it.copy(errorMessage = "Stage 1 build is locked to Staging only") }
             return
         }
-        prefs.edit().putString("base_url", url.trim()).apply()
-        _ui.update { it.copy(baseUrl = url.trim(), errorMessage = null) }
+        _ui.update { it.copy(baseUrl = url, googleClientId = "", errorMessage = null) }
+        viewModelScope.launch { loadPublicGoogleClientId() }
     }
 
     fun clearMessages() {
@@ -160,10 +163,10 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadPublicGoogleClientId() {
         try {
             val cfg = PaynexApi.getPublicConfig(_ui.value.baseUrl)
-            val cid = cfg.optString("native_google_client_id", "")
-            if (cid.isNotBlank()) _ui.update { it.copy(googleClientId = cid) }
+            val cid = cfg.optString("native_google_client_id", "").trim()
+            _ui.update { it.copy(googleClientId = cid) }
         } catch (_: Exception) {
-            // Optional config; admin-key fallback remains available
+            _ui.update { it.copy(googleClientId = "") }
         }
     }
 
@@ -229,11 +232,14 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadProfileAndRoute() {
         val prof = withValidToken { PaynexApi.getOwnerProfile(_ui.value.baseUrl, it) }
+        val configured = prof.optBoolean("configured", false)
+        val serverUpi = prof.optString("upi_id", "")
+        val serverPayee = prof.optString("payee_name", "")
         val profileUi = OwnerProfileUi(
-            configured = prof.optBoolean("configured", false),
+            configured = configured,
             ownerEmail = prof.optString("owner_email", _ui.value.ownerEmail),
-            upiId = prof.optString("upi_id", OwnerCore.DEFAULT_UPI_ID),
-            payeeName = prof.optString("payee_name", OwnerCore.DEFAULT_PAYEE_NAME),
+            upiId = if (!configured && serverUpi.isBlank()) OwnerCore.DEFAULT_UPI_ID else serverUpi,
+            payeeName = if (!configured && serverPayee.isBlank()) OwnerCore.DEFAULT_PAYEE_NAME else serverPayee,
             collectionEnabled = prof.optBoolean("collection_enabled", false)
         )
         val nextRoute = if (profileUi.collectionEnabled) AppRoute.Main else AppRoute.FirstRunSetup

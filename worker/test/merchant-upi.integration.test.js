@@ -39,50 +39,24 @@ const envFor = DB => ({
   APP_ENV: "staging"
 });
 
-test("H2: POST /api/v1/merchant/upi is retired with 410 while GET still reads profile", async () => {
+test("H2: GET and POST /api/v1/merchant/upi are retired with 410 and zero writes", async () => {
   const DB = createDb();
   const env = envFor(DB);
-  const post = await worker.fetch(new Request(
-    "https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi",
-    {
-      method: "POST",
-      headers: {
-        origin: "https://pdfly-source.github.io",
-        "x-api-key": "test-api-key",
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({ upi_id: "merchant@bank", account_type: "business" })
-    }
-  ), env, {});
-
-  assert.equal(post.status, 410);
-  assert.equal((await post.json()).code, "legacy_endpoint_retired");
-  assert.equal(DB.state.upi_id, "");
-
-  const get = await worker.fetch(new Request(
-    "https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi",
-    {
-      method: "GET",
-      headers: {
-        origin: "https://pdfly-source.github.io",
-        "x-api-key": "test-api-key"
+  for (const method of ["GET", "POST"]) {
+    const res = await worker.fetch(new Request(
+      "https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi",
+      {
+        method,
+        headers: {
+          origin: "https://pdfly-source.github.io",
+          "x-api-key": "test-api-key",
+          "content-type": "application/json"
+        },
+        body: method === "POST" ? JSON.stringify({ upi_id: "merchant@bank", account_type: "business" }) : undefined
       }
-    }
-  ), env, {});
-
-  assert.equal(get.status, 200);
-});
-
-test("merchant UPI GET rejects unauthenticated reads and POST returns 410 retired", async () => {
-  const env = envFor(createDb());
-  const getRes = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi"), env, {});
-  assert.equal(getRes.status, 401);
-  assert.equal((await getRes.json()).error, "Unauthorised");
-
-  const postRes = await worker.fetch(new Request("https://paynex-api-v2-staging.sbn50088.workers.dev/api/v1/merchant/upi", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ upi_id: "merchant@bank", account_type: "business" })
-  }), env, {});
-  assert.equal(postRes.status, 410);
+    ), env, {});
+    assert.equal(res.status, 410);
+    assert.equal((await res.json()).code, "legacy_endpoint_retired");
+  }
+  assert.equal(DB.state.upi_id, "");
 });

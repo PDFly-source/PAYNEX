@@ -129,19 +129,17 @@ fun LoginScreen(
             )
             Spacer(Modifier.height(16.dp))
 
-            Text("Pinned Server", style = MaterialTheme.typography.labelMedium, color = c.textMuted)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val isStaging = state.baseUrl == OwnerCore.DEFAULT_STAGING_BASE
-                FilterChip(
-                    selected = isStaging,
-                    onClick = { onSelectBaseUrl(OwnerCore.DEFAULT_STAGING_BASE) },
-                    label = { Text("Staging (Stage 1)") }
-                )
-                FilterChip(
-                    selected = !isStaging,
-                    onClick = { onSelectBaseUrl(OwnerCore.DEFAULT_PROD_BASE) },
-                    label = { Text("Production") }
+            Surface(
+                shape = PaynexTokens.RadiusPill,
+                color = c.pending.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, c.pending.copy(alpha = 0.45f))
+            ) {
+                Text(
+                    text = "STAGING ONLY (Stage 1) • paynex-api-v2-staging",
+                    color = c.pending,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
             Spacer(Modifier.height(16.dp))

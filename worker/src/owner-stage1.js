@@ -1,5 +1,6 @@
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { verifyNativeOwnerAccess, sha256Hex, getOwnerAllowlistEmail } from "./native-owner-auth.js";
+import { enqueueConfirmedWebhook, generateQrSvg } from "./gateway.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
 const UPI_RE = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/;
@@ -29,8 +30,9 @@ function maskUtr(utr) {
 
 async function requireOwnerSession(request, env, json, origin) {
   const authz = String(request.headers.get("authorization") || "");
-  // H2: Merchant API keys (x-api-key or Bearer pn_...) on owner/personal lanes must receive 403 owner_only.
-  if (request.headers.get("x-api-key") || /^Bearer pn_/i.test(authz)) {
+  // H2: API keys (x-api-key or Bearer pk_/sk_/pn_...) on owner lanes must receive 403 owner_only.
+  // Publishable/secret gateway keys can never act as the owner session.
+  if (request.headers.get("x-api-key") || /^Bearer (pk|sk|pn)_/i.test(authz)) {
     return {
       ok: false,
       response: json({ error: "Owner session required; API keys cannot access owner endpoints", code: "owner_only" }, 403, origin)
@@ -121,6 +123,32 @@ async function getProfile(env, ownerEmailFallback = "") {
   };
 }
 
+// Migration 0044 adds owner_orders.mode ('live' default / 'test'). Until it is
+// applied the column may not exist (existing Stage 1 tests build the schema
+// from 0040 and never apply 0044), so caps/dashboard live-only filtering is
+// guarded by a cached pragma probe instead of assuming the column.
+let orderModeColumnCache = { value: null, at: 0 };
+async function hasOrderModeColumn(env) {
+  if (orderModeColumnCache.value !== null && Date.now() - orderModeColumnCache.at < 30000) {
+    return orderModeColumnCache.value;
+  }
+  let value = false;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT name FROM pragma_table_info('owner_orders') WHERE name='mode' LIMIT 1"
+    ).first();
+    value = Boolean(row);
+  } catch {
+    value = false;
+  }
+  orderModeColumnCache = { value, at: Date.now() };
+  return value;
+}
+
+async function liveOnlyFilter(env) {
+  return (await hasOrderModeColumn(env)) ? " AND COALESCE(mode,'live')='live'" : "";
+}
+
 async function expireStaleOrders(env, merchantId) {
   await env.DB.prepare(
     "UPDATE owner_orders SET status='expired', updated_at=datetime('now') WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')"
@@ -140,8 +168,9 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   const merchantId = profile.merchant_id || OWNER_MERCHANT_ID;
   await expireStaleOrders(env, merchantId);
 
+  const liveOnly = await liveOnlyFilter(env);
   const openCountRow = await env.DB.prepare(
-    "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid')"
+    "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid')" + liveOnly
   ).bind(merchantId).first();
   if (Number(openCountRow?.cnt || 0) >= profile.max_open_orders) {
     return { ok: false, status: 429, body: { error: "Too many open orders", code: "too_many_open_orders" } };
@@ -149,14 +178,14 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
 
   // M3: Enforce daily & monthly caps in Asia/Kolkata (UTC+05:30 = +330 minutes).
   const dailyRow = await env.DB.prepare(
-    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND date(datetime(created_at,'+330 minutes'))=date(datetime('now','+330 minutes'))"
+    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND date(datetime(created_at,'+330 minutes'))=date(datetime('now','+330 minutes'))" + liveOnly
   ).bind(merchantId).first();
   if (Number(dailyRow?.minor || 0) + amountMinor > profile.daily_cap_minor) {
     return { ok: false, status: 429, body: { error: "Daily collection cap reached", code: "daily_cap_reached" } };
   }
 
   const monthlyRow = await env.DB.prepare(
-    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND strftime('%Y-%m',datetime(created_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))"
+    "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND strftime('%Y-%m',datetime(created_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))" + liveOnly
   ).bind(merchantId).first();
   if (Number(monthlyRow?.minor || 0) + amountMinor > profile.monthly_cap_minor) {
     return { ok: false, status: 429, body: { error: "Monthly collection cap reached", code: "monthly_cap_reached" } };
@@ -235,6 +264,12 @@ function renderStage1LinkPage(origin, token, link, profile) {
   .btn{width:100%;height:52px;border:0;border-radius:16px;background:linear-gradient(135deg,#00CFFF,#1597E5,#A6E22E);color:#04101E;font-weight:800;font-size:16px;cursor:pointer;margin-top:12px}
   .input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1px solid rgba(0,207,255,.25);background:#04101E;color:#fff;font-size:15px;margin-top:10px}
   .info{margin-top:16px;padding:12px;border-radius:14px;background:rgba(255,255,255,.05);font-size:13px;color:#B8CCDD}
+  .qr-wrap{background:#fff;border-radius:18px;padding:14px;display:flex;align-items:center;justify-content:center;margin:14px auto;max-width:292px}
+  .qr-wrap svg{width:100%;height:auto;display:block}
+  .row{display:flex;gap:10px;margin-top:12px}
+  .row .btn{margin-top:0}
+  .btn.secondary{background:rgba(0,207,255,.08);color:#5EDBFF;border:1px solid rgba(0,207,255,.55);font-size:14px;height:46px}
+  .guidance{margin-top:14px;padding:12px;border-radius:14px;font-size:13px;line-height:1.55;background:rgba(245,181,68,.09);border:1px solid rgba(245,181,68,.32);color:#FFE1A8}
   .err{color:#FF6B6B;font-size:13px;margin-top:8px}
   .ok{color:#A6E22E;font-size:13px;margin-top:8px}
 </style>
@@ -282,6 +317,44 @@ document.getElementById("claimBtn").onclick = async () => {
   publicToken = data.public_token;
   const stage = document.getElementById("stage");
   stage.textContent = "";
+  const amountText = (Number(data.payable_amount_minor) / 100).toFixed(2);
+  if (typeof data.qr_svg === "string" && data.qr_svg.startsWith("<svg")) {
+    const qrWrap = document.createElement("div");
+    qrWrap.className = "qr-wrap";
+    // Server-generated QR SVG for this order's UPI intent only.
+    qrWrap.innerHTML = data.qr_svg;
+    stage.appendChild(qrWrap);
+  }
+  const copyRow = document.createElement("div");
+  copyRow.className = "row";
+  const mkCopy = (label, value) => {
+    const b = document.createElement("button");
+    b.className = "btn secondary";
+    b.type = "button";
+    b.textContent = label;
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(value); }
+      catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      const old = b.textContent;
+      b.textContent = "Copied";
+      setTimeout(() => { b.textContent = old; }, 1600);
+    };
+    return b;
+  };
+  if (data.upi_id) copyRow.appendChild(mkCopy("Copy UPI ID", data.upi_id));
+  copyRow.appendChild(mkCopy("Copy amount \u20B9" + amountText, amountText));
+  stage.appendChild(copyRow);
+  const guidance = document.createElement("div");
+  guidance.className = "guidance";
+  guidance.textContent = "If your UPI app blocks this payment request (risk policy), scan the QR code using another phone or UPI app, or copy the UPI ID and the exact amount and pay manually. Do not change the amount.";
+  stage.appendChild(guidance);
   const a = document.createElement("a");
   a.className = "btn";
   a.style.cssText = "display:flex;align-items:center;justify-content:center;text-decoration:none";
@@ -400,13 +473,23 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         "INSERT INTO owner_public_orders (public_token,order_id,merchant_id,payment_link_id) VALUES (?,?,?,?)"
       ).bind(publicToken, created.body.order.id, profile.merchant_id, link.id).run();
 
+      let qrSvg = null;
+      try {
+        qrSvg = await generateQrSvg(created.body.order.upi_intent);
+      } catch {
+        qrSvg = null; // QR is an aid; intent + copy buttons still work.
+      }
       return json({
         public_token: publicToken,
         order_id: created.body.order.id,
         reference: created.body.order.reference,
         payable_amount_minor: created.body.order.payable_amount_minor,
+        amount_minor: created.body.order.payable_amount_minor,
         currency: "INR",
+        upi_id: created.body.order.upi_id,
+        payee_name: created.body.order.payee_name,
         upi_intent: created.body.order.upi_intent,
+        qr_svg: qrSvg,
         status: "pending",
         bank_verified: false,
         expires_at: created.body.order.expires_at
@@ -650,7 +733,12 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       if (body.attestation !== true) {
         return json({ error: "Explicit owner attestation checkbox is required", code: "attestation_required" }, 400, origin);
       }
+      const isTestOrder = order.mode === "test";
       if (order.status === "confirmed") {
+        if (isTestOrder) {
+          // Test orders never post to the ledger and never webhook.
+          return json({ ok: true, status: "confirmed", already_confirmed: true, mode: "test", bank_verified: false }, 200, origin);
+        }
         await env.DB.prepare(
           `INSERT OR IGNORE INTO owner_ledger_entries
              (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
@@ -660,7 +748,12 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         ).bind(crypto.randomUUID(), session.email, orderId, merchantId).run();
         const ledgerOk = await env.DB.prepare("SELECT 1 AS ok FROM owner_ledger_entries WHERE order_id=? LIMIT 1").bind(orderId).first();
         if (!ledgerOk) return json({ error: "Could not verify ledger entry", code: "ledger_missing" }, 500, origin);
-        return json({ ok: true, status: "confirmed", already_confirmed: true, bank_verified: false }, 200, origin);
+        let webhookReplay = null;
+        if (order.app_id) {
+          // Replay also retries a failed/queued order.confirmed delivery.
+          webhookReplay = await enqueueConfirmedWebhook(env, order).catch(() => null);
+        }
+        return json({ ok: true, status: "confirmed", already_confirmed: true, webhook: webhookReplay, bank_verified: false }, 200, origin);
       }
       if (!["pending", "observed_paid"].includes(order.status)) {
         return json({ error: "Order cannot be confirmed in status " + order.status, code: "invalid_state" }, 409, origin);
@@ -688,12 +781,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       }
 
       try {
-        const results = await env.DB.batch([
-          env.DB.prepare(
-            `UPDATE owner_orders
-                SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
-              WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
-          ).bind(utrHash, utrMasked, session.email, orderId, merchantId),
+        const confirmUpdate = env.DB.prepare(
+          `UPDATE owner_orders
+              SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
+            WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
+        ).bind(utrHash, utrMasked, session.email, orderId, merchantId);
+        // Test orders: update only — no ledger entry, ever.
+        const statements = isTestOrder ? [confirmUpdate] : [
+          confirmUpdate,
           env.DB.prepare(
             `INSERT OR IGNORE INTO owner_ledger_entries
                (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
@@ -701,13 +796,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
                FROM owner_orders
               WHERE id=? AND merchant_id=? AND status='confirmed'`
           ).bind(crypto.randomUUID(), session.email, orderId, merchantId)
-        ]);
+        ];
+        const results = await env.DB.batch(statements);
         const updateChanges = Number(results?.[0]?.meta?.changes || 0);
         if (updateChanges !== 1) {
           return json({ error: "Order status changed concurrently; cannot confirm", code: "invalid_state" }, 409, origin);
         }
-        const ledgerChanges = Number(results?.[1]?.meta?.changes || 0);
-        if (ledgerChanges !== 1) {
+        const ledgerChanges = isTestOrder ? 1 : Number(results?.[1]?.meta?.changes || 0);
+        if (!isTestOrder && ledgerChanges !== 1) {
           const exists = await env.DB.prepare("SELECT 1 AS ok FROM owner_ledger_entries WHERE order_id=? LIMIT 1").bind(orderId).first();
           if (!exists) return json({ error: "Ledger posting failed", code: "ledger_post_failed" }, 500, origin);
         }
@@ -719,11 +815,20 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         return json({ error: "Could not confirm order", code: "confirm_failed" }, 500, origin);
       }
 
+      let webhook = null;
+      if (!isTestOrder && order.app_id) {
+        // Live gateway order: enqueue order.confirmed once and attempt
+        // delivery. Webhook failure never fails the owner's confirmation.
+        const confirmedOrder = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(orderId).first().catch(() => order);
+        webhook = await enqueueConfirmedWebhook(env, confirmedOrder || order).catch(() => null);
+      }
       return json({
         ok: true,
         status: "confirmed",
         confirmed_by: session.email,
         label: "Confirmed by owner",
+        mode: isTestOrder ? "test" : "live",
+        webhook,
         bank_verified: false
       }, 200, origin);
     }
@@ -827,20 +932,21 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
   // Dashboard stats & timeseries (Asia/Kolkata day/month)
   if (path === "/api/v1/owner/dashboard/stats" && request.method === "GET") {
     await expireStaleOrders(env, merchantId);
+    const liveOnly = await liveOnlyFilter(env);
     const todayRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND date(datetime(confirmed_at,'+330 minutes'))=date(datetime('now','+330 minutes'))"
+      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND date(datetime(confirmed_at,'+330 minutes'))=date(datetime('now','+330 minutes'))" + liveOnly
     ).bind(merchantId).first();
     const monthRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND strftime('%Y-%m',datetime(confirmed_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))"
+      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND strftime('%Y-%m',datetime(confirmed_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))" + liveOnly
     ).bind(merchantId).first();
     const pendingRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='pending'"
+      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='pending'" + liveOnly
     ).bind(merchantId).first();
     const observedRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='observed_paid'"
+      "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='observed_paid'" + liveOnly
     ).bind(merchantId).first();
     const recent = await env.DB.prepare(
-      "SELECT id,reference,payable_amount_minor,status,note,created_at,confirmed_at FROM owner_orders WHERE merchant_id=? ORDER BY created_at DESC LIMIT 8"
+      "SELECT id,reference,payable_amount_minor,status,note,created_at,confirmed_at FROM owner_orders WHERE merchant_id=?" + liveOnly + " ORDER BY created_at DESC LIMIT 8"
     ).bind(merchantId).all();
     return json({
       confirmed_today_minor: Number(todayRow?.minor || 0),
@@ -859,11 +965,12 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
   }
 
   if (path === "/api/v1/owner/dashboard/timeseries" && request.method === "GET") {
+    const liveOnly = await liveOnlyFilter(env);
     const days = Math.max(7, Math.min(30, Number(url.searchParams.get("days") || 7)));
     const rows = await env.DB.prepare(
       `SELECT date(datetime(confirmed_at,'+330 minutes')) AS day, COALESCE(SUM(payable_amount_minor),0) AS total_minor, COUNT(*) AS count
          FROM owner_orders
-        WHERE merchant_id=? AND status='confirmed' AND datetime(confirmed_at,'+330 minutes') >= datetime('now','+330 minutes','-' || ? || ' days')
+        WHERE merchant_id=? AND status='confirmed' AND datetime(confirmed_at,'+330 minutes') >= datetime('now','+330 minutes','-' || ? || ' days')` + liveOnly + `
         GROUP BY date(datetime(confirmed_at,'+330 minutes'))
         ORDER BY day ASC`
     ).bind(merchantId, days).all();

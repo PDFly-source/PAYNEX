@@ -167,16 +167,16 @@ fun OrdersScreen(
                                 Text(order.reference, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    order.note.ifBlank { "Personal UPI" },
+                                    order.note.ifBlank { order.customerName.ifBlank { "Personal UPI" } },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.textSecondary,
                                     maxLines = 1
                                 )
-                                Text(order.createdAt, fontSize = 11.sp, color = c.textMuted)
+                                Text(OwnerCore.formatIst(order.createdAt), fontSize = 11.sp, color = c.textMuted)
                                 if (order.expiresAt.isNotBlank() &&
                                     (order.status == "pending" || order.status == "observed_paid")
                                 ) {
-                                    Text("Expires: ${order.expiresAt}", fontSize = 11.sp, color = c.pending)
+                                    Text("Expires: ${OwnerCore.formatIst(order.expiresAt)}", fontSize = 11.sp, color = c.pending)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -256,6 +256,9 @@ private fun OrderDetailView(
                 if (order.note.isNotBlank()) {
                     Text("Note: ${order.note}", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
                 }
+                if (order.customerName.isNotBlank()) {
+                    Text("Customer: ${order.customerName}", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                }
                 if (order.utrMasked.isNotBlank()) {
                     Text(
                         "Claimed UTR: ${order.utrMasked} (claim only, not proof)",
@@ -301,17 +304,17 @@ private fun OrderDetailView(
             PaynexSolidCard {
                 Eyebrow("Status Timeline", c.textMuted)
                 Spacer(Modifier.height(10.dp))
-                TimelineStep("Order created (Pending)", order.createdAt.ifBlank { "Created" }, true, isLast = false)
+                TimelineStep("Order created (Pending)", OwnerCore.formatIst(order.createdAt).ifBlank { "Created" }, true, isLast = false)
                 TimelineStep(
                     "Observed paid",
-                    order.observedAt.ifBlank { "Awaiting observation or owner check" },
+                    OwnerCore.formatIst(order.observedAt).ifBlank { "Awaiting observation or owner check" },
                     order.observedAt.isNotBlank() || order.status == "confirmed",
                     isLast = false
                 )
                 TimelineStep(
                     if (order.status == "rejected") "Rejected by owner" else "Confirmed by owner",
                     when (order.status) {
-                        "confirmed" -> order.confirmedAt.ifBlank { "Confirmed" }
+                        "confirmed" -> OwnerCore.formatIst(order.confirmedAt).ifBlank { "Confirmed" }
                         "rejected" -> order.rejectionReason.ifBlank { "Rejected" }
                         else -> "Requires owner attestation"
                     },

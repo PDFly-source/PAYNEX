@@ -192,11 +192,15 @@ fun DashboardScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(order.reference, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                                 Text(
-                                    order.note.ifBlank { "Personal UPI collection" },
+                                    order.note.ifBlank { order.customerName.ifBlank { "Personal UPI collection" } },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.textMuted,
                                     maxLines = 1
                                 )
+                                val createdIst = OwnerCore.formatIst(order.createdAt)
+                                if (createdIst.isNotBlank()) {
+                                    Text(createdIst, fontSize = 11.sp, color = c.textMuted)
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
@@ -223,7 +227,7 @@ fun DashboardScreen(
         // Honest data-age caption
         StaggerIn(5) {
             Text(
-                text = if (d.computedAt.isNotBlank()) "Data as of ${d.computedAt} • Internal ledger - not your bank balance"
+                text = if (d.computedAt.isNotBlank()) "Data as of ${OwnerCore.formatIst(d.computedAt)} • Internal ledger - not your bank balance"
                 else "Internal ledger - not your bank balance",
                 fontSize = 12.sp,
                 color = c.textMuted

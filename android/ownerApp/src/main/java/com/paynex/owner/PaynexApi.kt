@@ -2,9 +2,11 @@ package com.paynex.owner
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 class PaynexHttpException(val statusCode: Int, val errorCode: String?, message: String) : IllegalStateException(message)
 
@@ -40,8 +42,9 @@ object PaynexApi {
             val raw = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
             val parsed = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
             if (code !in 200..299) {
-                val errCode = parsed.optString("code", "").ifBlank { null }
-                val errMsg = parsed.optString("error", "Request failed")
+                val errCode = OwnerCore.cleanNullableString(parsed.optString("code", "")).ifBlank { null }
+                val errMsg = OwnerCore.cleanNullableString(parsed.optString("error", ""))
+                    .ifBlank { "Request failed" }
                 throw PaynexHttpException(code, errCode, OwnerCore.friendlyApiError(code, errCode, errMsg))
             }
             parsed
@@ -158,4 +161,67 @@ object PaynexApi {
 
     suspend fun getLedgerSummary(base: String, accessToken: String) =
         call(base, "/api/v1/owner/ledger/summary", "GET", accessToken = accessToken)
+
+    // ---- Gateway (owner session only; merchant API keys never call these) ----
+
+    private fun pathSegment(value: String): String =
+        URLEncoder.encode(value.trim(), "UTF-8").replace("+", "%20")
+
+    suspend fun listGatewayApps(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/gateway/apps", "GET", accessToken = accessToken)
+
+    suspend fun createGatewayApp(
+        base: String,
+        accessToken: String,
+        name: String,
+        allowedOrigins: List<String>,
+        returnUrls: List<String>
+    ) = call(
+        base, "/api/v1/owner/gateway/apps", "POST", accessToken = accessToken,
+        body = JSONObject()
+            .put("name", name.trim())
+            .put("allowed_origins", JSONArray(allowedOrigins))
+            .put("return_urls", JSONArray(returnUrls))
+    )
+
+    suspend fun listGatewayKeys(base: String, accessToken: String, appId: String) =
+        call(base, "/api/v1/owner/gateway/apps/${pathSegment(appId)}/keys", "GET", accessToken = accessToken)
+
+    suspend fun createGatewayKey(
+        base: String,
+        accessToken: String,
+        appId: String,
+        kind: String,
+        mode: String
+    ) = call(
+        base, "/api/v1/owner/gateway/apps/${pathSegment(appId)}/keys", "POST", accessToken = accessToken,
+        body = JSONObject().put("kind", kind).put("mode", mode)
+    )
+
+    suspend fun revokeGatewayKey(base: String, accessToken: String, keyId: String) =
+        call(base, "/api/v1/owner/gateway/keys/${pathSegment(keyId)}/revoke", "POST", accessToken = accessToken, body = JSONObject())
+
+    suspend fun rotateGatewayKey(base: String, accessToken: String, keyId: String) =
+        call(base, "/api/v1/owner/gateway/keys/${pathSegment(keyId)}/rotate", "POST", accessToken = accessToken, body = JSONObject())
+
+    suspend fun getGatewayWebhooks(base: String, accessToken: String, appId: String) =
+        call(base, "/api/v1/owner/gateway/apps/${pathSegment(appId)}/webhook", "GET", accessToken = accessToken)
+
+    suspend fun putGatewayWebhook(
+        base: String,
+        accessToken: String,
+        appId: String,
+        mode: String,
+        url: String
+    ) = call(
+        base, "/api/v1/owner/gateway/apps/${pathSegment(appId)}/webhook", "PUT", accessToken = accessToken,
+        body = JSONObject().put("mode", mode).put("url", url.trim())
+    )
+
+    suspend fun rotateGatewayWebhookSecret(base: String, accessToken: String, appId: String, mode: String) =
+        call(
+            base, "/api/v1/owner/gateway/apps/${pathSegment(appId)}/webhook/rotate", "POST",
+            accessToken = accessToken,
+            body = JSONObject().put("mode", mode)
+        )
 }

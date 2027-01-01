@@ -2,6 +2,13 @@ package com.paynex.owner
 
 import java.net.URI
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 enum class SessionState { NONE, ACTIVE, EXPIRED }
@@ -79,6 +86,68 @@ object OwnerCore {
             sb.append("&tn=").append(enc(note.trim().take(80)))
         }
         return sb.toString()
+    }
+
+    /**
+     * org.json's optString returns the literal text "null" for a JSON null
+     * (instead of the fallback), which used to leak into the UI as an order
+     * note/label reading "null". Every server string shown to the owner goes
+     * through here: null / blank / literal "null" all become "".
+     */
+    fun cleanNullableString(value: String?): String {
+        val trimmed = value?.trim().orEmpty()
+        return if (trimmed.equals("null", ignoreCase = true)) "" else trimmed
+    }
+
+    private val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+    private val IST_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("dd MMM, hh:mm a 'IST'", Locale.US)
+    private val IST_DATE_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.US)
+
+    // Server timestamps without an offset are UTC (SQLite CURRENT_TIMESTAMP
+    // style "yyyy-MM-dd HH:mm:ss"); ISO strings may carry Z or an offset.
+    private val UTC_LOCAL_FORMATS = listOf(
+        "yyyy-MM-dd HH:mm:ss.SSS",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS",
+        "yyyy-MM-dd'T'HH:mm:ss",
+        "yyyy-MM-dd'T'HH:mm"
+    ).map { DateTimeFormatter.ofPattern(it, Locale.US) }
+
+    /**
+     * Display a server UTC/ISO timestamp in IST, e.g. "02 Jan, 12:15 AM IST".
+     * Blank / JSON-null input becomes ""; an unrecognised value is returned
+     * cleaned but unchanged rather than hidden, so bad data stays visible.
+     */
+    fun formatIst(raw: String?): String {
+        val value = cleanNullableString(raw)
+        if (value.isEmpty()) return ""
+        val instant: Instant? = try {
+            OffsetDateTime.parse(value).toInstant()
+        } catch (_: Exception) {
+            try {
+                Instant.parse(value)
+            } catch (_: Exception) {
+                // Trim sub-millisecond fractions (e.g. SQLite microseconds)
+                // so the fixed patterns above can still parse the value.
+                val localValue = value.replace(Regex("\\.(\\d{3})\\d+"), ".$1")
+                UTC_LOCAL_FORMATS.firstNotNullOfOrNull { formatter ->
+                    try {
+                        LocalDateTime.parse(localValue, formatter).toInstant(ZoneOffset.UTC)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+        if (instant != null) return IST_FORMAT.format(instant.atZone(IST_ZONE))
+        return try {
+            IST_DATE_FORMAT.format(LocalDate.parse(value))
+        } catch (_: Exception) {
+            value
+        }
     }
 
     fun friendlyApiError(statusCode: Int, code: String?, rawMessage: String): String = when (code) {

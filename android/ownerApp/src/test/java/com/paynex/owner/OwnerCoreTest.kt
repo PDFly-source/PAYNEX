@@ -55,6 +55,32 @@ class OwnerCoreTest {
     }
 
     @Test
+    fun `json null never surfaces as literal null text`() {
+        assertEquals("", OwnerCore.cleanNullableString(null))
+        assertEquals("", OwnerCore.cleanNullableString("null"))
+        assertEquals("", OwnerCore.cleanNullableString(" NULL "))
+        assertEquals("", OwnerCore.cleanNullableString("  "))
+        assertEquals("Coffee", OwnerCore.cleanNullableString(" Coffee "))
+    }
+
+    @Test
+    fun `utc timestamps display in IST`() {
+        // SQLite-style UTC, crossing midnight into the next IST day
+        assertEquals("02 Jan, 12:15 AM IST", OwnerCore.formatIst("2027-01-01 18:45:00"))
+        assertEquals("01 Jan, 05:30 AM IST", OwnerCore.formatIst("2027-01-01 00:00:00"))
+        // ISO with Z and with an explicit offset
+        assertEquals("02 Jan, 12:15 AM IST", OwnerCore.formatIst("2027-01-01T18:45:00Z"))
+        assertEquals("02 Jan, 12:15 AM IST", OwnerCore.formatIst("2027-01-01T23:45:00+05:00"))
+        // Fractional seconds and blank/null input
+        assertEquals("02 Jan, 12:15 AM IST", OwnerCore.formatIst("2027-01-01 18:45:00.123456"))
+        assertEquals("", OwnerCore.formatIst(null))
+        assertEquals("", OwnerCore.formatIst("null"))
+        assertEquals("", OwnerCore.formatIst(""))
+        // Unknown values stay visible instead of being hidden
+        assertEquals("not-a-date", OwnerCore.formatIst("not-a-date"))
+    }
+
+    @Test
     fun `friendlyApiError maps Stage 1 error codes cleanly`() {
         assertTrue(OwnerCore.friendlyApiError(403, "not_owner", "").contains("allowlist"))
         assertTrue(OwnerCore.friendlyApiError(409, "duplicate_utr", "").contains("Duplicate UTR"))

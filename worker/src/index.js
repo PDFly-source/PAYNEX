@@ -22,12 +22,13 @@ import { pruneRateLimits } from "./rate-limits.js";
 import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, touchAdminSession, revokeAdminSession, revokeAdminSessionByNonce, revokeAllAdminSessions, listAdminSessions } from "./admin-sessions.js";
 import { handleNativeOwnerAuthRequest, verifyNativeOwnerAccess } from "./native-owner-auth.js";
 import { handleOwnerStage1Request } from "./owner-stage1.js";
+import { handleGatewayRequest } from "./gateway.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature,x-paynex-device",
     "access-control-max-age": "600",
     "vary": "Origin",
@@ -597,7 +598,7 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": origin,
-          "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+          "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
           "access-control-allow-headers": "content-type,authorization,x-api-key,idempotency-key,x-localproof-device,x-localproof-timestamp,x-localproof-nonce,x-localproof-signature",
           "access-control-max-age": "600",
           "vary": "Origin"
@@ -633,6 +634,10 @@ export default {
     if (url.pathname.startsWith("/api/native/owner/")) {
       const nativeAuthResponse = await handleNativeOwnerAuthRequest(request, env, origin);
       if (nativeAuthResponse) return nativeAuthResponse;
+    }
+    if (url.pathname.startsWith("/api/v1/owner/gateway/") || url.pathname.startsWith("/api/v1/gateway/") || /^\/c\/[A-Za-z0-9_-]{20,80}$/.test(url.pathname)) {
+      const gatewayResponse = await handleGatewayRequest(request, env, origin, json);
+      if (gatewayResponse) return gatewayResponse;
     }
     if (url.pathname.startsWith("/api/v1/owner/") || url.pathname.startsWith("/api/v1/checkout/") || /^\/pay\/[A-Za-z0-9_-]{12,80}$/.test(url.pathname)) {
       const stage1Response = await handleOwnerStage1Request(request, env, origin, json);

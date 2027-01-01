@@ -9,15 +9,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,7 +115,7 @@ fun LedgerScreen(state: OwnerUiState) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(entry.note.ifBlank { entry.orderId }, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                                 Text("Confirmed by owner (${entry.attestedBy})", fontSize = 12.sp, color = c.textSecondary)
-                                Text(entry.createdAt, fontSize = 11.sp, color = c.textMuted)
+                                Text(OwnerCore.formatIst(entry.createdAt), fontSize = 11.sp, color = c.textMuted)
                             }
                             Text(
                                 "+" + OwnerCore.formatMinor(entry.amountMinor),
@@ -133,6 +136,7 @@ fun MoreScreen(
     state: OwnerUiState,
     onToggleTheme: () -> Unit,
     onDisableLink: (String) -> Unit,
+    onOpenGateway: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val c = LocalPaynexColors.current
@@ -246,7 +250,70 @@ fun MoreScreen(
             }
         }
 
+
         StaggerIn(2) {
+            PaynexSolidCard(
+                modifier = Modifier
+                    .clip(PaynexTokens.RadiusCard)
+                    .clickable { onOpenGateway() }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(c.accentCyan.copy(alpha = 0.14f))
+                            .border(1.dp, c.accentCyan.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.VpnKey,
+                            contentDescription = null,
+                            tint = c.accentCyan,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Gateway",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = c.textPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = PaynexTokens.RadiusPill,
+                                color = c.accentCyan.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, c.accentCyan.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    "Developer",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.accentCyan,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Apps, API keys & webhooks for your website or app",
+                            fontSize = 12.sp,
+                            color = c.textMuted
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = "Open Gateway",
+                        tint = c.textMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        StaggerIn(3) {
             PaynexSolidCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Link, contentDescription = null, tint = c.accentCyan, modifier = Modifier.size(20.dp))
@@ -312,7 +379,7 @@ fun MoreScreen(
             }
         }
 
-        StaggerIn(3) {
+        StaggerIn(4) {
             Button(
                 onClick = onSignOut,
                 colors = ButtonDefaults.buttonColors(containerColor = c.error.copy(alpha = 0.16f), contentColor = c.error),

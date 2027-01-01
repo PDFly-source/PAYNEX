@@ -38,7 +38,8 @@ data class OrderUi(
     val expiresAt: String,
     val observedAt: String,
     val confirmedAt: String,
-    val rejectionReason: String
+    val rejectionReason: String,
+    val customerName: String = ""
 )
 
 data class TimeseriesPoint(val day: String, val totalMinor: Long, val count: Int)
@@ -77,6 +78,58 @@ data class PaymentLinkUi(
     val maxUses: Int
 )
 
+data class GatewayAppUi(
+    val id: String,
+    val name: String,
+    val allowedOrigins: List<String>,
+    val returnUrls: List<String>,
+    val createdAt: String
+)
+
+data class GatewayKeyUi(
+    val id: String,
+    val kind: String,
+    val mode: String,
+    val prefix: String,
+    val last4: String,
+    val createdAt: String,
+    val status: String = "",
+    val revokedAt: String = ""
+) {
+    val isRevoked: Boolean
+        get() = revokedAt.isNotBlank() || status.equals("revoked", ignoreCase = true) ||
+            status.equals("disabled", ignoreCase = true)
+}
+
+data class GatewayWebhookUi(
+    val id: String,
+    val mode: String,
+    val url: String,
+    val enabled: Boolean
+)
+
+/** A key/secret value the server returns exactly once; cleared on dismiss. */
+data class GatewaySecretReveal(
+    val title: String,
+    val value: String,
+    val isSecret: Boolean
+)
+
+data class GatewayUiState(
+    val apps: List<GatewayAppUi> = emptyList(),
+    val selectedAppId: String = "",
+    val keys: List<GatewayKeyUi> = emptyList(),
+    val webhooks: List<GatewayWebhookUi> = emptyList(),
+    val mode: String = "test",
+    val loading: Boolean = false,
+    val actionLoading: Boolean = false,
+    val loaded: Boolean = false,
+    val error: String? = null,
+    val oneTimeSecret: GatewaySecretReveal? = null
+) {
+    val selectedApp: GatewayAppUi? get() = apps.firstOrNull { it.id == selectedAppId }
+}
+
 data class OwnerUiState(
     val route: AppRoute = AppRoute.Splash,
     val darkTheme: Boolean = true,
@@ -96,7 +149,8 @@ data class OwnerUiState(
     val selectedOrder: OrderUi? = null,
     val ledgerEntries: List<LedgerEntryUi> = emptyList(),
     val ledgerNetMinor: Long = 0L,
-    val paymentLinks: List<PaymentLinkUi> = emptyList()
+    val paymentLinks: List<PaymentLinkUi> = emptyList(),
+    val gateway: GatewayUiState = GatewayUiState()
 )
 
 class OwnerViewModel(application: Application) : AndroidViewModel(application) {
@@ -167,7 +221,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadPublicGoogleClientId() {
         try {
             val cfg = PaynexApi.getPublicConfig(_ui.value.baseUrl)
-            val cid = cfg.optString("native_google_client_id", "").trim()
+            val cid = cfg.cleanString("native_google_client_id", "").trim()
             _ui.update { it.copy(googleClientId = cid) }
         } catch (_: Exception) {
             _ui.update { it.copy(googleClientId = "") }
@@ -215,14 +269,14 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyAuthResponse(res: org.json.JSONObject) {
-        accessToken = res.optString("access_token", "")
-        val refresh = res.optString("refresh_token", "")
+        accessToken = res.cleanString("access_token", "")
+        val refresh = res.cleanString("refresh_token", "")
         require(accessToken.isNotBlank() && refresh.isNotBlank()) { "Server sign-in response missing tokens (keys: ${res.keys().asSequence().joinToString()})" }
         if (refresh.isNotBlank()) sessionStore.saveRefreshToken(refresh)
         _ui.update {
             it.copy(
-                ownerEmail = res.optString("owner_email", ""),
-                authMethod = res.optString("auth_method", ""),
+                ownerEmail = res.cleanString("owner_email", ""),
+                authMethod = res.cleanString("auth_method", ""),
                 loading = false
             )
         }
@@ -245,11 +299,11 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadProfileAndRoute() {
         val prof = withValidToken { PaynexApi.getOwnerProfile(_ui.value.baseUrl, it) }
         val configured = prof.optBoolean("configured", false)
-        val serverUpi = prof.optString("upi_id", "")
-        val serverPayee = prof.optString("payee_name", "")
+        val serverUpi = prof.cleanString("upi_id", "")
+        val serverPayee = prof.cleanString("payee_name", "")
         val profileUi = OwnerProfileUi(
             configured = configured,
-            ownerEmail = prof.optString("owner_email", _ui.value.ownerEmail),
+            ownerEmail = prof.cleanString("owner_email", _ui.value.ownerEmail),
             upiId = if (!configured && serverUpi.isBlank()) OwnerCore.DEFAULT_UPI_ID else serverUpi,
             payeeName = if (!configured && serverPayee.isBlank()) OwnerCore.DEFAULT_PAYEE_NAME else serverPayee,
             collectionEnabled = prof.optBoolean("collection_enabled", false)
@@ -302,20 +356,20 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             }
             val ptsList = ts?.optJSONArray("points")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
-                    add(TimeseriesPoint(o.optString("day"), o.optLong("total_minor"), o.optInt("count"))) } }
+                    add(TimeseriesPoint(o.cleanString("day"), o.optLong("total_minor"), o.optInt("count"))) } }
             }
             val ordersList = ordersRes?.optJSONArray("orders")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) add(parseOrder(arr.getJSONObject(i))) }
             }
             val ledgerList = ledgerRes?.optJSONArray("entries")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
-                    add(LedgerEntryUi(o.optString("id"), o.optString("order_id"), o.optLong("amount_minor"),
-                        o.optString("direction", "credit"), o.optString("attested_by"), o.optString("note", ""), o.optString("created_at"))) } }
+                    add(LedgerEntryUi(o.cleanString("id"), o.cleanString("order_id"), o.optLong("amount_minor"),
+                        o.cleanString("direction", "credit"), o.cleanString("attested_by"), o.cleanString("note", ""), o.cleanString("created_at"))) } }
             }
             val linksList = linksRes?.optJSONArray("payment_links")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
-                    add(PaymentLinkUi(o.optString("id"), o.optString("token"), o.optLong("amount_minor"),
-                        o.optString("label", ""), o.optInt("enabled", 0) == 1, o.optInt("uses", 0), o.optInt("max_uses", 1))) } }
+                    add(PaymentLinkUi(o.cleanString("id"), o.cleanString("token"), o.optLong("amount_minor"),
+                        o.cleanString("label", ""), o.optInt("enabled", 0) == 1, o.optInt("uses", 0), o.optInt("max_uses", 1))) } }
             }
             _ui.update { cur ->
                 cur.copy(
@@ -329,7 +383,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                         pendingCount = stats.optInt("pending_count"),
                         observedReviewMinor = stats.optLong("observed_review_minor"),
                         observedReviewCount = stats.optInt("observed_review_count"),
-                        computedAt = stats.optString("computed_at"),
+                        computedAt = stats.cleanString("computed_at"),
                         recentOrders = recentList ?: cur.dashboard.recentOrders,
                         chartPoints = ptsList ?: cur.dashboard.chartPoints
                     ) else cur.dashboard.copy(chartPoints = ptsList ?: cur.dashboard.chartPoints),
@@ -384,7 +438,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                     PaynexApi.createPaymentLink(_ui.value.baseUrl, it, idempotencyKey, minor, note.ifBlank { "Payment" }, note, expiryMinutes)
                 }
                 val linkObj = res.getJSONObject("payment_link")
-                val fullUrl = _ui.value.baseUrl.trimEnd('/') + linkObj.getString("url")
+                val fullUrl = _ui.value.baseUrl.trimEnd('/') + linkObj.cleanString("url")
                 _ui.update { it.copy(loading = false, activeCollectLinkUrl = fullUrl, infoMessage = "Payment link created") }
                 refreshAllData()
             } catch (e: Exception) {
@@ -465,18 +519,437 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun parseOrder(o: org.json.JSONObject): OrderUi = OrderUi(
-        id = o.optString("id"),
-        reference = o.optString("reference"),
-        payableAmountMinor = o.optLong("payable_amount_minor"),
-        status = o.optString("status", "pending"),
-        note = o.optString("note", ""),
-        upiIntent = o.optString("upi_intent", ""),
-        utrMasked = o.optString("utr_masked", ""),
-        createdAt = o.optString("created_at", ""),
-        expiresAt = o.optString("expires_at", ""),
-        observedAt = o.optString("observed_at", ""),
-        confirmedAt = o.optString("confirmed_at", ""),
-        rejectionReason = o.optString("rejection_reason", "")
+    // ---- Gateway ----
+
+    fun clearGatewayError() {
+        _ui.update { it.copy(gateway = it.gateway.copy(error = null)) }
+    }
+
+    fun dismissGatewaySecret() {
+        // The value exists only in this state; dropping it is final.
+        _ui.update { it.copy(gateway = it.gateway.copy(oneTimeSecret = null)) }
+    }
+
+    fun setGatewayMode(mode: String) {
+        if (mode != "test" && mode != "live") return
+        _ui.update { it.copy(gateway = it.gateway.copy(mode = mode, error = null)) }
+    }
+
+    /** Called when the Gateway screen opens; safe to call again to refresh. */
+    fun loadGateway() {
+        if (_ui.value.gateway.loading || _ui.value.gateway.actionLoading) return
+        viewModelScope.launch {
+            _ui.update { it.copy(gateway = it.gateway.copy(loading = true, error = null)) }
+            try {
+                val res = withValidToken { PaynexApi.listGatewayApps(_ui.value.baseUrl, it) }
+                val apps = parseGatewayApps(res)
+                val selectedId = _ui.value.gateway.selectedAppId
+                    .takeIf { id -> apps.any { it.id == id } }
+                    ?: apps.firstOrNull()?.id.orEmpty()
+                _ui.update {
+                    it.copy(gateway = it.gateway.copy(apps = apps, selectedAppId = selectedId, loaded = true))
+                }
+                if (selectedId.isNotBlank()) loadGatewayDetails(selectedId)
+                _ui.update { it.copy(gateway = it.gateway.copy(loading = false)) }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(gateway = it.gateway.copy(
+                        loading = false,
+                        loaded = true,
+                        error = e.message ?: "Could not load gateway apps"
+                    ))
+                }
+            }
+        }
+    }
+
+    fun selectGatewayApp(appId: String) {
+        if (appId.isBlank() || appId == _ui.value.gateway.selectedAppId) return
+        _ui.update {
+            it.copy(gateway = it.gateway.copy(
+                selectedAppId = appId, keys = emptyList(), webhooks = emptyList(), error = null
+            ))
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(gateway = it.gateway.copy(loading = true)) }
+            loadGatewayDetails(appId)
+            _ui.update { it.copy(gateway = it.gateway.copy(loading = false)) }
+        }
+    }
+
+    /** Keys + webhooks for one app; a failure in one keeps the other visible. */
+    private suspend fun loadGatewayDetails(appId: String) {
+        var failure: String? = null
+        val keys = try {
+            parseGatewayKeys(withValidToken { PaynexApi.listGatewayKeys(_ui.value.baseUrl, it, appId) })
+        } catch (e: Exception) {
+            failure = e.message ?: "Could not load API keys"
+            null
+        }
+        val webhooks = try {
+            parseGatewayWebhooks(withValidToken { PaynexApi.getGatewayWebhooks(_ui.value.baseUrl, it, appId) })
+        } catch (e: Exception) {
+            if (failure == null) failure = e.message ?: "Could not load webhooks"
+            null
+        }
+        // Ignore stale results if the owner switched apps mid-load.
+        if (_ui.value.gateway.selectedAppId != appId) return
+        _ui.update {
+            it.copy(gateway = it.gateway.copy(
+                keys = keys ?: it.gateway.keys,
+                webhooks = webhooks ?: it.gateway.webhooks,
+                error = failure ?: it.gateway.error
+            ))
+        }
+    }
+
+    fun createGatewayApp(name: String, returnUrl: String, allowedOrigin: String) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            gatewayError("App name is required")
+            return
+        }
+        val returnUrls = splitGatewayList(returnUrl)
+        val origins = splitGatewayList(allowedOrigin)
+        val badUrl = (returnUrls + origins).firstOrNull { !isValidGatewayUrl(it) }
+        if (badUrl != null) {
+            gatewayError("Enter a valid https:// URL (http:// only for localhost): $badUrl")
+            return
+        }
+        gatewayAction {
+            val res = withValidToken {
+                PaynexApi.createGatewayApp(_ui.value.baseUrl, it, cleanName, origins, returnUrls)
+            }
+            val created = res.optJSONObject("app")?.let { parseGatewayApp(it) }
+            if (created != null && created.id.isNotBlank()) {
+                _ui.update { state ->
+                    state.copy(
+                        gateway = state.gateway.copy(
+                            apps = listOf(created) + state.gateway.apps.filter { it.id != created.id },
+                            selectedAppId = created.id,
+                            keys = emptyList(),
+                            webhooks = emptyList(),
+                            loaded = true
+                        ),
+                        infoMessage = "Gateway app created"
+                    )
+                }
+            } else {
+                // Server accepted but returned no app object; reload the truth.
+                val apps = parseGatewayApps(
+                    withValidToken { PaynexApi.listGatewayApps(_ui.value.baseUrl, it) }
+                )
+                _ui.update { state ->
+                    state.copy(
+                        gateway = state.gateway.copy(
+                            apps = apps,
+                            selectedAppId = apps.firstOrNull { it.name == cleanName }?.id
+                                ?: apps.firstOrNull()?.id.orEmpty(),
+                            loaded = true
+                        ),
+                        infoMessage = "Gateway app created"
+                    )
+                }
+                val selectedId = _ui.value.gateway.selectedAppId
+                if (selectedId.isNotBlank()) loadGatewayDetails(selectedId)
+            }
+        }
+    }
+
+    fun createGatewayKey(kind: String) {
+        val appId = _ui.value.gateway.selectedAppId
+        val mode = _ui.value.gateway.mode
+        if (appId.isBlank()) {
+            gatewayError("Create or select a gateway app first")
+            return
+        }
+        if (kind != "publishable" && kind != "secret") return
+        gatewayAction {
+            val res = withValidToken { PaynexApi.createGatewayKey(_ui.value.baseUrl, it, appId, kind, mode) }
+            applyRevealedKey(res, kind, mode, rotatedFromId = null)
+        }
+    }
+
+    fun rotateGatewayKey(keyId: String) {
+        val key = _ui.value.gateway.keys.firstOrNull { it.id == keyId } ?: return
+        gatewayAction {
+            val res = withValidToken { PaynexApi.rotateGatewayKey(_ui.value.baseUrl, it, keyId) }
+            applyRevealedKey(res, key.kind, key.mode, rotatedFromId = keyId)
+        }
+    }
+
+    fun revokeGatewayKey(keyId: String) {
+        gatewayAction {
+            withValidToken { PaynexApi.revokeGatewayKey(_ui.value.baseUrl, it, keyId) }
+            // Reflect the confirmed revoke immediately, then reload the
+            // server list (it may keep revoked keys or drop them).
+            _ui.update { state ->
+                state.copy(
+                    gateway = state.gateway.copy(
+                        keys = state.gateway.keys.map {
+                            if (it.id == keyId) it.copy(status = "revoked") else it
+                        }
+                    ),
+                    infoMessage = "API key revoked"
+                )
+            }
+            val appId = _ui.value.gateway.selectedAppId
+            if (appId.isNotBlank()) loadGatewayDetails(appId)
+        }
+    }
+
+    fun saveGatewayWebhook(url: String) {
+        val appId = _ui.value.gateway.selectedAppId
+        val mode = _ui.value.gateway.mode
+        val cleanUrl = url.trim()
+        if (appId.isBlank()) {
+            gatewayError("Create or select a gateway app first")
+            return
+        }
+        if (!isValidGatewayUrl(cleanUrl)) {
+            gatewayError("Enter a valid https:// webhook URL (http:// only for localhost)")
+            return
+        }
+        val hadWebhook = _ui.value.gateway.webhooks.any { it.mode == mode }
+        gatewayAction {
+            val res = withValidToken { PaynexApi.putGatewayWebhook(_ui.value.baseUrl, it, appId, mode, cleanUrl) }
+            val saved = res.optJSONObject("webhook")?.let { parseGatewayWebhook(it) }
+            val secret = res.cleanString("webhook_secret")
+            _ui.update { state ->
+                val webhooks = if (saved != null) {
+                    state.gateway.webhooks.filter { it.mode != saved.mode && it.id != saved.id } + saved
+                } else {
+                    state.gateway.webhooks
+                }
+                state.copy(
+                    gateway = state.gateway.copy(
+                        webhooks = webhooks,
+                        oneTimeSecret = if (secret.isNotBlank()) {
+                            GatewaySecretReveal(
+                                title = "${modeLabel(mode)} webhook secret",
+                                value = secret,
+                                isSecret = true
+                            )
+                        } else {
+                            state.gateway.oneTimeSecret
+                        }
+                    ),
+                    infoMessage = when {
+                        secret.isNotBlank() -> "Webhook saved — copy the secret now"
+                        hadWebhook -> "Webhook saved. Secret unchanged; rotate it if you lost it."
+                        else -> "Webhook saved"
+                    }
+                )
+            }
+            if (saved == null) loadGatewayDetails(appId)
+        }
+    }
+
+    fun rotateGatewayWebhookSecret() {
+        val appId = _ui.value.gateway.selectedAppId
+        val mode = _ui.value.gateway.mode
+        if (appId.isBlank()) {
+            gatewayError("Create or select a gateway app first")
+            return
+        }
+        gatewayAction {
+            val res = withValidToken { PaynexApi.rotateGatewayWebhookSecret(_ui.value.baseUrl, it, appId, mode) }
+            val secret = res.cleanString("webhook_secret")
+            if (secret.isBlank()) {
+                gatewayError("Secret was rotated but the server did not return the new value. Rotate again to get a copyable secret.")
+            } else {
+                _ui.update { state ->
+                    state.copy(
+                        gateway = state.gateway.copy(
+                            oneTimeSecret = GatewaySecretReveal(
+                                title = "${modeLabel(mode)} webhook secret",
+                                value = secret,
+                                isSecret = true
+                            )
+                        ),
+                        infoMessage = "Webhook secret rotated — old secret no longer works"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyRevealedKey(
+        res: org.json.JSONObject,
+        kind: String,
+        mode: String,
+        rotatedFromId: String?
+    ) {
+        val apiKey = res.cleanString("api_key")
+        val key = res.optJSONObject("key")?.let { parseGatewayKey(it) }
+        _ui.update { state ->
+            var keys = state.gateway.keys
+            if (rotatedFromId != null) keys = keys.filter { it.id != rotatedFromId }
+            if (key != null && key.id.isNotBlank()) {
+                keys = listOf(key) + keys.filter { it.id != key.id }
+            }
+            state.copy(
+                gateway = state.gateway.copy(
+                    keys = keys,
+                    oneTimeSecret = if (apiKey.isNotBlank()) {
+                        GatewaySecretReveal(
+                            title = "${modeLabel(mode)} ${if (kind == "secret") "secret" else "publishable"} key",
+                            value = apiKey,
+                            isSecret = kind == "secret"
+                        )
+                    } else {
+                        state.gateway.oneTimeSecret
+                    },
+                    error = if (apiKey.isBlank()) {
+                        "Key was created but the server did not return its value. It cannot be shown again — revoke it and create a new one."
+                    } else {
+                        state.gateway.error
+                    }
+                ),
+                infoMessage = if (apiKey.isNotBlank()) {
+                    if (rotatedFromId != null) "Key rotated — copy the new key now" else "Key created — copy it now"
+                } else {
+                    state.infoMessage
+                }
+            )
+        }
+    }
+
+    private fun modeLabel(mode: String): String = if (mode == "live") "Live" else "Test"
+
+    private fun gatewayError(message: String) {
+        _ui.update { it.copy(gateway = it.gateway.copy(error = message)) }
+    }
+
+    private fun gatewayAction(block: suspend () -> Unit) {
+        if (_ui.value.gateway.actionLoading) return
+        viewModelScope.launch {
+            _ui.update { it.copy(gateway = it.gateway.copy(actionLoading = true, error = null)) }
+            try {
+                block()
+            } catch (e: Exception) {
+                gatewayError(e.message ?: "Gateway request failed")
+            } finally {
+                _ui.update { it.copy(gateway = it.gateway.copy(actionLoading = false)) }
+            }
+        }
+    }
+
+    private fun splitGatewayList(raw: String): List<String> =
+        raw.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    private fun isValidGatewayUrl(value: String): Boolean {
+        if (value.any { it.isWhitespace() }) return false
+        val lower = value.lowercase()
+        if (lower.startsWith("https://")) return lower.length > "https://".length
+        // Plain http only for local development endpoints.
+        return lower.startsWith("http://localhost") || lower.startsWith("http://127.0.0.1")
+    }
+
+    private fun parseGatewayApps(res: org.json.JSONObject): List<GatewayAppUi> {
+        val arr = res.optJSONArray("apps") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(parseGatewayApp(it)) }
+            }
+        }
+    }
+
+    private fun parseGatewayApp(o: org.json.JSONObject): GatewayAppUi = GatewayAppUi(
+        id = o.cleanString("id"),
+        name = o.cleanString("name").ifBlank { "Gateway app" },
+        allowedOrigins = parseCleanStringList(o.optJSONArray("allowed_origins")),
+        returnUrls = parseCleanStringList(o.optJSONArray("return_urls")),
+        createdAt = o.cleanString("created_at")
     )
+
+    private fun parseGatewayKeys(res: org.json.JSONObject): List<GatewayKeyUi> {
+        val arr = res.optJSONArray("keys") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(parseGatewayKey(it)) }
+            }
+        }
+    }
+
+    private fun parseGatewayKey(o: org.json.JSONObject): GatewayKeyUi = GatewayKeyUi(
+        id = o.cleanString("id"),
+        kind = o.cleanString("kind", "publishable"),
+        mode = o.cleanString("mode", "test"),
+        prefix = o.cleanString("prefix"),
+        last4 = o.cleanString("last4"),
+        createdAt = o.cleanString("created_at"),
+        status = o.cleanString("status"),
+        revokedAt = o.cleanString("revoked_at")
+    )
+
+    private fun parseGatewayWebhooks(res: org.json.JSONObject): List<GatewayWebhookUi> {
+        val arr = res.optJSONArray("webhooks")
+        if (arr != null) {
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseGatewayWebhook(it)) }
+                }
+            }
+        }
+        val single = res.optJSONObject("webhook") ?: return emptyList()
+        return listOf(parseGatewayWebhook(single))
+    }
+
+    private fun parseGatewayWebhook(o: org.json.JSONObject): GatewayWebhookUi {
+        val enabledRaw = if (o.isNull("enabled")) null else o.opt("enabled")
+        return GatewayWebhookUi(
+            id = o.cleanString("id"),
+            mode = o.cleanString("mode", "test"),
+            url = o.cleanString("url"),
+            enabled = when (enabledRaw) {
+                is Boolean -> enabledRaw
+                is Number -> enabledRaw.toInt() == 1
+                is String -> enabledRaw.equals("true", ignoreCase = true) || enabledRaw == "1"
+                else -> true
+            }
+        )
+    }
+
+    private fun parseCleanStringList(arr: org.json.JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                if (!arr.isNull(i)) {
+                    val value = OwnerCore.cleanNullableString(arr.optString(i, ""))
+                    if (value.isNotBlank()) add(value)
+                }
+            }
+        }
+    }
+
+    /**
+     * optString that never surfaces JSON null as the literal text "null"
+     * (note / label / customer / timestamps included). Blank or null values
+     * fall back to [fallback].
+     */
+    private fun org.json.JSONObject.cleanString(key: String, fallback: String = ""): String {
+        if (isNull(key)) return fallback
+        val value = OwnerCore.cleanNullableString(optString(key, ""))
+        return value.ifBlank { fallback }
+    }
+
+    private fun parseOrder(o: org.json.JSONObject): OrderUi {
+        val payable = o.optLong("payable_amount_minor")
+        return OrderUi(
+            id = o.cleanString("id"),
+            reference = o.cleanString("reference").ifBlank { o.cleanString("order_number") },
+            payableAmountMinor = if (payable != 0L) payable else o.optLong("amount_minor"),
+            status = o.cleanString("status", "pending"),
+            note = o.cleanString("note").ifBlank { o.cleanString("description") },
+            upiIntent = o.cleanString("upi_intent"),
+            utrMasked = o.cleanString("utr_masked"),
+            createdAt = o.cleanString("created_at"),
+            expiresAt = o.cleanString("expires_at"),
+            observedAt = o.cleanString("observed_at"),
+            confirmedAt = o.cleanString("confirmed_at"),
+            rejectionReason = o.cleanString("rejection_reason"),
+            customerName = o.cleanString("customer_name").ifBlank { o.cleanString("customerName") }
+        )
+    }
 }

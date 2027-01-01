@@ -23,7 +23,8 @@
     "db:migrate:public-links:staging": "wrangler d1 execute paynex-v2-staging --remote --env staging --file=./migrations/0032_public_checkout_links.sql"
   },
   "dependencies": {
-    "better-auth": "^1.4.0"
+    "better-auth": "^1.4.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "wrangler": "4.173.0"

@@ -2,6 +2,7 @@ package com.paynex.owner
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -54,7 +55,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 try {
                     val cfg = PaynexApi.getPublicConfig(vm.ui.value.baseUrl)
-                    val cid = cfg.optString("native_google_client_id", "").trim()
+                    val cid = OwnerCore.cleanNullableString(cfg.optString("native_google_client_id", ""))
                     if (cid.isBlank()) {
                         vm.reportError("Google Sign-In is not configured on this server (missing native_google_client_id). Use Admin Key fallback.")
                     } else {
@@ -144,6 +145,10 @@ private fun PaynexOwnerApp(
 private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
     val c = LocalPaynexColors.current
     var currentTab by remember { mutableStateOf(OwnerTab.Home) }
+    var showGateway by remember { mutableStateOf(false) }
+
+    // System back from Gateway returns to More instead of leaving the app.
+    BackHandler(enabled = showGateway) { showGateway = false }
     val snackbarHost = remember { SnackbarHostState() }
 
     LaunchedEffect(state.errorMessage, state.infoMessage) {
@@ -161,7 +166,7 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
         topBar = {
             Box(modifier = Modifier.statusBarsPadding()) {
                 PaynexGlassHeader(
-                    title = when (currentTab) {
+                    title = if (showGateway) "Gateway" else when (currentTab) {
                         OwnerTab.Home -> "PAYNEX ONE"
                         OwnerTab.Collect -> "Collect"
                         OwnerTab.Orders -> "Orders"
@@ -176,6 +181,7 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
             PaynexBottomBar(
                 currentTab = currentTab,
                 onSelect = {
+                    showGateway = false
                     currentTab = it
                     vm.selectOrder(null)
                 }
@@ -187,7 +193,23 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            when (currentTab) {
+            if (showGateway) {
+                GatewayScreen(
+                    state = state,
+                    onBack = { showGateway = false },
+                    onLoad = vm::loadGateway,
+                    onSelectApp = vm::selectGatewayApp,
+                    onModeChange = vm::setGatewayMode,
+                    onCreateApp = vm::createGatewayApp,
+                    onCreateKey = vm::createGatewayKey,
+                    onRotateKey = vm::rotateGatewayKey,
+                    onRevokeKey = vm::revokeGatewayKey,
+                    onSaveWebhook = vm::saveGatewayWebhook,
+                    onRotateWebhookSecret = vm::rotateGatewayWebhookSecret,
+                    onDismissSecret = vm::dismissGatewaySecret,
+                    onClearError = vm::clearGatewayError
+                )
+            } else when (currentTab) {
                 OwnerTab.Home -> DashboardScreen(
                     state = state,
                     onRefresh = vm::refreshAllData,
@@ -214,6 +236,7 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
                     state = state,
                     onToggleTheme = vm::toggleTheme,
                     onDisableLink = vm::disableLink,
+                    onOpenGateway = { showGateway = true },
                     onSignOut = vm::signOut
                 )
             }

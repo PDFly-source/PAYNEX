@@ -52,16 +52,12 @@ jobs:
           curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/paynex-api-v2-staging/secrets" \
             > /tmp/paynex-staging-secrets.json
-          for secret in BETTER_AUTH_SECRET ADMIN_ACCESS_KEY OWNER_ALLOWLIST_EMAIL ADMIN_EMAIL GOOGLE_CLIENT_SECRET WEBHOOK_ENCRYPTION_KEY; do
+          for secret in BETTER_AUTH_SECRET ADMIN_ACCESS_KEY OWNER_ALLOWLIST_EMAIL ADMIN_EMAIL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET WEBHOOK_ENCRYPTION_KEY; do
             if ! jq -e --arg name "$secret" '.result[]? | select(.name == $name)' /tmp/paynex-staging-secrets.json >/dev/null; then
               echo "::error::Missing required staging Worker secret: $secret"
               exit 1
             fi
           done
-          if ! jq -e '.result[]? | select(.name == "NATIVE_GOOGLE_CLIENT_ID" or .name == "GOOGLE_CLIENT_ID")' /tmp/paynex-staging-secrets.json >/dev/null; then
-            echo "::error::Missing required staging Google client ID secret: NATIVE_GOOGLE_CLIENT_ID or GOOGLE_CLIENT_ID"
-            exit 1
-          fi
           echo "Required staging Worker secret names are present (values not read)."
       - name: Export staging D1 backup before migrations
         working-directory: worker
@@ -298,4 +294,4 @@ jobs:
           printf '%s' "$response"
           node -e 'const data=JSON.parse(process.argv[1]); if(data.ok!==true || data.service!=="PAYNEX API" || data.mode!=="collection-only" || data.payment_status_policy!=="pending_until_authorised_verification") { console.error("Unexpected staging health contract", data); process.exit(1); }' "$response"
           cfg="$(curl --retry 10 --retry-delay 2 --retry-all-errors --fail-with-body --silent --show-error https://paynex-api-v2-staging.sbn50088.workers.dev/api/config)"
-          node -e 'const c=JSON.parse(process.argv[1]); if(c.native_auth?.admin_key_enabled!==true || c.native_auth?.google_enabled!==true) { console.error("Staging /api/config native_auth disabled", c.native_auth); process.exit(1); }' "$cfg"
+          node -e 'const c=JSON.parse(process.argv[1]); if(c.environment!=="staging" || c.auth?.google!==true || c.native_auth?.admin_key_enabled!==true || c.native_auth?.google_enabled!==true) { console.error("Staging /api/config auth flags wrong (auth.google = Better-Auth GOOGLE_CLIENT_ID+SECRET pair)", c.environment, c.auth, c.native_auth); process.exit(1); }' "$cfg"

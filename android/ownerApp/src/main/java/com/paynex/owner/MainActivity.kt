@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.paynex.owner.ui.components.AuroraBackground
 import com.paynex.owner.ui.components.OwnerTab
 import com.paynex.owner.ui.components.PaynexBottomBar
 import com.paynex.owner.ui.components.PaynexGlassHeader
@@ -153,8 +154,9 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
         }
     }
 
+    AuroraBackground(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        containerColor = c.bg,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHost) },
         topBar = {
             Box(modifier = Modifier.statusBarsPadding()) {
@@ -183,7 +185,6 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(c.bgBrush)
                 .padding(padding)
         ) {
             when (currentTab) {
@@ -216,6 +217,7 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
                     onSignOut = vm::signOut
                 )
             }
+        }
         }
     }
 }

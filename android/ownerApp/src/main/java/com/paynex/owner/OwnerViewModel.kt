@@ -282,101 +282,63 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAllData() {
         viewModelScope.launch {
             _ui.update { it.copy(loading = true, errorMessage = null) }
-            try {
-                val stats = withValidToken { PaynexApi.getDashboardStats(_ui.value.baseUrl, it) }
-                val ts = withValidToken { PaynexApi.getDashboardTimeseries(_ui.value.baseUrl, it, 7) }
-                val ordersRes = withValidToken {
-                    val f = _ui.value.orderFilter
-                    PaynexApi.listOrders(_ui.value.baseUrl, it, if (f == "all") null else f)
-                }
-                val ledgerRes = withValidToken { PaynexApi.getLedger(_ui.value.baseUrl, it) }
-                val ledgerSum = withValidToken { PaynexApi.getLedgerSummary(_ui.value.baseUrl, it) }
-                val linksRes = withValidToken { PaynexApi.listPaymentLinks(_ui.value.baseUrl, it) }
+            // Partial results: one failing section must not discard the rest
+            // or present false zeros; failed sections keep previous values.
+            val failed = mutableListOf<String>()
+            suspend fun <T> partial(name: String, block: suspend () -> T): T? =
+                try { block() } catch (e: Exception) { failed += name; null }
+            val stats = partial("dashboard") { withValidToken { PaynexApi.getDashboardStats(_ui.value.baseUrl, it) } }
+            val ts = partial("chart") { withValidToken { PaynexApi.getDashboardTimeseries(_ui.value.baseUrl, it, 7) } }
+            val ordersRes = partial("orders") { withValidToken {
+                val f = _ui.value.orderFilter
+                PaynexApi.listOrders(_ui.value.baseUrl, it, if (f == "all") null else f)
+            } }
+            val ledgerRes = partial("ledger") { withValidToken { PaynexApi.getLedger(_ui.value.baseUrl, it) } }
+            val ledgerSum = partial("ledger summary") { withValidToken { PaynexApi.getLedgerSummary(_ui.value.baseUrl, it) } }
+            val linksRes = partial("payment links") { withValidToken { PaynexApi.listPaymentLinks(_ui.value.baseUrl, it) } }
 
-                val recentArr = stats.optJSONArray("recent_orders")
-                val recentList = buildList {
-                    if (recentArr != null) {
-                        for (i in 0 until recentArr.length()) add(parseOrder(recentArr.getJSONObject(i)))
-                    }
-                }
-                val ptsArr = ts.optJSONArray("points")
-                val ptsList = buildList {
-                    if (ptsArr != null) {
-                        for (i in 0 until ptsArr.length()) {
-                            val o = ptsArr.getJSONObject(i)
-                            add(TimeseriesPoint(o.optString("day"), o.optLong("total_minor"), o.optInt("count")))
-                        }
-                    }
-                }
-                val ordersArr = ordersRes.optJSONArray("orders")
-                val ordersList = buildList {
-                    if (ordersArr != null) {
-                        for (i in 0 until ordersArr.length()) add(parseOrder(ordersArr.getJSONObject(i)))
-                    }
-                }
-                val ledgerArr = ledgerRes.optJSONArray("entries")
-                val ledgerList = buildList {
-                    if (ledgerArr != null) {
-                        for (i in 0 until ledgerArr.length()) {
-                            val o = ledgerArr.getJSONObject(i)
-                            add(
-                                LedgerEntryUi(
-                                    id = o.optString("id"),
-                                    orderId = o.optString("order_id"),
-                                    amountMinor = o.optLong("amount_minor"),
-                                    direction = o.optString("direction", "credit"),
-                                    attestedBy = o.optString("attested_by"),
-                                    note = o.optString("note", ""),
-                                    createdAt = o.optString("created_at")
-                                )
-                            )
-                        }
-                    }
-                }
-                val linksArr = linksRes.optJSONArray("payment_links")
-                val linksList = buildList {
-                    if (linksArr != null) {
-                        for (i in 0 until linksArr.length()) {
-                            val o = linksArr.getJSONObject(i)
-                            add(
-                                PaymentLinkUi(
-                                    id = o.optString("id"),
-                                    token = o.optString("token"),
-                                    amountMinor = o.optLong("amount_minor"),
-                                    label = o.optString("label", ""),
-                                    enabled = o.optInt("enabled", 0) == 1,
-                                    uses = o.optInt("uses", 0),
-                                    maxUses = o.optInt("max_uses", 1)
-                                )
-                            )
-                        }
-                    }
-                }
-
-                _ui.update {
-                    it.copy(
-                        loading = false,
-                        dashboard = DashboardUi(
-                            confirmedTodayMinor = stats.optLong("confirmed_today_minor"),
-                            confirmedTodayCount = stats.optInt("confirmed_today_count"),
-                            confirmedMonthMinor = stats.optLong("confirmed_month_minor"),
-                            confirmedMonthCount = stats.optInt("confirmed_month_count"),
-                            pendingMinor = stats.optLong("pending_minor"),
-                            pendingCount = stats.optInt("pending_count"),
-                            observedReviewMinor = stats.optLong("observed_review_minor"),
-                            observedReviewCount = stats.optInt("observed_review_count"),
-                            computedAt = stats.optString("computed_at"),
-                            recentOrders = recentList,
-                            chartPoints = ptsList
-                        ),
-                        orders = ordersList,
-                        ledgerEntries = ledgerList,
-                        ledgerNetMinor = ledgerSum.optLong("net_minor"),
-                        paymentLinks = linksList
-                    )
-                }
-            } catch (e: Exception) {
-                _ui.update { it.copy(loading = false, errorMessage = e.message ?: "Refresh failed") }
+            val recentList = stats?.optJSONArray("recent_orders")?.let { arr ->
+                buildList { for (i in 0 until arr.length()) add(parseOrder(arr.getJSONObject(i))) }
+            }
+            val ptsList = ts?.optJSONArray("points")?.let { arr ->
+                buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
+                    add(TimeseriesPoint(o.optString("day"), o.optLong("total_minor"), o.optInt("count"))) } }
+            }
+            val ordersList = ordersRes?.optJSONArray("orders")?.let { arr ->
+                buildList { for (i in 0 until arr.length()) add(parseOrder(arr.getJSONObject(i))) }
+            }
+            val ledgerList = ledgerRes?.optJSONArray("entries")?.let { arr ->
+                buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
+                    add(LedgerEntryUi(o.optString("id"), o.optString("order_id"), o.optLong("amount_minor"),
+                        o.optString("direction", "credit"), o.optString("attested_by"), o.optString("note", ""), o.optString("created_at"))) } }
+            }
+            val linksList = linksRes?.optJSONArray("payment_links")?.let { arr ->
+                buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
+                    add(PaymentLinkUi(o.optString("id"), o.optString("token"), o.optLong("amount_minor"),
+                        o.optString("label", ""), o.optInt("enabled", 0) == 1, o.optInt("uses", 0), o.optInt("max_uses", 1))) } }
+            }
+            _ui.update { cur ->
+                cur.copy(
+                    loading = false,
+                    dashboard = if (stats != null) DashboardUi(
+                        confirmedTodayMinor = stats.optLong("confirmed_today_minor"),
+                        confirmedTodayCount = stats.optInt("confirmed_today_count"),
+                        confirmedMonthMinor = stats.optLong("confirmed_month_minor"),
+                        confirmedMonthCount = stats.optInt("confirmed_month_count"),
+                        pendingMinor = stats.optLong("pending_minor"),
+                        pendingCount = stats.optInt("pending_count"),
+                        observedReviewMinor = stats.optLong("observed_review_minor"),
+                        observedReviewCount = stats.optInt("observed_review_count"),
+                        computedAt = stats.optString("computed_at"),
+                        recentOrders = recentList ?: cur.dashboard.recentOrders,
+                        chartPoints = ptsList ?: cur.dashboard.chartPoints
+                    ) else cur.dashboard.copy(chartPoints = ptsList ?: cur.dashboard.chartPoints),
+                    orders = ordersList ?: cur.orders,
+                    ledgerEntries = ledgerList ?: cur.ledgerEntries,
+                    ledgerNetMinor = ledgerSum?.optLong("net_minor") ?: cur.ledgerNetMinor,
+                    paymentLinks = linksList ?: cur.paymentLinks,
+                    errorMessage = if (failed.isEmpty()) null else "Could not refresh: ${failed.joinToString()}. Showing last known values."
+                )
             }
         }
     }

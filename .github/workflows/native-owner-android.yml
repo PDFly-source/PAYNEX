@@ -39,10 +39,13 @@ jobs:
             echo "::error::ANDROID_DEBUG_KEYSTORE_BASE64 secret is empty. Configure a fixed debug keystore in GitHub Actions secrets."
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass "${ANDROID_DEBUG_KEYSTORE_PASS:-android}" | grep -E "SHA1:|SHA256:"
+          mkdir -p "$GITHUB_WORKSPACE/.ci-signing"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/.ci-signing/debug.keystore"
+          chmod 600 "$GITHUB_WORKSPACE/.ci-signing/debug.keystore"
+          echo "PAYNEX_DEBUG_KEYSTORE_PATH=$GITHUB_WORKSPACE/.ci-signing/debug.keystore" >> "$GITHUB_ENV"
+          keytool -list -v -keystore "$GITHUB_WORKSPACE/.ci-signing/debug.keystore" -alias androiddebugkey -storepass "${ANDROID_DEBUG_KEYSTORE_PASS:-android}" | tee /tmp/keytool-fingerprints.txt | grep -E "SHA1:|SHA256:"
+          grep -E "^[[:space:]]*SHA1:" /tmp/keytool-fingerprints.txt | head -n 1 | sed 's/.*SHA1:[[:space:]]*//' | tr -d ': ' | tr '[:lower:]' '[:upper:]' > "$GITHUB_WORKSPACE/.ci-signing/keytool-sha1.txt"
+          test -s "$GITHUB_WORKSPACE/.ci-signing/keytool-sha1.txt"
       - name: Test and assemble the single PAYNEX APK (retry transient repository throttling)
         working-directory: android
         shell: bash
@@ -62,7 +65,16 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort | tail -n 1)"
           test -x "$APKSIGNER"
-          "$APKSIGNER" verify --print-certs "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/apksigner-certs.txt
+          APK_SHA1="$(grep -Ei 'SHA-1 digest:' /tmp/apksigner-certs.txt | head -n 1 | sed 's/.*SHA-1 digest:[[:space:]]*//I' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
+          KEYTOOL_SHA1="$(cat "$GITHUB_WORKSPACE/.ci-signing/keytool-sha1.txt")"
+          echo "keytool SHA1 (normalised):   $KEYTOOL_SHA1"
+          echo "apksigner SHA1 (normalised): $APK_SHA1"
+          if [ -z "$APK_SHA1" ] || [ "$APK_SHA1" != "$KEYTOOL_SHA1" ]; then
+            echo "::error::APK signing fingerprint mismatch: apksigner $APK_SHA1 != secret keystore $KEYTOOL_SHA1"
+            exit 1
+          fi
+          echo "Signing fingerprint equality verified."
           python3 - "$APK" <<'PY'
           import sys, zipfile
           p=sys.argv[1]

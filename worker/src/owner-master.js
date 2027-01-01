@@ -1,0 +1,2830 @@
+/**
+ * PAYNEX master backend (Stage 1.6) — owner-session APIs for the master
+ * feature list: home summary, pause mode, settings sync, orders
+ * search/archive/grace/mismatch/dispute/screenshot, unmatched inbox,
+ * customers/VIP/block, money analytics, expenses, refund/adjustment
+ * records, tags, CSV/PDF export, payment-link upgrade, multi-UPI,
+ * Telegram, health ping, HMAC tester, webhook logs/retry, playground,
+ * diagnostics, LocalProof evidence, parser rules, bank match, sweep
+ * reminders, API-request logs and the idempotency inspector.
+ *
+ * Honesty invariants:
+ *  - bank_verified is ALWAYS false. There is no bank/provider verification.
+ *  - SMS / screenshot / UTR claim / statement CSV never auto-confirm.
+ *    They produce observed_paid (owner review) at most.
+ *  - OWNER CORRECTION (auto-confirm): a LocalProof notification from an
+ *    owner-enabled trusted UPI/bank package that matches a pending,
+ *    unexpired, live order by exact amount + unique UTR — or, with no
+ *    UTR, exact amount + unique paise/time window (stricter) —
+ *    auto-confirms immediately: ledger entry + gateway webhook fire,
+ *    confirmation_label = "Auto-confirmed Notification matched",
+ *    bank_verified stays false. Toggle is ON by default (owner decision;
+ *    risk note is returned with settings). Mismatch / duplicate UTR /
+ *    ambiguous matches go to observed review only, never auto-confirm.
+ *  - Paise offset is optional, OFF by default, always server-calculated.
+ *  - Refunds/adjustments/expenses are records only; PAYNEX never moves
+ *    money. Telegram bot token is AES-GCM encrypted and never returned.
+ *
+ * Routes live under /api/v1/owner/master/* and, as aliases, directly
+ * under /api/v1/owner/* for master-owned paths (see worker/MASTER-API.md).
+ * Stage-1/gateway-owned paths return null so existing handlers keep them.
+ */
+import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
+
+export const AUTO_CONFIRM_LABEL = "Auto-confirmed Notification matched";
+export const AUTO_CONFIRM_RISK_NOTE =
+  "Auto-confirm trusts notifications from the packages you enable. A fake or " +
+  "misread notification with an exact amount and unique UTR can confirm an " +
+  "order before you check your bank/UPI app. bank_verified stays false; " +
+  "turn auto_confirm_notification_enabled off to require manual confirmation.";
+export const DEFAULT_TRUSTED_PACKAGES = [
+  "com.google.android.apps.nbu.paisa.user",
+  "com.phonepe.app",
+  "net.one97.paytm",
+  "in.org.npci.upiapp"
+];
+/** Android client alias routes served by this handler (see MASTER-API.md). */
+export const MASTER_ANDROID_ALIAS_ROUTES = [
+  "/api/v1/owner/collection/pause",
+  "/api/v1/owner/verify-utr",
+  "/api/v1/owner/unmatched",
+  "/api/v1/owner/customers",
+  "/api/v1/owner/ledger/entries",
+  "/api/v1/owner/devices",
+  "/api/v1/owner/gateway/webhook-logs",
+  "/api/v1/owner/developer/idempotency",
+  "/api/v1/owner/local-proof/evidence",
+  "/api/v1/owner/local-proof/status",
+  "/api/v1/owner/telegram/notify",
+  "/api/v1/owner/sandbox"
+];
+const OWNER_MERCHANT_ID = "owner-singleton";
+const UPI_RE = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/;
+const UTR_RE = /^[A-Za-z0-9]{8,30}$/;
+const PACKAGE_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){1,10}$/;
+export const SCREENSHOT_MAX_BYTES = 512 * 1024;
+
+const text = (v, max = 200) => String(v ?? "").trim().slice(0, max);
+const isInt = (v) => Number.isSafeInteger(Number(v));
+function maskUtr(utr) {
+  const clean = text(utr, 30);
+  if (clean.length <= 4) return "****";
+  return "*".repeat(clean.length - 4) + clean.slice(-4);
+}
+function parseDbTime(value) {
+  if (!value) return NaN;
+  const s = String(value);
+  return Date.parse(s.includes("T") ? s : s.replace(" ", "T") + "Z");
+}
+function isSchemaMissing(err) {
+  return /no such (table|column)/i.test(String(err?.message || err || ""));
+}
+async function readJsonBody(request, maxBytes = 65536) {
+  const raw = await request.text().catch(() => "");
+  if (!raw) return {};
+  if (raw.length > maxBytes) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+function redactSecrets(value) {
+  if (Array.isArray(value)) return value.map(redactSecrets);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = /token|secret|password|authorization|api_key|bot_token/i.test(k)
+        ? "[redacted]" : redactSecrets(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+// ------------------------------------------------------------ encryption
+async function encryptSecret(value, masterKey) {
+  if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(masterKey));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value)));
+  const packed = new Uint8Array(iv.length + encrypted.length);
+  packed.set(iv); packed.set(encrypted, iv.length);
+  let bin = "";
+  for (const b of packed) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+async function decryptSecret(value, masterKey) {
+  if (!masterKey) throw new Error("WEBHOOK_ENCRYPTION_KEY is not configured");
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(masterKey));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  const packed = Uint8Array.from(atob(value), (ch) => ch.charCodeAt(0));
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: packed.slice(0, 12) }, key, packed.slice(12));
+  return new TextDecoder().decode(plain);
+}
+async function hmacHex(keyString, message) {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(keyString), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
+  return [...sig].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// --------------------------------------------------------------- settings
+export function defaultSettings(merchantId = OWNER_MERCHANT_ID) {
+  return {
+    provisioned: false,
+    merchant_id: merchantId,
+    paused: false, pause_reason: null, paused_at: null,
+    daily_cap_minor: 200000, monthly_cap_minor: 2000000,
+    max_order_minor: 200000, max_open_orders: 20,
+    daily_target_minor: 0, monthly_target_minor: 0,
+    paise_offset_enabled: false, paise_offset_max: 9,
+    auto_confirm_notification_enabled: true,
+    trusted_notification_packages: [...DEFAULT_TRUSTED_PACKAGES],
+    auto_confirm_risk_note: AUTO_CONFIRM_RISK_NOTE,
+    theme: "cosmic_cyan_violet", layout: "standard",
+    tts_enabled: false, tts_language: "en", tts_rate: 1.0,
+    qr_card_style: "premium_glass",
+    branding: { display_name: null, headline: null, accent_color: "#00CFFF", logo_text: null, support_text: null },
+    receipt_template: null, receipt_footer: null,
+    extra: {},
+    bank_verified: false
+  };
+}
+function settingsView(row) {
+  if (!row) return defaultSettings();
+  let trusted = [...DEFAULT_TRUSTED_PACKAGES];
+  try {
+    const parsed = JSON.parse(row.trusted_notification_packages_json || "[]");
+    if (Array.isArray(parsed)) trusted = parsed.filter((p) => typeof p === "string");
+  } catch { /* keep defaults */ }
+  let extra = {};
+  try { extra = JSON.parse(row.settings_json || "{}") || {}; } catch { extra = {}; }
+  return {
+    provisioned: true,
+    merchant_id: row.merchant_id || OWNER_MERCHANT_ID,
+    paused: Boolean(row.paused), pause_reason: row.pause_reason || null, paused_at: row.paused_at || null,
+    daily_cap_minor: Number(row.daily_cap_minor), monthly_cap_minor: Number(row.monthly_cap_minor),
+    max_order_minor: Number(row.max_order_minor), max_open_orders: Number(row.max_open_orders),
+    daily_target_minor: Number(row.daily_target_minor || 0),
+    monthly_target_minor: Number(row.monthly_target_minor || 0),
+    paise_offset_enabled: Boolean(row.paise_offset_enabled),
+    paise_offset_max: Number(row.paise_offset_max || 9),
+    auto_confirm_notification_enabled: row.auto_confirm_notification_enabled === undefined
+      ? true : Boolean(row.auto_confirm_notification_enabled),
+    trusted_notification_packages: trusted,
+    auto_confirm_risk_note: AUTO_CONFIRM_RISK_NOTE,
+    theme: row.theme || "cosmic_cyan_violet", layout: row.layout || "standard",
+    tts_enabled: Boolean(row.tts_enabled), tts_language: row.tts_language || "en",
+    tts_rate: Number(row.tts_rate || 1.0), qr_card_style: row.qr_card_style || "premium_glass",
+    branding: {
+      display_name: row.branding_display_name || null,
+      headline: row.branding_headline || null,
+      accent_color: row.branding_accent_color || "#00CFFF",
+      logo_text: row.branding_logo_text || null,
+      support_text: row.branding_support_text || null
+    },
+    receipt_template: row.receipt_template || null,
+    receipt_footer: row.receipt_footer || null,
+    extra: redactSecrets(extra),
+    updated_at: row.updated_at || null,
+    bank_verified: false
+  };
+}
+/** Settings with safe defaults when migration 0045 is not applied yet. */
+export async function getOwnerSettings(env, merchantId = OWNER_MERCHANT_ID) {
+  try {
+    const row = await env.DB.prepare("SELECT * FROM owner_settings WHERE id='owner' LIMIT 1").first();
+    if (row) return settingsView(row);
+    const profile = await env.DB.prepare("SELECT * FROM owner_profile WHERE id='owner' LIMIT 1")
+      .first().catch(() => null);
+    const base = defaultSettings(profile?.merchant_id || merchantId);
+    if (profile) {
+      base.daily_cap_minor = Number(profile.daily_cap_minor);
+      base.monthly_cap_minor = Number(profile.monthly_cap_minor);
+      base.max_order_minor = Number(profile.max_order_minor);
+      base.max_open_orders = Number(profile.max_open_orders);
+    }
+    return base;
+  } catch {
+    return defaultSettings(merchantId);
+  }
+}
+async function ensureSettingsRow(env, merchantId) {
+  const profile = await env.DB.prepare("SELECT * FROM owner_profile WHERE id='owner' LIMIT 1")
+    .first().catch(() => null);
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO owner_settings
+       (id,merchant_id,daily_cap_minor,monthly_cap_minor,max_order_minor,max_open_orders)
+     VALUES ('owner',?,?,?,?,?)`
+  ).bind(merchantId,
+    Number(profile?.daily_cap_minor || 200000), Number(profile?.monthly_cap_minor || 2000000),
+    Number(profile?.max_order_minor || 200000), Number(profile?.max_open_orders || 20)).run();
+}
+export async function isCustomerBlocked(env, merchantId, customerRef) {
+  if (!customerRef) return false;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT is_blocked FROM owner_customers WHERE merchant_id=? AND customer_ref=? LIMIT 1"
+    ).bind(merchantId, customerRef).first();
+    return Boolean(row?.is_blocked);
+  } catch { return false; }
+}
+/**
+ * Server-calculated paise offset. Returns {offset_paise, payable_amount_minor}
+ * or {error}. Offset is 0 when disabled (default). When enabled, the
+ * smallest offset 1..max whose payable amount is not already open
+ * (pending/observed live) is chosen; exhaustion is an error, never a
+ * silent collision.
+ */
+export async function allocatePaiseOffset(env, merchantId, baseAmountMinor, settings = null) {
+  const cfg = settings || await getOwnerSettings(env, merchantId);
+  if (!cfg.paise_offset_enabled) {
+    return { offset_paise: 0, payable_amount_minor: baseAmountMinor };
+  }
+  let occupied = new Set();
+  try {
+    const rows = await env.DB.prepare(
+      `SELECT payable_amount_minor FROM owner_orders
+        WHERE merchant_id=? AND COALESCE(mode,'live')='live'
+          AND status IN ('pending','observed_paid')
+          AND payable_amount_minor BETWEEN ? AND ?`
+    ).bind(merchantId, baseAmountMinor + 1, baseAmountMinor + cfg.paise_offset_max).all();
+    occupied = new Set((rows.results || []).map((r) => Number(r.payable_amount_minor)));
+  } catch (err) {
+    if (isSchemaMissing(err)) return { offset_paise: 0, payable_amount_minor: baseAmountMinor };
+    throw err;
+  }
+  for (let offset = 1; offset <= cfg.paise_offset_max; offset++) {
+    if (!occupied.has(baseAmountMinor + offset)) {
+      return { offset_paise: offset, payable_amount_minor: baseAmountMinor + offset };
+    }
+  }
+  return { error: "paise_offset_exhausted" };
+}
+
+// --------------------------------------------------------------- telegram
+export async function notifyTelegram(env, eventType, order) {
+  try {
+    const cfg = await env.DB.prepare("SELECT * FROM owner_telegram_config WHERE id='owner' LIMIT 1").first();
+    if (!cfg || !cfg.enabled || !cfg.chat_id || !cfg.bot_token_encrypted) {
+      return { sent: false, reason: "not_configured" };
+    }
+    if (eventType === "order.observed" && !cfg.notify_observed) return { sent: false, reason: "muted" };
+    if (eventType === "order.confirmed" && !cfg.notify_confirmed) return { sent: false, reason: "muted" };
+    const token = await decryptSecret(cfg.bot_token_encrypted, env.WEBHOOK_ENCRYPTION_KEY);
+    const amount = (Number(order?.payable_amount_minor || 0) / 100).toFixed(2);
+    const label = order?.confirmation_label ||
+      (eventType === "order.confirmed" ? "Confirmed by owner" : "Observed — owner review needed");
+    const message =
+      `PAYNEX ${eventType === "order.confirmed" ? "confirmed" : "observed"}: Rs ${amount}\n` +
+      `Reference: ${order?.reference || order?.id || "-"}\n${label}\nBank verified: No`;
+    let status = "sent", detail = null;
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: cfg.chat_id, text: message }),
+        signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
+          ? AbortSignal.timeout(8000) : undefined
+      });
+      if (!res.ok) { status = "failed"; detail = "telegram_http_" + res.status; }
+      await res.text().catch(() => "");
+    } catch {
+      status = "failed"; detail = "telegram_network_error";
+    }
+    await env.DB.prepare(
+      "INSERT INTO owner_telegram_logs (id,merchant_id,event_type,order_id,status,detail) VALUES (?,?,?,?,?,?)"
+    ).bind(crypto.randomUUID(), cfg.merchant_id || OWNER_MERCHANT_ID, eventType,
+      order?.id || null, status, detail).run().catch(() => {});
+    await env.DB.prepare(
+      `UPDATE owner_telegram_config
+          SET last_sent_at=CASE WHEN ?='sent' THEN datetime('now') ELSE last_sent_at END,
+              last_error=?, updated_at=datetime('now') WHERE id='owner'`
+    ).bind(status, detail).run().catch(() => {});
+    return { sent: status === "sent", reason: detail };
+  } catch {
+    return { sent: false, reason: "telegram_unavailable" };
+  }
+}
+
+/** Send an owner-composed Telegram message via the configured bot. */
+export async function sendTelegramMessage(env, message, eventType = "owner.notify", orderId = null) {
+  try {
+    const cfg = await env.DB.prepare("SELECT * FROM owner_telegram_config WHERE id='owner' LIMIT 1").first();
+    if (!cfg || !cfg.enabled || !cfg.chat_id || !cfg.bot_token_encrypted) {
+      return { sent: false, reason: "not_configured" };
+    }
+    const token = await decryptSecret(cfg.bot_token_encrypted, env.WEBHOOK_ENCRYPTION_KEY);
+    let status = "sent", detail = null;
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: cfg.chat_id, text: text(message, 1000) }),
+        signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
+          ? AbortSignal.timeout(8000) : undefined
+      });
+      if (!res.ok) { status = "failed"; detail = "telegram_http_" + res.status; }
+      await res.text().catch(() => "");
+    } catch { status = "failed"; detail = "telegram_network_error"; }
+    await env.DB.prepare(
+      "INSERT INTO owner_telegram_logs (id,merchant_id,event_type,order_id,status,detail) VALUES (?,?,?,?,?,?)"
+    ).bind(crypto.randomUUID(), cfg.merchant_id || OWNER_MERCHANT_ID, eventType,
+      orderId, status, detail).run().catch(() => {});
+    return { sent: status === "sent", reason: detail };
+  } catch {
+    return { sent: false, reason: "telegram_unavailable" };
+  }
+}
+
+/** Apply Android profile-extras (auto_confirm, branding, caps, paise_mode). */
+export async function applyProfileExtras(env, merchantId, body = {}) {
+  const keys = ["auto_confirm", "checkout_brand_name", "checkout_brand_color",
+    "checkout_message", "daily_cap_minor", "monthly_cap_minor", "paise_mode"];
+  if (!keys.some((k) => body[k] !== undefined)) return false;
+  await ensureSettingsRow(env, merchantId);
+  const current = await getOwnerSettings(env, merchantId);
+  const dailyCap = Number.isSafeInteger(Number(body.daily_cap_minor)) && Number(body.daily_cap_minor) > 0
+    ? Number(body.daily_cap_minor) : current.daily_cap_minor;
+  const monthlyCap = Number.isSafeInteger(Number(body.monthly_cap_minor)) && Number(body.monthly_cap_minor) > 0
+    ? Number(body.monthly_cap_minor) : current.monthly_cap_minor;
+  await env.DB.prepare(
+    `UPDATE owner_settings SET
+       auto_confirm_notification_enabled=?, daily_cap_minor=?, monthly_cap_minor=?,
+       paise_offset_enabled=?, branding_display_name=?, branding_accent_color=?,
+       branding_headline=?, updated_at=datetime('now') WHERE id='owner'`
+  ).bind(
+    body.auto_confirm === undefined
+      ? (current.auto_confirm_notification_enabled ? 1 : 0) : body.auto_confirm ? 1 : 0,
+    dailyCap, Math.max(monthlyCap, dailyCap),
+    body.paise_mode === undefined
+      ? (current.paise_offset_enabled ? 1 : 0)
+      : body.paise_mode === "unique_offset" ? 1 : 0,
+    body.checkout_brand_name !== undefined
+      ? text(body.checkout_brand_name, 100) || null : current.branding.display_name,
+    /^#[0-9A-Fa-f]{6}$/.test(text(body.checkout_brand_color || "", 9))
+      ? text(body.checkout_brand_color, 9) : current.branding.accent_color,
+    body.checkout_message !== undefined
+      ? text(body.checkout_message, 160) || null : current.branding.headline
+  ).run();
+  await env.DB.prepare(
+    "UPDATE owner_profile SET daily_cap_minor=?, monthly_cap_minor=?, updated_at=datetime('now') WHERE id='owner'"
+  ).bind(dailyCap, Math.max(monthlyCap, dailyCap)).run().catch(() => {});
+  return true;
+}
+
+// ------------------------------------------------- confirm / observe core
+async function fireConfirmedSideEffects(env, order) {
+  let webhook = null;
+  if (order?.app_id && (order.mode || "live") === "live") {
+    try {
+      const gateway = await import("./gateway.js");
+      webhook = await gateway.enqueueConfirmedWebhook(env, order);
+    } catch { webhook = null; }
+  }
+  const telegram = await notifyTelegram(env, "order.confirmed", order).catch(() => null);
+  return { webhook, telegram };
+}
+/**
+ * Transition an order to confirmed with ledger entry (live only).
+ * Used ONLY for trusted-notification auto-confirm and unmatched auto-link
+ * of a trusted notification. Owner manual confirm stays in owner-stage1.
+ */
+export async function autoConfirmOrder(env, order, {
+  source = "localproof_notification", label = AUTO_CONFIRM_LABEL,
+  utrHash = null, utrMasked = null, confirmedBy = "auto:localproof_notification",
+  fromStatuses = ["pending"]
+} = {}) {
+  const placeholders = fromStatuses.map(() => "?").join(",");
+  const update = env.DB.prepare(
+    `UPDATE owner_orders
+        SET status='confirmed', confirmed_at=datetime('now'), confirmed_by=?,
+            confirmation_source=?, confirmation_label=?,
+            utr_hash=COALESCE(?, utr_hash), utr_masked=COALESCE(?, utr_masked),
+            observed_at=COALESCE(observed_at, datetime('now')),
+            updated_at=datetime('now')
+      WHERE id=? AND merchant_id=? AND status IN (${placeholders})
+        AND COALESCE(mode,'live')='live' AND archived_at IS NULL`
+  ).bind(confirmedBy, source, label, utrHash, utrMasked, order.id, order.merchant_id, ...fromStatuses);
+  const isTest = (order.mode || "live") === "test";
+  const statements = isTest ? [update] : [
+    update,
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO owner_ledger_entries
+         (id,merchant_id,order_id,entry_type,direction,amount_minor,currency,utr_hash,attested_by,bank_verified,note)
+       SELECT ?, merchant_id, id, 'owner_collection', 'credit', payable_amount_minor, 'INR', utr_hash, ?, 0, COALESCE(note, reference)
+         FROM owner_orders WHERE id=? AND merchant_id=? AND status='confirmed'`
+    ).bind(crypto.randomUUID(), confirmedBy, order.id, order.merchant_id)
+  ];
+  let results;
+  try {
+    results = await env.DB.batch(statements);
+  } catch (err) {
+    if (/UNIQUE/i.test(String(err?.message || err))) return { confirmed: false, reason: "duplicate_utr" };
+    if (isSchemaMissing(err)) {
+      // Pre-0046 schema has no confirmation columns; never fake it.
+      return { confirmed: false, reason: "master_not_provisioned" };
+    }
+    throw err;
+  }
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1) {
+    return { confirmed: false, reason: "invalid_state" };
+  }
+  const fresh = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(order.id).first();
+  const side = await fireConfirmedSideEffects(env, fresh || order);
+  return { confirmed: true, order: fresh, label, bank_verified: false, ...side };
+}
+async function markObserved(env, order, { utrHash = null, utrMasked = null, observationId = null } = {}) {
+  const res = await env.DB.prepare(
+    `UPDATE owner_orders
+        SET status='observed_paid', observed_at=COALESCE(observed_at, datetime('now')),
+            observation_id=COALESCE(?, observation_id),
+            utr_hash=COALESCE(utr_hash, ?), utr_masked=COALESCE(utr_masked, ?),
+            updated_at=datetime('now')
+      WHERE id=? AND merchant_id=? AND status='pending'`
+  ).bind(observationId, utrHash, utrMasked, order.id, order.merchant_id).run();
+  const changed = Number(res.meta?.changes || 0) === 1;
+  if (changed) {
+    const fresh = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(order.id).first();
+    await notifyTelegram(env, "order.observed", fresh || order).catch(() => {});
+  }
+  return changed;
+}
+async function recordBankMatch(env, merchantId, {
+  orderId = null, source = "notification", amountMinor, utrHash = null,
+  utrMasked = null, valueDate = null, narration = null, status = "unmatched", detail = {}
+}) {
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO owner_bank_matches
+       (id,merchant_id,order_id,source,amount_minor,utr_hash,utr_masked,value_date,narration,status,matched_at,detail_json)
+     VALUES (?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='matched' THEN datetime('now') ELSE NULL END,?)`
+  ).bind(id, merchantId, orderId, source, amountMinor, utrHash, utrMasked,
+    valueDate, narration ? text(narration, 200) : null, status, status,
+    JSON.stringify(detail || {})).run().catch(() => {});
+  return id;
+}
+async function duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId = null, exceptEvidenceId = null } = {}) {
+  if (!utrHash) return null;
+  const confirmed = await env.DB.prepare(
+    "SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND status='confirmed' LIMIT 1"
+  ).bind(merchantId, utrHash).first().catch(() => null);
+  if (confirmed && confirmed.id !== exceptOrderId) return { kind: "confirmed_order", id: confirmed.id };
+  const evidence = await env.DB.prepare(
+    "SELECT id,order_id FROM owner_evidence WHERE merchant_id=? AND utr_hash=? AND outcome IN ('auto_confirmed','observed','linked') ORDER BY created_at ASC LIMIT 1"
+  ).bind(merchantId, utrHash).first().catch(() => null);
+  if (evidence && evidence.id !== exceptEvidenceId &&
+      (!exceptOrderId || (evidence.order_id && evidence.order_id !== exceptOrderId))) {
+    return { kind: "evidence", id: evidence.id, order_id: evidence.order_id || null };
+  }
+  const observation = await env.DB.prepare(
+    "SELECT id FROM localproof_observations WHERE merchant_id=? AND utr_hash=? LIMIT 1"
+  ).bind(merchantId, utrHash).first().catch(() => null);
+  // A device observation is the very event being ingested in the
+  // LocalProof hook, so it only counts when a *different* evidence row
+  // already consumed this UTR (handled above).
+  void observation;
+  return null;
+}
+async function isTrustedPackage(env, merchantId, settings, sourcePackage) {
+  if (!sourcePackage) return false;
+  if ((settings.trusted_notification_packages || []).includes(sourcePackage)) return true;
+  try {
+    const rule = await env.DB.prepare(
+      `SELECT id FROM owner_parser_rules
+        WHERE merchant_id=? AND source_package=? AND enabled=1 AND trusted=1 LIMIT 1`
+    ).bind(merchantId, sourcePackage).first();
+    return Boolean(rule);
+  } catch { return false; }
+}
+
+/**
+ * Core evidence ingest. Sources: localproof_notification / notification
+ * (trusted-package auto-confirm eligible), sms, screenshot, manual,
+ * bank_statement. Everything except a qualifying trusted notification
+ * is observed-review at most.
+ */
+export async function ingestEvidence(env, merchantId, input = {}) {
+  const rawSource = text(input.source || "manual", 40) || "manual";
+  const source = rawSource === "notification_listener" ? "localproof_notification" : rawSource;
+  const sourcePackage = text(input.source_package || input.app_package || "", 180) || null;
+  const appLabel = text(input.app_label || "", 80) || null;
+  const amountMinor = Number(input.amount_minor);
+  const direction = ["credit", "debit", "unknown"].includes(input.direction)
+    ? input.direction : "credit";
+  const rawUtr = text(input.utr || "", 30).toUpperCase();
+  const utrHash = input.utr_hash || (rawUtr ? await sha256Hex(rawUtr) : null);
+  const utrMasked = input.utr_masked || (rawUtr ? maskUtr(rawUtr) : null);
+  const observedAt = input.observed_at || new Date().toISOString();
+  const observedMs = parseDbTime(observedAt);
+  const hintOrderId = text(input.order_id || "", 64) || null;
+  const evidenceId = crypto.randomUUID();
+  const settings = await getOwnerSettings(env, merchantId);
+  const notificationSource = ["localproof_notification", "notification"].includes(source);
+  const trusted = notificationSource && settings.auto_confirm_notification_enabled &&
+    input.auto_confirm !== false &&
+    await isTrustedPackage(env, merchantId, settings, sourcePackage);
+
+  const finish = async (outcome, extra = {}) => {
+    await env.DB.prepare(
+      `INSERT INTO owner_evidence
+         (id,merchant_id,source,source_package,app_label,device_id,amount_minor,direction,
+          utr_hash,utr_masked,observed_at,order_id,unmatched_credit_id,outcome,duplicate_utr,detail_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(evidenceId, merchantId, source, sourcePackage, appLabel,
+      text(input.device_id || "", 64) || null,
+      Number.isSafeInteger(amountMinor) ? amountMinor : null, direction,
+      utrHash, utrMasked, observedAt, extra.order_id || hintOrderId,
+      extra.unmatched_credit_id || null, outcome, extra.duplicate_utr ? 1 : 0,
+      JSON.stringify({ trusted_package: trusted, ...(extra.detail || {}) })).run().catch(() => {});
+    const { status: httpStatus, ...rest } = extra;
+    return {
+      evidence_id: evidenceId, outcome, source, trusted_package: trusted,
+      auto_confirm_enabled: settings.auto_confirm_notification_enabled,
+      status: rest.order_status || outcome,
+      http_status: httpStatus || 202,
+      matched: ["auto_confirmed", "observed", "mismatch_review"].includes(outcome),
+      auto_confirmed: outcome === "auto_confirmed",
+      bank_verified: false, ...rest
+    };
+  };
+
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) {
+    return finish("invalid_amount", { status: 400, error: "amount_minor must be positive integer paise", code: "invalid_amount" });
+  }
+  if (direction !== "credit") {
+    return finish("ignored_non_credit", { status: 202, recorded: true });
+  }
+  if (input.test === true || input.sandbox === true) {
+    return finish("sandbox_recorded", { status: 202, recorded: true, order_status: null });
+  }
+
+  // Duplicate UTR: flag + review, never auto-confirm.
+  const dup = await duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId: hintOrderId });
+  if (dup) {
+    await env.DB.prepare(
+      "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'duplicate_utr',?)"
+    ).bind(crypto.randomUUID(), merchantId, hintOrderId, utrHash,
+      JSON.stringify({ source, source_package: sourcePackage, utr_masked: utrMasked, conflict: dup })).run().catch(() => {});
+    let observedOrder = null;
+    if (hintOrderId) {
+      const hinted = await env.DB.prepare(
+        "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1").bind(hintOrderId, merchantId).first().catch(() => null);
+      if (hinted && hinted.status === "pending") {
+        await markObserved(env, hinted, {});
+        observedOrder = hinted.id;
+      }
+    }
+    await recordBankMatch(env, merchantId, {
+      orderId: hintOrderId, source: notificationSource ? "notification" : source,
+      amountMinor, utrHash, utrMasked, status: "review",
+      detail: { reason: "duplicate_utr" }
+    });
+    return finish("duplicate_utr", {
+      status: 409, duplicate_utr: true, order_id: observedOrder || hintOrderId,
+      error: "This UTR has already been used", code: "duplicate_utr"
+    });
+  }
+
+  const candidatesRows = await env.DB.prepare(
+    `SELECT * FROM owner_orders
+      WHERE merchant_id=? AND COALESCE(mode,'live')='live' AND status='pending'
+        AND archived_at IS NULL AND payable_amount_minor=?
+        AND datetime(expires_at) > datetime('now')
+      ORDER BY created_at ASC LIMIT 20`
+  ).bind(merchantId, amountMinor).all().catch(() => ({ results: [] }));
+  let candidates = candidatesRows.results || [];
+
+  // Hinted order with a different amount: mismatch -> observed review only.
+  if (hintOrderId) {
+    const hinted = await env.DB.prepare(
+      "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+    ).bind(hintOrderId, merchantId).first().catch(() => null);
+    if (!hinted) {
+      return finish("order_not_found", { status: 404, error: "Order not found", code: "not_found" });
+    }
+    if (Number(hinted.payable_amount_minor) !== amountMinor) {
+      await env.DB.prepare(
+        "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'amount_mismatch',?)"
+      ).bind(crypto.randomUUID(), merchantId, hintOrderId, utrHash || await sha256Hex(evidenceId),
+        JSON.stringify({ source, expected_minor: Number(hinted.payable_amount_minor), claimed_minor: amountMinor, utr_masked: utrMasked })).run().catch(() => {});
+      if (hinted.status === "pending") await markObserved(env, hinted, { utrHash, utrMasked });
+      await recordBankMatch(env, merchantId, {
+        orderId: hintOrderId, source: notificationSource ? "notification" : source,
+        amountMinor, utrHash, utrMasked, status: "review", detail: { reason: "amount_mismatch" }
+      });
+      return finish("mismatch_review", {
+        status: 202, order_id: hinted.id, order_status: "observed_paid",
+        amount_mismatch: true, recorded: true
+      });
+    }
+    candidates = [hinted];
+  }
+
+  if (candidates.length === 0) {
+    const unmatchedId = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO owner_unmatched_credits
+         (id,merchant_id,source,source_package,app_label,amount_minor,direction,utr_hash,utr_masked,observed_at,evidence_id,reason)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(unmatchedId, merchantId, source, sourcePackage, appLabel, amountMinor,
+      direction, utrHash, utrMasked, observedAt, evidenceId, "no_matching_order").run().catch(() => {});
+    await recordBankMatch(env, merchantId, {
+      source: notificationSource ? "notification" : source, amountMinor, utrHash, utrMasked,
+      status: "unmatched", detail: { unmatched_credit_id: unmatchedId }
+    });
+    return finish("unmatched", {
+      status: 202, recorded: true, unmatched_credit_id: unmatchedId, order_status: null
+    });
+  }
+
+  if (candidates.length > 1) {
+    const unmatchedId = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO owner_unmatched_credits
+         (id,merchant_id,source,source_package,app_label,amount_minor,direction,utr_hash,utr_masked,observed_at,evidence_id,candidate_order_ids_json,reason)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(unmatchedId, merchantId, source, sourcePackage, appLabel, amountMinor,
+      direction, utrHash, utrMasked, observedAt, evidenceId,
+      JSON.stringify(candidates.map((c) => c.id)), "ambiguous_exact_amount").run().catch(() => {});
+    await recordBankMatch(env, merchantId, {
+      source: notificationSource ? "notification" : source, amountMinor, utrHash, utrMasked,
+      status: "review", detail: { reason: "ambiguous", candidate_order_ids: candidates.map((c) => c.id) }
+    });
+    return finish("ambiguous_review", {
+      status: 202, recorded: true, unmatched_credit_id: unmatchedId,
+      candidate_order_ids: candidates.map((c) => c.id), order_status: null
+    });
+  }
+
+  const order = candidates[0];
+  // UTR already claimed on a different open order -> duplicate review.
+  if (utrHash && order.utr_hash && order.utr_hash !== utrHash) {
+    await env.DB.prepare(
+      "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'duplicate_utr',?)"
+    ).bind(crypto.randomUUID(), merchantId, order.id, utrHash,
+      JSON.stringify({ source, reason: "order_has_different_utr", utr_masked: utrMasked })).run().catch(() => {});
+    await markObserved(env, order, {});
+    return finish("duplicate_utr", {
+      status: 409, duplicate_utr: true, order_id: order.id, order_status: "observed_paid",
+      error: "Order already carries a different UTR", code: "duplicate_utr"
+    });
+  }
+  if (utrHash) {
+    const otherClaim = await env.DB.prepare(
+      `SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND id<>?
+         AND status IN ('pending','observed_paid') LIMIT 1`
+    ).bind(merchantId, utrHash, order.id).first().catch(() => null);
+    if (otherClaim) {
+      await markObserved(env, order, {});
+      return finish("duplicate_utr", {
+        status: 409, duplicate_utr: true, order_id: order.id, order_status: "observed_paid",
+        error: "This UTR is already claimed on another open order", code: "duplicate_utr"
+      });
+    }
+  }
+
+  // Auto-confirm eligibility (owner correction).
+  let autoEligible = false, autoReason = null;
+  if (trusted && order.status === "pending" && parseDbTime(order.expires_at) > Date.now()) {
+    if (utrHash) {
+      autoEligible = true; autoReason = "exact_amount_unique_utr";
+    } else {
+      const createdMs = parseDbTime(order.created_at);
+      const expiresMs = parseDbTime(order.expires_at);
+      const inWindow = Number.isFinite(observedMs) && Number.isFinite(createdMs) &&
+        observedMs >= createdMs - 120000 && observedMs <= expiresMs;
+      let soleOpenOrder = false;
+      if (Number(order.offset_paise || 0) === 0) {
+        const openRow = await env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=?
+             AND COALESCE(mode,'live')='live' AND status='pending' AND archived_at IS NULL
+             AND datetime(expires_at) > datetime('now')`
+        ).bind(merchantId).first().catch(() => null);
+        soleOpenOrder = Number(openRow?.cnt || 0) === 1;
+      }
+      if (inWindow && (Number(order.offset_paise || 0) > 0 || soleOpenOrder)) {
+        autoEligible = true; autoReason = "exact_amount_unique_paise_time_window";
+      }
+    }
+  }
+
+  if (autoEligible) {
+    const result = await autoConfirmOrder(env, order, { utrHash, utrMasked });
+    if (result.confirmed) {
+      await recordBankMatch(env, merchantId, {
+        orderId: order.id, source: "notification", amountMinor, utrHash, utrMasked,
+        status: "matched", detail: { auto_confirmed: true, reason: autoReason, label: AUTO_CONFIRM_LABEL }
+      });
+      return finish("auto_confirmed", {
+        status: 201, recorded: true, order_id: order.id, order_status: "confirmed",
+        confirmation_label: AUTO_CONFIRM_LABEL, confirmation_source: "localproof_notification",
+        auto_confirm_reason: autoReason, webhook: result.webhook || null
+      });
+    }
+    // Fall through to observed review if the confirm race was lost.
+  }
+
+  await markObserved(env, order, { utrHash, utrMasked });
+  await recordBankMatch(env, merchantId, {
+    orderId: order.id, source: notificationSource ? "notification" : source,
+    amountMinor, utrHash, utrMasked, status: "matched",
+    detail: { observed_only: true, trusted_package: trusted }
+  });
+  return finish("observed", {
+    status: 202, recorded: true, order_id: order.id, order_status: "observed_paid"
+  });
+}
+
+/**
+ * Unmatched auto-link: when a new live order is created, an earlier open
+ * unmatched credit with the exact amount links to it. A trusted
+ * notification credit with unique UTR (or stricter no-UTR paise/time
+ * rule) auto-confirms the new order; anything else becomes observed.
+ */
+export async function attemptAutoLinkUnmatched(env, order) {
+  try {
+    if (!order || (order.mode || "live") !== "live" || order.status !== "pending") return null;
+    const rows = await env.DB.prepare(
+      `SELECT * FROM owner_unmatched_credits
+        WHERE merchant_id=? AND status='open' AND direction='credit' AND amount_minor=?
+          AND datetime(created_at) >= datetime('now','-7 days')
+        ORDER BY created_at ASC LIMIT 5`
+    ).bind(order.merchant_id, Number(order.payable_amount_minor)).all();
+    const open = rows.results || [];
+    if (open.length !== 1) return null;
+    const credit = open[0];
+    const settings = await getOwnerSettings(env, order.merchant_id);
+    const notificationSource = ["localproof_notification", "notification"].includes(credit.source);
+    const trusted = notificationSource && settings.auto_confirm_notification_enabled &&
+      await isTrustedPackage(env, order.merchant_id, settings, credit.source_package);
+    const dup = credit.utr_hash
+      ? await duplicateUtrOwner(env, order.merchant_id, credit.utr_hash, { exceptOrderId: order.id })
+      : null;
+    let autoEligible = false;
+    if (trusted && !dup) {
+      if (credit.utr_hash) autoEligible = true;
+      else {
+        const observedMs = parseDbTime(credit.observed_at || credit.created_at);
+        const recent = Number.isFinite(observedMs) && Date.now() - observedMs <= 60 * 60 * 1000;
+        if (recent && Number(order.offset_paise || 0) > 0) autoEligible = true;
+      }
+    }
+    await env.DB.prepare(
+      "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, updated_at=datetime('now') WHERE id=? AND status='open'"
+    ).bind(order.id, credit.id).run();
+    if (autoEligible) {
+      const result = await autoConfirmOrder(env, order, {
+        utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null
+      });
+      if (result.confirmed) {
+        await recordBankMatch(env, order.merchant_id, {
+          orderId: order.id, source: "notification", amountMinor: Number(order.payable_amount_minor),
+          utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null,
+          status: "matched", detail: { auto_linked_unmatched_id: credit.id, label: AUTO_CONFIRM_LABEL }
+        });
+        return { linked: true, auto_confirmed: true, unmatched_credit_id: credit.id, order_status: "confirmed" };
+      }
+    }
+    await markObserved(env, order, { utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null });
+    return { linked: true, auto_confirmed: false, unmatched_credit_id: credit.id, order_status: "observed_paid" };
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------- CSV / PDF
+function parseCsv(textValue) {
+  const rows = [];
+  let row = [], field = "", quoted = false;
+  const s = String(textValue || "");
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quoted) {
+      if (ch === '"' && s[i + 1] === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (ch !== "\r") field += ch;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter((r) => r.some((c) => String(c).trim() !== ""));
+}
+function csvEscape(value) {
+  const s = String(value ?? "");
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function buildPdf(lines, title = "PAYNEX export") {
+  const escPdf = (s) => String(s ?? "").replace(/[^\x20-\x7E]/g, "?")
+    .replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const perPage = 45;
+  const pages = [];
+  for (let i = 0; i < Math.max(1, lines.length); i += perPage) {
+    pages.push(lines.slice(i, i + perPage));
+  }
+  const objects = [];
+  const addObject = (body) => { objects.push(body); return objects.length; };
+  const fontId = addObject("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const pageIds = [];
+  for (const pageLines of pages) {
+    const content = ["BT /F1 16 Tf 40 800 Td (" + escPdf(title) + ") Tj ET",
+      "BT /F1 10 Tf 40 770 Td 14 TL " +
+      pageLines.map((l) => "(" + escPdf(l) + ") Tj T*").join(" ") + " ET"].join("\n");
+    const contentId = addObject(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    const pageId = addObject(
+      `<< /Type /Page /Parent PAGES_ID 0 R /MediaBox [0 0 595 842] ` +
+      `/Contents ${contentId} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`);
+    pageIds.push(pageId);
+  }
+  const pagesId = addObject(
+    `<< /Type /Pages /Kids [${pageIds.map((id) => id + " 0 R").join(" ")}] /Count ${pageIds.length} >>`);
+  const catalogId = addObject(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((body, index) => {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${body.replaceAll("PAGES_ID", String(pagesId))}\nendobj\n`;
+  });
+  const xrefAt = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  return pdf;
+}
+
+// ------------------------------------------------------------ HTTP handler
+async function requireOwnerSession(request, env, json, origin) {
+  const authz = String(request.headers.get("authorization") || "");
+  if (request.headers.get("x-api-key") || /^Bearer (pk|sk|pn)_/i.test(authz)) {
+    return { ok: false, response: json(
+      { error: "Owner session required; API keys cannot access owner endpoints", code: "owner_only" }, 403, origin) };
+  }
+  const session = await verifyNativeOwnerAccess(request, env);
+  if (!session) {
+    return { ok: false, response: json(
+      { error: "Owner authentication required", code: "unauthenticated" }, 401, origin) };
+  }
+  return { ok: true, session };
+}
+function orderView(row) {
+  if (!row) return null;
+  const { checkout_token_hash, utr_hash, ...rest } = row;
+  void checkout_token_hash; void utr_hash;
+  return {
+    ...rest,
+    base_amount_minor: Number(row.base_amount_minor),
+    offset_paise: Number(row.offset_paise || 0),
+    payable_amount_minor: Number(row.payable_amount_minor),
+    amount_minor: Number(row.payable_amount_minor),
+    archived: Boolean(row.archived_at),
+    bank_verified: false
+  };
+}
+async function getProfileRow(env) {
+  return env.DB.prepare("SELECT * FROM owner_profile WHERE id='owner' LIMIT 1").first().catch(() => null);
+}
+function dateRange(url) {
+  const from = text(url.searchParams.get("from") || "", 40) || null;
+  const to = text(url.searchParams.get("to") || "", 40) || null;
+  return { from, to };
+}
+function rangeClause(column, from, to, args) {
+  let clause = "";
+  if (from) { clause += ` AND datetime(${column}) >= datetime(?)`; args.push(from); }
+  if (to) { clause += ` AND datetime(${column}) <= datetime(?)`; args.push(to); }
+  return clause;
+}
+
+export async function handleOwnerMasterRequest(request, env, origin, json, opts = {}) {
+  const url = new URL(request.url);
+  let path = url.pathname;
+  if (path.startsWith("/api/v1/owner/master/")) {
+    path = "/api/v1/owner/" + path.slice("/api/v1/owner/master/".length);
+  }
+  if (!path.startsWith("/api/v1/owner/")) return null;
+  if (path.startsWith("/api/v1/owner/gateway/") &&
+      !path.startsWith("/api/v1/owner/gateway/webhook-logs")) return null;
+  let sub = path.slice("/api/v1/owner/".length);
+  // Android client aliases -> canonical master routes.
+  const aliasMap = {
+    "collection/pause": "pause",
+    "developer/idempotency": "idempotency",
+    "local-proof/evidence": "localproof/evidence",
+    "local-proof/status": "localproof/status",
+    "gateway/webhook-logs": "webhook-logs",
+    "devices": "localproof/devices"
+  };
+  if (aliasMap[sub]) sub = aliasMap[sub];
+  sub = sub
+    .replace(/^gateway\/webhook-logs\//, "webhook-logs/")
+    .replace(/^unmatched\/([A-Za-z0-9-]{8,64})\/match$/, "unmatched/$1/link")
+    .replace(/^orders\/([A-Za-z0-9-]{8,64})\/extend$/, "orders/$1/grace-extend")
+    .replace(/^orders\/([A-Za-z0-9-]{8,64})\/dispute$/, "orders/$1/dispute-notes")
+    .replace(/^orders\/([A-Za-z0-9-]{8,64})\/accept-flag$/, "orders/$1/mismatch/accept");
+  const method = request.method;
+  const startedAt = Date.now();
+
+  // Master-owned route test (stage-1 owned paths fall through untouched).
+  const orderAction = sub.match(/^orders\/([A-Za-z0-9-]{8,64})\/(archive|unarchive|grace-extend|mismatch\/accept|dispute-notes|screenshot|screenshots|tags)(?:\/(.+))?$/);
+  const owned =
+    ["home", "home/summary", "settings", "pause", "unmatched", "customers",
+     "money/analytics", "analytics", "expenses", "refunds", "adjustments",
+     "tags", "export.csv", "export.pdf", "export", "upi-accounts",
+     "telegram", "telegram/test", "health/ping", "hmac/test", "webhook-logs",
+     "api-logs", "idempotency", "playground", "diagnostics",
+     "localproof/evidence", "localproof/devices", "localproof/evidence/list",
+     "parser-rules", "parser-rules/test", "bank-match", "bank-match/import-csv",
+     "sweep/reminders", "sweep/run", "utr-reviews", "verify-utr", "sandbox",
+     "telegram/notify", "localproof/status", "ledger/entries"].includes(sub) ||
+    (sub === "orders" && method === "GET") ||
+    Boolean(orderAction) ||
+    /^unmatched\/[A-Za-z0-9-]{8,64}\/(link|dismiss)$/.test(sub) ||
+    /^customers\/[^/]+(\/(vip|block|unblock|flags))?$/.test(sub) ||
+    /^devices\/[A-Za-z0-9-]{8,64}$/.test(sub) && method === "DELETE" ||
+    /^ledger\/entries\/[A-Za-z0-9-]{8,64}$/.test(sub) && method === "PATCH" ||
+    /^expenses\/[A-Za-z0-9-]{8,64}$/.test(sub) ||
+    /^refunds\/[A-Za-z0-9-]{8,64}$/.test(sub) ||
+    /^tags\/[A-Za-z0-9-]{8,64}$/.test(sub) ||
+    /^payment-links\/[A-Za-z0-9-]{8,64}$/.test(sub) && ["DELETE", "PATCH"].includes(method) ||
+    /^upi-accounts\/([A-Za-z0-9-]{8,64}\/(activate)|confirm-collection)$/.test(sub) ||
+    /^upi-accounts\/[A-Za-z0-9-]{8,64}$/.test(sub) && ["DELETE", "PATCH"].includes(method) ||
+    /^webhook-logs\/([A-Za-z0-9-]{8,64}\/retry|retry-due)$/.test(sub) ||
+    /^screenshots\/[A-Za-z0-9-]{8,64}(\/content)?$/.test(sub) ||
+    /^receipt\/[A-Za-z0-9-]{8,64}$/.test(sub) ||
+    /^localproof\/devices\/[A-Za-z0-9-]{8,64}\/revoke$/.test(sub) ||
+    /^parser-rules\/[A-Za-z0-9-]{8,64}$/.test(sub) && ["PATCH", "DELETE"].includes(method) ||
+    /^bank-match\/[A-Za-z0-9-]{8,64}\/(accept|dismiss)$/.test(sub) ||
+    /^sweep\/reminders\/[A-Za-z0-9-]{8,64}\/acknowledge$/.test(sub);
+  if (!owned && !MASTER_ANDROID_ALIAS_ROUTES.includes(url.pathname)) return null;
+
+  const auth = await requireOwnerSession(request, env, json, origin);
+  if (!auth.ok) return auth.response;
+  const session = auth.session;
+  const profile = await getProfileRow(env);
+  const merchantId = profile?.merchant_id || OWNER_MERCHANT_ID;
+
+  const respond = async (data, status = 200) => {
+    // API request log (no bodies, no secrets). Best-effort.
+    env.DB.prepare(
+      "INSERT INTO owner_api_request_logs (id,merchant_id,method,path,status,duration_ms,actor) VALUES (?,?,?,?,?,?,?)"
+    ).bind(crypto.randomUUID(), merchantId, method, url.pathname, status,
+      Date.now() - startedAt, session.email || null).run().catch(() => {});
+    return json(data, status, origin);
+  };
+  const fail = (error, status, code) => respond({ error, code, bank_verified: false }, status);
+
+  try {
+    // ---------------------------------------------------------- health
+    if (sub === "health/ping" && method === "GET") {
+      const t0 = Date.now();
+      let dbOk = true;
+      try { await env.DB.prepare("SELECT 1 AS ok").first(); } catch { dbOk = false; }
+      return respond({
+        ok: dbOk, db_ok: dbOk, latency_ms: Date.now() - t0,
+        server_time: new Date().toISOString(), bank_verified: false
+      }, dbOk ? 200 : 503);
+    }
+
+    // -------------------------------------------------------- settings
+    if (sub === "settings" && method === "GET") {
+      return respond({ settings: await getOwnerSettings(env, merchantId), bank_verified: false });
+    }
+    if (sub === "settings" && ["PUT", "PATCH", "POST"].includes(method)) {
+      const body = await readJsonBody(request);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      await ensureSettingsRow(env, merchantId);
+      const current = await getOwnerSettings(env, merchantId);
+      const intField = (name, fallback, min, max) => {
+        if (body[name] === undefined) return fallback;
+        const v = Number(body[name]);
+        if (!Number.isSafeInteger(v) || v < min || v > max) return null;
+        return v;
+      };
+      const dailyCap = intField("daily_cap_minor", current.daily_cap_minor, 100, 100000000);
+      const monthlyCap = intField("monthly_cap_minor", current.monthly_cap_minor, 100, 1000000000);
+      const maxOrder = intField("max_order_minor", current.max_order_minor, 100, 100000000);
+      const maxOpen = intField("max_open_orders", current.max_open_orders, 1, 100);
+      const dailyTarget = intField("daily_target_minor", current.daily_target_minor, 0, 1000000000);
+      const monthlyTarget = intField("monthly_target_minor", current.monthly_target_minor, 0, 1000000000);
+      const offsetMax = intField("paise_offset_max", current.paise_offset_max, 1, 9);
+      if ([dailyCap, monthlyCap, maxOrder, maxOpen, dailyTarget, monthlyTarget, offsetMax].includes(null)) {
+        return fail("Invalid numeric setting", 400, "invalid_setting");
+      }
+      if (maxOrder > dailyCap || dailyCap > monthlyCap) {
+        return fail("Caps must satisfy max_order <= daily_cap <= monthly_cap", 400, "invalid_caps");
+      }
+      let trusted = current.trusted_notification_packages;
+      if (body.trusted_notification_packages !== undefined) {
+        if (!Array.isArray(body.trusted_notification_packages) ||
+            body.trusted_notification_packages.length > 30 ||
+            body.trusted_notification_packages.some((p) => !PACKAGE_RE.test(String(p)))) {
+          return fail("trusted_notification_packages must be Android package names", 400, "invalid_packages");
+        }
+        trusted = [...new Set(body.trusted_notification_packages.map(String))];
+      }
+      const branding = body.branding && typeof body.branding === "object" ? body.branding : {};
+      const accent = text(branding.accent_color ?? current.branding.accent_color, 9);
+      if (!/^#[0-9A-Fa-f]{6}$/.test(accent)) return fail("branding.accent_color must be #RRGGBB", 400, "invalid_branding");
+      const bool = (name, fallback) => body[name] === undefined ? fallback : Boolean(body[name]);
+      const paused = bool("paused", current.paused);
+      await env.DB.prepare(
+        `UPDATE owner_settings SET
+           paused=?, pause_reason=?, paused_at=CASE WHEN ?=1 AND paused=0 THEN datetime('now') WHEN ?=0 THEN NULL ELSE paused_at END,
+           daily_cap_minor=?, monthly_cap_minor=?, max_order_minor=?, max_open_orders=?,
+           daily_target_minor=?, monthly_target_minor=?,
+           paise_offset_enabled=?, paise_offset_max=?,
+           auto_confirm_notification_enabled=?, trusted_notification_packages_json=?,
+           theme=?, layout=?, tts_enabled=?, tts_language=?, tts_rate=?, qr_card_style=?,
+           branding_display_name=?, branding_headline=?, branding_accent_color=?,
+           branding_logo_text=?, branding_support_text=?,
+           receipt_template=?, receipt_footer=?, settings_json=?, updated_at=datetime('now')
+         WHERE id='owner'`
+      ).bind(
+        paused ? 1 : 0,
+        body.pause_reason !== undefined ? text(body.pause_reason, 200) || null : current.pause_reason,
+        paused ? 1 : 0, paused ? 1 : 0,
+        dailyCap, monthlyCap, maxOrder, maxOpen, dailyTarget, monthlyTarget,
+        bool("paise_offset_enabled", current.paise_offset_enabled) ? 1 : 0, offsetMax,
+        bool("auto_confirm_notification_enabled", current.auto_confirm_notification_enabled) ? 1 : 0,
+        JSON.stringify(trusted),
+        text(body.theme ?? current.theme, 60), text(body.layout ?? current.layout, 60),
+        bool("tts_enabled", current.tts_enabled) ? 1 : 0,
+        text(body.tts_language ?? current.tts_language, 20),
+        Math.max(0.5, Math.min(2, Number(body.tts_rate ?? current.tts_rate) || 1)),
+        text(body.qr_card_style ?? current.qr_card_style, 60),
+        text(branding.display_name ?? current.branding.display_name ?? "", 100) || null,
+        text(branding.headline ?? current.branding.headline ?? "", 160) || null,
+        accent,
+        text(branding.logo_text ?? current.branding.logo_text ?? "", 40) || null,
+        text(branding.support_text ?? current.branding.support_text ?? "", 200) || null,
+        body.receipt_template !== undefined ? text(body.receipt_template, 2000) || null : current.receipt_template,
+        body.receipt_footer !== undefined ? text(body.receipt_footer, 500) || null : current.receipt_footer,
+        JSON.stringify(redactSecrets(
+          body.extra && typeof body.extra === "object" ? body.extra : current.extra)).slice(0, 8192)
+      ).run();
+      // Caps sync into owner_profile so existing enforcement uses them.
+      await env.DB.prepare(
+        `UPDATE owner_profile SET daily_cap_minor=?, monthly_cap_minor=?,
+           max_order_minor=?, max_open_orders=?, updated_at=datetime('now') WHERE id='owner'`
+      ).bind(dailyCap, monthlyCap, maxOrder, maxOpen).run().catch(() => {});
+      return respond({ settings: await getOwnerSettings(env, merchantId), bank_verified: false });
+    }
+    if (sub === "pause" && method === "GET") {
+      const s = await getOwnerSettings(env, merchantId);
+      return respond({ paused: s.paused, pause_reason: s.pause_reason, paused_at: s.paused_at, bank_verified: false });
+    }
+    if (sub === "pause" && method === "POST") {
+      const body = await readJsonBody(request);
+      if (!body || typeof body.paused !== "boolean") {
+        return fail("Body must be {paused: boolean, reason?}", 400, "invalid_body");
+      }
+      await ensureSettingsRow(env, merchantId);
+      await env.DB.prepare(
+        `UPDATE owner_settings SET paused=?, pause_reason=?,
+           paused_at=CASE WHEN ?=1 THEN datetime('now') ELSE NULL END,
+           updated_at=datetime('now') WHERE id='owner'`
+      ).bind(body.paused ? 1 : 0, text(body.reason || "", 200) || null, body.paused ? 1 : 0).run();
+      const s = await getOwnerSettings(env, merchantId);
+      return respond({ paused: s.paused, pause_reason: s.pause_reason, paused_at: s.paused_at, bank_verified: false });
+    }
+
+    // ---------------------------------------------------- home summary
+    if ((sub === "home" || sub === "home/summary") && method === "GET") {
+      const settings = await getOwnerSettings(env, merchantId);
+      await env.DB.prepare(
+        "UPDATE owner_orders SET status='expired', updated_at=datetime('now') WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')"
+      ).bind(merchantId).run().catch(() => {});
+      const live = "COALESCE(mode,'live')='live'";
+      const one = async (sql, ...args) =>
+        env.DB.prepare(sql).bind(merchantId, ...args).first().catch(() => null);
+      const today = await one(
+        `SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders
+          WHERE merchant_id=? AND ${live} AND status='confirmed'
+            AND date(datetime(confirmed_at,'+330 minutes'))=date(datetime('now','+330 minutes'))`);
+      const month = await one(
+        `SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders
+          WHERE merchant_id=? AND ${live} AND status='confirmed'
+            AND strftime('%Y-%m',datetime(confirmed_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))`);
+      const capUsedToday = await one(
+        `SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders
+          WHERE merchant_id=? AND ${live} AND status IN ('pending','observed_paid','confirmed')
+            AND date(datetime(created_at,'+330 minutes'))=date(datetime('now','+330 minutes'))`);
+      const capUsedMonth = await one(
+        `SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders
+          WHERE merchant_id=? AND ${live} AND status IN ('pending','observed_paid','confirmed')
+            AND strftime('%Y-%m',datetime(created_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))`);
+      const counts = await one(
+        `SELECT
+           SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+           SUM(CASE WHEN status='observed_paid' THEN 1 ELSE 0 END) AS observed,
+           SUM(CASE WHEN status='confirmed' AND datetime(created_at)>=datetime('now','-30 days') THEN 1 ELSE 0 END) AS confirmed_30d,
+           SUM(CASE WHEN status IN ('expired','rejected','cancelled') AND datetime(created_at)>=datetime('now','-30 days') THEN 1 ELSE 0 END) AS failed_30d
+         FROM owner_orders WHERE merchant_id=? AND ${live}`);
+      const unmatched = await one(
+        "SELECT COUNT(*) AS cnt FROM owner_unmatched_credits WHERE merchant_id=? AND status='open'");
+      const devices = await env.DB.prepare(
+        `SELECT id,label,status,last_seen_at FROM localproof_devices
+          WHERE merchant_id=? ORDER BY created_at DESC LIMIT 20`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const deviceRows = devices.results || [];
+      const activeDevices = deviceRows.filter((d) => d.status === "active");
+      const lastSeenMs = Math.max(0, ...activeDevices.map((d) => parseDbTime(d.last_seen_at) || 0));
+      const observerOnline = lastSeenMs > 0 && Date.now() - lastSeenMs <= 15 * 60 * 1000;
+      const tickerRows = await env.DB.prepare(
+        `SELECT id,reference,payable_amount_minor,status,confirmation_label,created_at,confirmed_at,observed_at
+           FROM owner_orders WHERE merchant_id=? AND ${live}
+             AND status IN ('confirmed','observed_paid')
+           ORDER BY COALESCE(confirmed_at,observed_at,created_at) DESC LIMIT 10`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const confirmed30 = Number(counts?.confirmed_30d || 0);
+      const failed30 = Number(counts?.failed_30d || 0);
+      const pct = (used, cap) => cap > 0 ? Math.min(100, Math.round((used / cap) * 1000) / 10) : 0;
+      return respond({
+        paused: settings.paused,
+        collection_enabled: Boolean(profile?.collection_enabled),
+        observer: {
+          status: activeDevices.length === 0 ? "no_device" : observerOnline ? "online" : "stale",
+          active_devices: activeDevices.length,
+          last_seen_at: lastSeenMs ? new Date(lastSeenMs).toISOString() : null,
+          devices: deviceRows
+        },
+        auto_confirm: {
+          enabled: settings.auto_confirm_notification_enabled,
+          trusted_notification_packages: settings.trusted_notification_packages,
+          label: AUTO_CONFIRM_LABEL, risk_note: AUTO_CONFIRM_RISK_NOTE
+        },
+        paise_offset_enabled: settings.paise_offset_enabled,
+        today: { confirmed_minor: Number(today?.minor || 0), confirmed_count: Number(today?.cnt || 0) },
+        month: { confirmed_minor: Number(month?.minor || 0), confirmed_count: Number(month?.cnt || 0) },
+        cap_meter: {
+          daily: { used_minor: Number(capUsedToday?.minor || 0), cap_minor: settings.daily_cap_minor, percent: pct(Number(capUsedToday?.minor || 0), settings.daily_cap_minor) },
+          monthly: { used_minor: Number(capUsedMonth?.minor || 0), cap_minor: settings.monthly_cap_minor, percent: pct(Number(capUsedMonth?.minor || 0), settings.monthly_cap_minor) }
+        },
+        target: {
+          daily: { target_minor: settings.daily_target_minor, achieved_minor: Number(today?.minor || 0), percent: pct(Number(today?.minor || 0), settings.daily_target_minor) },
+          monthly: { target_minor: settings.monthly_target_minor, achieved_minor: Number(month?.minor || 0), percent: pct(Number(month?.minor || 0), settings.monthly_target_minor) }
+        },
+        success_rate_30d: confirmed30 + failed30 > 0
+          ? Math.round((confirmed30 / (confirmed30 + failed30)) * 1000) / 10 : null,
+        pending_count: Number(counts?.pending || 0),
+        observed_count: Number(counts?.observed || 0),
+        unmatched_count: Number(unmatched?.cnt || 0),
+        ticker: (tickerRows.results || []).map((r) => ({
+          order_id: r.id, reference: r.reference,
+          amount_minor: Number(r.payable_amount_minor), status: r.status,
+          confirmation_label: r.confirmation_label || null,
+          at: r.confirmed_at || r.observed_at || r.created_at, bank_verified: false
+        })),
+        computed_at: new Date().toISOString(),
+        bank_verified: false
+      });
+    }
+
+    // ---------------------------------------------------------- orders
+    if (sub === "orders" && method === "GET") {
+      await env.DB.prepare(
+        "UPDATE owner_orders SET status='expired', updated_at=datetime('now') WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')"
+      ).bind(merchantId).run().catch(() => {});
+      const search = text(url.searchParams.get("search") || url.searchParams.get("q") || "", 120);
+      const statusFilter = text(url.searchParams.get("status") || "", 30);
+      const modeFilter = text(url.searchParams.get("mode") || "", 10);
+      const customerRef = text(url.searchParams.get("customer_ref") || "", 120);
+      const tagName = text(url.searchParams.get("tag") || "", 60);
+      const archivedParam = url.searchParams.get("archived");
+      const { from, to } = dateRange(url);
+      const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") || 50) || 50));
+      const offset = Math.max(0, Number(url.searchParams.get("offset") || 0) || 0);
+      const args = [merchantId];
+      let where = "o.merchant_id=?";
+      if (archivedParam === "true" || archivedParam === "1") where += " AND o.archived_at IS NOT NULL";
+      else if (archivedParam !== "all") where += " AND o.archived_at IS NULL";
+      if (statusFilter) { where += " AND o.status=?"; args.push(statusFilter); }
+      if (modeFilter) { where += " AND COALESCE(o.mode,'live')=?"; args.push(modeFilter); }
+      if (customerRef) { where += " AND o.customer_ref=?"; args.push(customerRef); }
+      if (search) {
+        where += " AND (o.reference LIKE ? OR o.note LIKE ? OR o.customer_ref LIKE ? OR o.utr_masked LIKE ? OR o.id=?)";
+        const like = "%" + search.replace(/[%_]/g, "") + "%";
+        args.push(like, like, like, like, search);
+      }
+      where += rangeClause("o.created_at", from, to, args);
+      let join = "";
+      if (tagName) {
+        join = " JOIN owner_order_tags ot ON ot.order_id=o.id JOIN owner_tags t ON t.id=ot.tag_id AND t.name=?";
+        args.unshift(tagName); // JOIN placeholder precedes WHERE placeholders
+      }
+      const rows = await env.DB.prepare(
+        `SELECT o.* FROM owner_orders o${join} WHERE ${where}
+          ORDER BY o.created_at DESC LIMIT ? OFFSET ?`
+      ).bind(...args, limit, offset).all();
+      const orders = [];
+      for (const row of rows.results || []) {
+        const tagRows = await env.DB.prepare(
+          `SELECT t.id,t.name,t.color FROM owner_order_tags ot JOIN owner_tags t ON t.id=ot.tag_id
+            WHERE ot.order_id=? ORDER BY t.name`
+        ).bind(row.id).all().catch(() => ({ results: [] }));
+        orders.push({ ...orderView(row), tags: tagRows.results || [] });
+      }
+      return respond({ orders, limit, offset, bank_verified: false });
+    }
+
+    if (orderAction) {
+      const orderId = orderAction[1];
+      const action = orderAction[2];
+      const tail = orderAction[3] || "";
+      const order = await env.DB.prepare(
+        "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(orderId, merchantId).first();
+      if (!order) return fail("Order not found", 404, "not_found");
+
+      if (action === "archive" && method === "POST") {
+        const archiveBody = await readJsonBody(request).catch(() => ({})) || {};
+        if (archiveBody.archived === false) {
+          await env.DB.prepare(
+            "UPDATE owner_orders SET archived_at=NULL, updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+          ).bind(orderId, merchantId).run();
+          return respond({ ok: true, order_id: orderId, archived: false, bank_verified: false });
+        }
+        if (["pending", "observed_paid"].includes(order.status)) {
+          return fail("Open orders cannot be archived; confirm, reject or cancel first", 409, "invalid_state");
+        }
+        await env.DB.prepare(
+          "UPDATE owner_orders SET archived_at=COALESCE(archived_at,datetime('now')), updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+        ).bind(orderId, merchantId).run();
+        return respond({ ok: true, order_id: orderId, archived: true, bank_verified: false });
+      }
+      if (action === "unarchive" && method === "POST") {
+        await env.DB.prepare(
+          "UPDATE owner_orders SET archived_at=NULL, updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+        ).bind(orderId, merchantId).run();
+        return respond({ ok: true, order_id: orderId, archived: false, bank_verified: false });
+      }
+      if (action === "grace-extend" && method === "POST") {
+        const body = await readJsonBody(request);
+        const minutes = Number(body?.minutes ?? 30);
+        if (!Number.isSafeInteger(minutes) || minutes < 5 || minutes > 1440) {
+          return fail("minutes must be an integer 5..1440", 400, "invalid_minutes");
+        }
+        if (!["pending", "expired"].includes(order.status)) {
+          return fail("Only pending or expired orders can be grace-extended", 409, "invalid_state");
+        }
+        if (Number(order.grace_extensions || 0) >= 5) {
+          return fail("Grace extension limit (5) reached for this order", 409, "grace_limit");
+        }
+        const base = Math.max(Date.now(), parseDbTime(order.expires_at) || 0);
+        const newExpiry = new Date(base + minutes * 60000).toISOString();
+        const res = await env.DB.prepare(
+          `UPDATE owner_orders SET status='pending', expires_at=?,
+             grace_extensions=grace_extensions+1, updated_at=datetime('now')
+           WHERE id=? AND merchant_id=? AND status IN ('pending','expired')`
+        ).bind(newExpiry, orderId, merchantId).run();
+        if (Number(res.meta?.changes || 0) !== 1) return fail("Order state changed", 409, "invalid_state");
+        return respond({ ok: true, order_id: orderId, status: "pending", expires_at: newExpiry, bank_verified: false });
+      }
+      if (action === "mismatch/accept" && method === "POST") {
+        const body = await readJsonBody(request);
+        if (body?.accept !== true && !body?.flag) return fail("Body must include {accept:true}", 400, "accept_required");
+        if (!["pending", "observed_paid"].includes(order.status)) {
+          return fail("Order cannot accept a mismatch in status " + order.status, 409, "invalid_state");
+        }
+        // Accepting a mismatch moves to observed review only; the owner
+        // still confirms explicitly. Never auto-confirms.
+        if (order.status === "pending") await markObserved(env, order, {});
+        await env.DB.prepare(
+          "UPDATE owner_utr_reviews SET status='resolved' WHERE merchant_id=? AND order_id=? AND reason='amount_mismatch' AND status='open'"
+        ).bind(merchantId, orderId).run().catch(() => {});
+        if (text(body.note || "", 500)) {
+          await env.DB.prepare(
+            "INSERT INTO owner_dispute_notes (id,merchant_id,order_id,note,created_by) VALUES (?,?,?,?,?)"
+          ).bind(crypto.randomUUID(), merchantId, orderId,
+            "Mismatch accepted: " + text(body.note, 500), session.email).run().catch(() => {});
+        }
+        return respond({ ok: true, order_id: orderId, status: "observed_paid", bank_verified: false,
+          note: "Mismatch accepted for review. Confirm explicitly after checking your UPI account." });
+      }
+      if (action === "dispute-notes" && method === "GET") {
+        const rows = await env.DB.prepare(
+          "SELECT * FROM owner_dispute_notes WHERE merchant_id=? AND order_id=? ORDER BY created_at DESC LIMIT 100"
+        ).bind(merchantId, orderId).all();
+        return respond({ dispute_notes: rows.results || [], bank_verified: false });
+      }
+      if (action === "dispute-notes" && method === "POST") {
+        const body = await readJsonBody(request);
+        const note = text(body?.note || "", 1000);
+        if (!note) return fail("note is required", 400, "invalid_note");
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO owner_dispute_notes (id,merchant_id,order_id,note,status,created_by) VALUES (?,?,?,?,?,?)"
+        ).bind(id, merchantId, orderId, note,
+          body.status === "resolved" ? "resolved" : "open", session.email).run();
+        const row = await env.DB.prepare("SELECT * FROM owner_dispute_notes WHERE id=?").bind(id).first();
+        return respond({ dispute_note: row, bank_verified: false }, 201);
+      }
+      if (action === "screenshot" && method === "POST") {
+        const body = await readJsonBody(request, 1024 * 1024);
+        if (!body) return fail("Invalid or oversized JSON body", 413, "invalid_body");
+        const contentType = text(body.content_type || "", 60).toLowerCase();
+        if (!["image/png", "image/jpeg", "image/webp"].includes(contentType)) {
+          return fail("content_type must be image/png, image/jpeg or image/webp", 415, "unsupported_media_type");
+        }
+        const b64 = String(body.data_base64 || "").replace(/\s/g, "");
+        if (!b64 || b64.length > Math.ceil(SCREENSHOT_MAX_BYTES * 4 / 3) + 8 ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+          return fail(`data_base64 must decode to at most ${SCREENSHOT_MAX_BYTES} bytes`, 413, "screenshot_too_large");
+        }
+        let bytes;
+        try { bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)); }
+        catch { return fail("data_base64 is not valid base64", 400, "invalid_base64"); }
+        if (bytes.length < 8 || bytes.length > SCREENSHOT_MAX_BYTES) {
+          return fail(`Screenshot must be 8..${SCREENSHOT_MAX_BYTES} bytes`, 413, "screenshot_too_large");
+        }
+        const magicOk =
+          (contentType === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) ||
+          (contentType === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+          (contentType === "image/webp" && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+            bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50);
+        if (!magicOk) return fail("File content does not match the declared image type", 415, "unsupported_media_type");
+        const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+          .map((b) => b.toString(16).padStart(2, "0")).join("");
+        const id = crypto.randomUUID();
+        const claimed = body.claimed_amount_minor === undefined || body.claimed_amount_minor === null
+          ? null : Number(body.claimed_amount_minor);
+        await env.DB.prepare(
+          `INSERT INTO owner_screenshot_proofs
+             (id,merchant_id,order_id,filename,content_type,size_bytes,sha256_hex,data_base64,note,claimed_amount_minor,utr_masked)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+        ).bind(id, merchantId, orderId,
+          text(body.filename || "screenshot", 120).replace(/[^A-Za-z0-9._-]/g, "_"),
+          contentType, bytes.length, digest, b64, text(body.note || "", 500) || null,
+          Number.isSafeInteger(claimed) ? claimed : null,
+          body.utr ? maskUtr(text(body.utr, 30)) : null).run();
+        // A screenshot is review evidence only: order state is untouched.
+        return respond({
+          screenshot: { id, order_id: orderId, content_type: contentType, size_bytes: bytes.length, sha256_hex: digest },
+          order_status: order.status, bank_verified: false,
+          note: "Screenshot stored for owner review. It never confirms a payment."
+        }, 201);
+      }
+      if (action === "screenshots" && method === "GET") {
+        const rows = await env.DB.prepare(
+          `SELECT id,order_id,filename,content_type,size_bytes,sha256_hex,note,claimed_amount_minor,utr_masked,created_at
+             FROM owner_screenshot_proofs WHERE merchant_id=? AND order_id=? ORDER BY created_at DESC LIMIT 50`
+        ).bind(merchantId, orderId).all();
+        return respond({ screenshots: rows.results || [], bank_verified: false });
+      }
+      if (action === "tags" && method === "POST") {
+        const body = await readJsonBody(request);
+        const name = text(body?.tag || body?.name || "", 60).toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,59}$/.test(name)) return fail("Invalid tag name", 400, "invalid_tag");
+        let tag = await env.DB.prepare(
+          "SELECT * FROM owner_tags WHERE merchant_id=? AND name=? LIMIT 1").bind(merchantId, name).first();
+        if (!tag) {
+          const id = crypto.randomUUID();
+          await env.DB.prepare("INSERT INTO owner_tags (id,merchant_id,name,color) VALUES (?,?,?,?)")
+            .bind(id, merchantId, name, text(body.color || "", 20) || null).run();
+          tag = await env.DB.prepare("SELECT * FROM owner_tags WHERE id=?").bind(id).first();
+        }
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO owner_order_tags (merchant_id,order_id,tag_id) VALUES (?,?,?)"
+        ).bind(merchantId, orderId, tag.id).run();
+        return respond({ ok: true, order_id: orderId, tag, bank_verified: false }, 201);
+      }
+      if (action === "tags" && method === "DELETE" && tail) {
+        const name = decodeURIComponent(tail).toLowerCase();
+        const res = await env.DB.prepare(
+          `DELETE FROM owner_order_tags WHERE order_id=? AND tag_id IN
+             (SELECT id FROM owner_tags WHERE merchant_id=? AND name=?)`
+        ).bind(orderId, merchantId, name).run();
+        return respond({ ok: Number(res.meta?.changes || 0) > 0, order_id: orderId, tag: name, bank_verified: false },
+          Number(res.meta?.changes || 0) > 0 ? 200 : 404);
+      }
+      return fail("Order action not found", 404, "not_found");
+    }
+
+    const screenshotMatch = sub.match(/^screenshots\/([A-Za-z0-9-]{8,64})(\/content)?$/);
+    if (screenshotMatch && method === "GET") {
+      const row = await env.DB.prepare(
+        "SELECT * FROM owner_screenshot_proofs WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(screenshotMatch[1], merchantId).first();
+      if (!row) return fail("Screenshot not found", 404, "not_found");
+      if (!screenshotMatch[2]) {
+        const { data_base64, ...meta } = row; void data_base64;
+        return respond({ screenshot: meta, bank_verified: false });
+      }
+      const bytes = Uint8Array.from(atob(row.data_base64), (ch) => ch.charCodeAt(0));
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": row.content_type, "cache-control": "no-store",
+          "content-disposition": `inline; filename="${row.filename || "screenshot"}"`,
+          "access-control-allow-origin": origin
+        }
+      });
+    }
+    if (screenshotMatch && method === "DELETE") {
+      const res = await env.DB.prepare(
+        "DELETE FROM owner_screenshot_proofs WHERE id=? AND merchant_id=?"
+      ).bind(screenshotMatch[1], merchantId).run();
+      return respond({ ok: Number(res.meta?.changes || 0) > 0, bank_verified: false },
+        Number(res.meta?.changes || 0) > 0 ? 200 : 404);
+    }
+
+    const receiptMatch = sub.match(/^receipt\/([A-Za-z0-9-]{8,64})$/);
+    if (receiptMatch && method === "GET") {
+      const order = await env.DB.prepare(
+        "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(receiptMatch[1], merchantId).first();
+      if (!order) return fail("Order not found", 404, "not_found");
+      const settings = await getOwnerSettings(env, merchantId);
+      const amount = (Number(order.payable_amount_minor) / 100).toFixed(2);
+      const template = settings.receipt_template ||
+        "PAYNEX receipt\nPayee: {payee_name}\nUPI: {upi_id}\nAmount: Rs {amount}\nReference: {reference}\nStatus: {status}\n{label}\nBank verified: No";
+      const receiptText = template
+        .replaceAll("{payee_name}", order.payee_name || "")
+        .replaceAll("{upi_id}", order.upi_id || "")
+        .replaceAll("{amount}", amount)
+        .replaceAll("{reference}", order.reference)
+        .replaceAll("{status}", order.status)
+        .replaceAll("{label}", order.confirmation_label || "")
+        .replaceAll("{customer_ref}", order.customer_ref || "") +
+        (settings.receipt_footer ? "\n" + settings.receipt_footer : "");
+      return respond({ receipt_text: receiptText, order: orderView(order), bank_verified: false });
+    }
+
+    // ------------------------------------------------------- unmatched
+    if (sub === "unmatched" && method === "GET") {
+      const statusFilter = text(url.searchParams.get("status") || "open", 20);
+      const rows = await env.DB.prepare(
+        `SELECT * FROM owner_unmatched_credits WHERE merchant_id=? AND status=?
+          ORDER BY created_at DESC LIMIT 100`
+      ).bind(merchantId, statusFilter).all();
+      return respond({
+        unmatched: (rows.results || []).map((r) => ({
+          ...r, amount_minor: Number(r.amount_minor), duplicate_utr: Boolean(r.duplicate_utr),
+          candidate_order_ids: JSON.parse(r.candidate_order_ids_json || "[]"),
+          bank_verified: false
+        })), bank_verified: false
+      });
+    }
+    if (sub === "unmatched" && method === "POST") {
+      const body = await readJsonBody(request);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      const result = await ingestEvidence(env, merchantId, { ...body, source: body.source || "manual" });
+      return respond(result, result.http_status || 202);
+    }
+    const unmatchedAction = sub.match(/^unmatched\/([A-Za-z0-9-]{8,64})\/(link|dismiss)$/);
+    if (unmatchedAction && method === "POST") {
+      const credit = await env.DB.prepare(
+        "SELECT * FROM owner_unmatched_credits WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(unmatchedAction[1], merchantId).first();
+      if (!credit) return fail("Unmatched credit not found", 404, "not_found");
+      if (credit.status !== "open") return fail("Unmatched credit is " + credit.status, 409, "invalid_state");
+      if (unmatchedAction[2] === "dismiss") {
+        await env.DB.prepare(
+          "UPDATE owner_unmatched_credits SET status='dismissed', updated_at=datetime('now') WHERE id=?"
+        ).bind(credit.id).run();
+        return respond({ ok: true, unmatched_credit_id: credit.id, status: "dismissed", bank_verified: false });
+      }
+      const body = await readJsonBody(request);
+      const orderId = text(body?.order_id || "", 64);
+      const order = await env.DB.prepare(
+        "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(orderId, merchantId).first();
+      if (!order) return fail("Order not found", 404, "not_found");
+      if (Number(order.payable_amount_minor) !== Number(credit.amount_minor)) {
+        return fail("Credit amount does not match order payable amount", 422, "amount_mismatch");
+      }
+      if (!["pending", "observed_paid"].includes(order.status)) {
+        return fail("Order cannot be linked in status " + order.status, 409, "invalid_state");
+      }
+      const settings = await getOwnerSettings(env, merchantId);
+      const trusted = ["localproof_notification", "notification"].includes(credit.source) &&
+        settings.auto_confirm_notification_enabled &&
+        await isTrustedPackage(env, merchantId, settings, credit.source_package);
+      const dup = credit.utr_hash
+        ? await duplicateUtrOwner(env, merchantId, credit.utr_hash, { exceptOrderId: order.id }) : null;
+      await env.DB.prepare(
+        "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, duplicate_utr=?, updated_at=datetime('now') WHERE id=? AND status='open'"
+      ).bind(order.id, dup ? 1 : 0, credit.id).run();
+      if (trusted && credit.utr_hash && !dup && order.status === "pending" &&
+          parseDbTime(order.expires_at) > Date.now()) {
+        const result = await autoConfirmOrder(env, order, {
+          utrHash: credit.utr_hash, utrMasked: credit.utr_masked });
+        if (result.confirmed) {
+          await recordBankMatch(env, merchantId, {
+            orderId: order.id, source: "notification", amountMinor: Number(credit.amount_minor),
+            utrHash: credit.utr_hash, utrMasked: credit.utr_masked, status: "matched",
+            detail: { linked_unmatched_id: credit.id, label: AUTO_CONFIRM_LABEL } });
+          return respond({ ok: true, unmatched_credit_id: credit.id, order_id: order.id,
+            order_status: "confirmed", confirmation_label: AUTO_CONFIRM_LABEL, bank_verified: false });
+        }
+      }
+      if (order.status === "pending") {
+        await markObserved(env, order, { utrHash: credit.utr_hash, utrMasked: credit.utr_masked });
+      }
+      return respond({ ok: true, unmatched_credit_id: credit.id, order_id: order.id,
+        order_status: "observed_paid", duplicate_utr: Boolean(dup), bank_verified: false });
+    }
+
+    // ------------------------------------------------------- customers
+    if (sub === "customers" && method === "GET") {
+      const search = text(url.searchParams.get("search") || "", 120);
+      const stored = await env.DB.prepare(
+        "SELECT * FROM owner_customers WHERE merchant_id=? ORDER BY is_vip DESC, created_at DESC LIMIT 200"
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const derived = await env.DB.prepare(
+        `SELECT customer_ref, COUNT(*) AS order_count,
+                COALESCE(SUM(CASE WHEN status='confirmed' THEN payable_amount_minor ELSE 0 END),0) AS confirmed_minor,
+                MAX(created_at) AS last_order_at
+           FROM owner_orders WHERE merchant_id=? AND customer_ref IS NOT NULL AND customer_ref<>''
+          GROUP BY customer_ref ORDER BY last_order_at DESC LIMIT 200`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const byRef = new Map();
+      for (const r of derived.results || []) {
+        byRef.set(r.customer_ref, {
+          customer_ref: r.customer_ref, display_name: null, is_vip: false, is_blocked: false,
+          order_count: Number(r.order_count), confirmed_minor: Number(r.confirmed_minor),
+          last_order_at: r.last_order_at
+        });
+      }
+      for (const r of stored.results || []) {
+        const base = byRef.get(r.customer_ref) || { customer_ref: r.customer_ref, order_count: 0, confirmed_minor: 0, last_order_at: null };
+        byRef.set(r.customer_ref, {
+          ...base, id: r.id, display_name: r.display_name, phone: r.phone, email: r.email,
+          notes: r.notes, is_vip: Boolean(r.is_vip), is_blocked: Boolean(r.is_blocked),
+          blocked_reason: r.blocked_reason
+        });
+      }
+      let customers = [...byRef.values()];
+      if (search) customers = customers.filter((c) =>
+        (c.customer_ref + " " + (c.display_name || "")).toLowerCase().includes(search.toLowerCase()));
+      if (url.searchParams.get("vip") === "true") customers = customers.filter((c) => c.is_vip);
+      if (url.searchParams.get("blocked") === "true") customers = customers.filter((c) => c.is_blocked);
+      return respond({ customers, bank_verified: false });
+    }
+    if (sub === "customers" && method === "POST") {
+      const body = await readJsonBody(request);
+      const customerRef = text(body?.customer_ref || "", 120);
+      if (!customerRef) return fail("customer_ref is required", 400, "invalid_customer");
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO owner_customers (id,merchant_id,customer_ref,display_name,phone,email,notes,is_vip,is_blocked,blocked_reason)
+         VALUES (?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(merchant_id,customer_ref) DO UPDATE SET
+           display_name=excluded.display_name, phone=excluded.phone, email=excluded.email,
+           notes=excluded.notes, is_vip=excluded.is_vip, is_blocked=excluded.is_blocked,
+           blocked_reason=excluded.blocked_reason, updated_at=datetime('now')`
+      ).bind(id, merchantId, customerRef, text(body.display_name || "", 100) || null,
+        text(body.phone || "", 30) || null, text(body.email || "", 120) || null,
+        text(body.notes || "", 500) || null, body.is_vip ? 1 : 0, body.is_blocked ? 1 : 0,
+        text(body.blocked_reason || "", 200) || null).run();
+      const row = await env.DB.prepare(
+        "SELECT * FROM owner_customers WHERE merchant_id=? AND customer_ref=? LIMIT 1"
+      ).bind(merchantId, customerRef).first();
+      return respond({ customer: { ...row, is_vip: Boolean(row.is_vip), is_blocked: Boolean(row.is_blocked) }, bank_verified: false }, 201);
+    }
+    const customerAction = sub.match(/^customers\/([^/]+)(\/(vip|block|unblock|flags))?$/);
+    if (customerAction && ["PATCH", "POST"].includes(method)) {
+      const customerRef = decodeURIComponent(customerAction[1]);
+      const body = await readJsonBody(request) || {};
+      const existing = await env.DB.prepare(
+        "SELECT * FROM owner_customers WHERE merchant_id=? AND customer_ref=? LIMIT 1"
+      ).bind(merchantId, customerRef).first();
+      const action = customerAction[3] || "";
+      const vipInput = body.is_vip !== undefined ? body.is_vip : body.vip;
+      const blockedInput = body.is_blocked !== undefined ? body.is_blocked : body.blocked;
+      const isVip = action === "vip" ? (vipInput === undefined ? true : Boolean(vipInput))
+        : vipInput === undefined ? Boolean(existing?.is_vip) : Boolean(vipInput);
+      const isBlocked = action === "block" ? true : action === "unblock" ? false
+        : blockedInput === undefined ? Boolean(existing?.is_blocked) : Boolean(blockedInput);
+      const id = existing?.id || crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO owner_customers (id,merchant_id,customer_ref,display_name,phone,email,notes,is_vip,is_blocked,blocked_reason)
+         VALUES (?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(merchant_id,customer_ref) DO UPDATE SET
+           display_name=excluded.display_name, phone=excluded.phone, email=excluded.email,
+           notes=excluded.notes, is_vip=excluded.is_vip, is_blocked=excluded.is_blocked,
+           blocked_reason=excluded.blocked_reason, updated_at=datetime('now')`
+      ).bind(id, merchantId, customerRef,
+        body.display_name !== undefined ? text(body.display_name, 100) || null : existing?.display_name || null,
+        body.phone !== undefined ? text(body.phone, 30) || null : existing?.phone || null,
+        body.email !== undefined ? text(body.email, 120) || null : existing?.email || null,
+        body.notes !== undefined ? text(body.notes, 500) || null : existing?.notes || null,
+        isVip ? 1 : 0, isBlocked ? 1 : 0,
+        isBlocked ? text(body.blocked_reason || existing?.blocked_reason || "", 200) || null : null).run();
+      const row = await env.DB.prepare(
+        "SELECT * FROM owner_customers WHERE merchant_id=? AND customer_ref=? LIMIT 1"
+      ).bind(merchantId, customerRef).first();
+      return respond({ customer: { ...row, is_vip: Boolean(row.is_vip), is_blocked: Boolean(row.is_blocked) }, bank_verified: false });
+    }
+
+    // --------------------------------------------------- money analytics
+    if ((sub === "money/analytics" || sub === "analytics") && method === "GET") {
+      const { from, to } = dateRange(url);
+      const statusFilter = text(url.searchParams.get("status") || "", 30);
+      const appId = text(url.searchParams.get("app_id") || "", 64);
+      const args = [merchantId];
+      let where = "merchant_id=? AND COALESCE(mode,'live')='live' AND archived_at IS NULL";
+      if (statusFilter) { where += " AND status=?"; args.push(statusFilter); }
+      if (appId) { where += " AND app_id=?"; args.push(appId); }
+      where += rangeClause("created_at", from, to, args);
+      const totals = await env.DB.prepare(
+        `SELECT status, COUNT(*) AS cnt, COALESCE(SUM(payable_amount_minor),0) AS minor
+           FROM owner_orders WHERE ${where} GROUP BY status`
+      ).bind(...args).all();
+      const byApp = await env.DB.prepare(
+        `SELECT COALESCE(app_id, collection_source, 'direct') AS source,
+                COUNT(*) AS cnt,
+                COALESCE(SUM(CASE WHEN status='confirmed' THEN payable_amount_minor ELSE 0 END),0) AS confirmed_minor
+           FROM owner_orders WHERE ${where} GROUP BY source ORDER BY confirmed_minor DESC`
+      ).bind(...args).all();
+      const peak = await env.DB.prepare(
+        `SELECT CAST(strftime('%H',datetime(COALESCE(confirmed_at,created_at),'+330 minutes')) AS INTEGER) AS hour_ist,
+                COUNT(*) AS cnt, COALESCE(SUM(payable_amount_minor),0) AS minor
+           FROM owner_orders WHERE ${where} AND status='confirmed'
+          GROUP BY hour_ist ORDER BY cnt DESC, minor DESC LIMIT 1`
+      ).bind(...args).first();
+      const confirmed = (totals.results || []).find((r) => r.status === "confirmed");
+      const daily = await env.DB.prepare(
+        `SELECT date(datetime(confirmed_at,'+330 minutes')) AS day,
+                COUNT(*) AS cnt, COALESCE(SUM(payable_amount_minor),0) AS minor
+           FROM owner_orders WHERE ${where} AND status='confirmed' AND confirmed_at IS NOT NULL
+          GROUP BY day ORDER BY day ASC LIMIT 366`
+      ).bind(...args).all();
+      const expenseArgs = [merchantId];
+      let expenseWhere = "merchant_id=?";
+      expenseWhere += rangeClause("spent_at", from, to, expenseArgs);
+      const expenses = await env.DB.prepare(
+        `SELECT COALESCE(SUM(amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_expenses WHERE ${expenseWhere}`
+      ).bind(...expenseArgs).first().catch(() => null);
+      const refundArgs = [merchantId];
+      let refundWhere = "merchant_id=? AND status='recorded'";
+      refundWhere += rangeClause("created_at", from, to, refundArgs);
+      const refunds = await env.DB.prepare(
+        `SELECT kind, COALESCE(SUM(amount_minor),0) AS minor, COUNT(*) AS cnt
+           FROM owner_refunds_adjustments WHERE ${refundWhere} GROUP BY kind`
+      ).bind(...refundArgs).all().catch(() => ({ results: [] }));
+      const confirmedMinor = Number(confirmed?.minor || 0);
+      const confirmedCount = Number(confirmed?.cnt || 0);
+      const expenseMinor = Number(expenses?.minor || 0);
+      const refundMinor = (refunds.results || []).reduce((s, r) => s + Number(r.minor || 0), 0);
+      return respond({
+        from, to,
+        totals_by_status: (totals.results || []).map((r) => ({
+          status: r.status, count: Number(r.cnt), amount_minor: Number(r.minor) })),
+        confirmed_minor: confirmedMinor, confirmed_count: confirmedCount,
+        avg_ticket_minor: confirmedCount ? Math.round(confirmedMinor / confirmedCount) : 0,
+        app_breakdown: (byApp.results || []).map((r) => ({
+          source: r.source, count: Number(r.cnt), confirmed_minor: Number(r.confirmed_minor) })),
+        peak_hour_ist: peak ? { hour: Number(peak.hour_ist), count: Number(peak.cnt), amount_minor: Number(peak.minor) } : null,
+        daily_series: (daily.results || []).map((r) => ({
+          day: r.day, count: Number(r.cnt), amount_minor: Number(r.minor) })),
+        expenses_minor: expenseMinor, refunds_adjustments_minor: refundMinor,
+        net_minor: confirmedMinor - expenseMinor - refundMinor,
+        bank_verified: false
+      });
+    }
+
+    // -------------------------------------------------------- expenses
+    if (sub === "expenses" && method === "GET") {
+      const { from, to } = dateRange(url);
+      const args = [merchantId];
+      let where = "merchant_id=?";
+      where += rangeClause("spent_at", from, to, args);
+      const category = text(url.searchParams.get("category") || "", 60);
+      if (category) { where += " AND category=?"; args.push(category); }
+      const rows = await env.DB.prepare(
+        `SELECT * FROM owner_expenses WHERE ${where} ORDER BY spent_at DESC LIMIT 200`
+      ).bind(...args).all();
+      const total = (rows.results || []).reduce((s, r) => s + Number(r.amount_minor), 0);
+      return respond({ expenses: rows.results || [], total_minor: total, bank_verified: false });
+    }
+    if (sub === "expenses" && method === "POST") {
+      const body = await readJsonBody(request);
+      const title = text(body?.title || "", 160);
+      const amount = Number(body?.amount_minor);
+      if (!title || !Number.isSafeInteger(amount) || amount < 1) {
+        return fail("title and positive integer amount_minor are required", 400, "invalid_expense");
+      }
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO owner_expenses (id,merchant_id,title,category,amount_minor,spent_at,note) VALUES (?,?,?,?,?,?,?)"
+      ).bind(id, merchantId, title, text(body.category || "general", 60) || "general", amount,
+        text(body.spent_at || "", 40) || new Date().toISOString(),
+        text(body.note || "", 500) || null).run();
+      const row = await env.DB.prepare("SELECT * FROM owner_expenses WHERE id=?").bind(id).first();
+      return respond({ expense: row, bank_verified: false }, 201);
+    }
+    const expenseMatch = sub.match(/^expenses\/([A-Za-z0-9-]{8,64})$/);
+    if (expenseMatch && ["PATCH", "DELETE", "GET"].includes(method)) {
+      const row = await env.DB.prepare(
+        "SELECT * FROM owner_expenses WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(expenseMatch[1], merchantId).first();
+      if (!row) return fail("Expense not found", 404, "not_found");
+      if (method === "GET") return respond({ expense: row, bank_verified: false });
+      if (method === "DELETE") {
+        await env.DB.prepare("DELETE FROM owner_expenses WHERE id=? AND merchant_id=?")
+          .bind(row.id, merchantId).run();
+        return respond({ ok: true, deleted: true, bank_verified: false });
+      }
+      const body = await readJsonBody(request) || {};
+      const amount = body.amount_minor === undefined ? Number(row.amount_minor) : Number(body.amount_minor);
+      if (!Number.isSafeInteger(amount) || amount < 1) return fail("Invalid amount_minor", 400, "invalid_expense");
+      await env.DB.prepare(
+        `UPDATE owner_expenses SET title=?, category=?, amount_minor=?, spent_at=?, note=?,
+           updated_at=datetime('now') WHERE id=? AND merchant_id=?`
+      ).bind(text(body.title ?? row.title, 160), text(body.category ?? row.category, 60),
+        amount, text(body.spent_at ?? row.spent_at, 40),
+        body.note !== undefined ? text(body.note, 500) || null : row.note,
+        row.id, merchantId).run();
+      const updated = await env.DB.prepare("SELECT * FROM owner_expenses WHERE id=?").bind(row.id).first();
+      return respond({ expense: updated, bank_verified: false });
+    }
+
+    // ------------------------------------------- refunds / adjustments
+    if ((sub === "refunds" || sub === "adjustments") && method === "GET") {
+      const rows = await env.DB.prepare(
+        "SELECT * FROM owner_refunds_adjustments WHERE merchant_id=? ORDER BY created_at DESC LIMIT 200"
+      ).bind(merchantId).all();
+      return respond({ refunds_adjustments: rows.results || [], bank_verified: false,
+        note: "Records only. PAYNEX never moves money." });
+    }
+    if ((sub === "refunds" || sub === "adjustments") && method === "POST") {
+      const body = await readJsonBody(request);
+      const kind = body?.kind === "adjustment" || sub === "adjustments" && body?.kind !== "refund"
+        ? "adjustment" : "refund";
+      const amount = Number(body?.amount_minor);
+      if (!Number.isSafeInteger(amount) || amount < 1) {
+        return fail("positive integer amount_minor is required", 400, "invalid_amount");
+      }
+      let orderId = text(body.order_id || "", 64) || null;
+      if (orderId) {
+        const order = await env.DB.prepare(
+          "SELECT id,status,payable_amount_minor FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+        ).bind(orderId, merchantId).first();
+        if (!order) return fail("Order not found", 404, "not_found");
+        if (kind === "refund" && amount > Number(order.payable_amount_minor)) {
+          return fail("Refund record exceeds order amount", 422, "refund_exceeds_order");
+        }
+      }
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO owner_refunds_adjustments
+           (id,merchant_id,order_id,kind,amount_minor,reason,method,created_by)
+         VALUES (?,?,?,?,?,?,?,?)`
+      ).bind(id, merchantId, orderId, kind, amount, text(body.reason || "", 500) || null,
+        text(body.method || "", 60) || null, session.email).run();
+      const row = await env.DB.prepare("SELECT * FROM owner_refunds_adjustments WHERE id=?").bind(id).first();
+      return respond({ refund_adjustment: row, bank_verified: false,
+        note: "Record only. Pay the refund from your own UPI app; PAYNEX never moves money." }, 201);
+    }
+    const refundMatch = sub.match(/^refunds\/([A-Za-z0-9-]{8,64})$/);
+    if (refundMatch && ["PATCH", "DELETE"].includes(method)) {
+      const row = await env.DB.prepare(
+        "SELECT * FROM owner_refunds_adjustments WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(refundMatch[1], merchantId).first();
+      if (!row) return fail("Record not found", 404, "not_found");
+      if (method === "DELETE") {
+        await env.DB.prepare("DELETE FROM owner_refunds_adjustments WHERE id=? AND merchant_id=?")
+          .bind(row.id, merchantId).run();
+        return respond({ ok: true, deleted: true, bank_verified: false });
+      }
+      const body = await readJsonBody(request) || {};
+      const status = ["recorded", "void"].includes(body.status) ? body.status : row.status;
+      await env.DB.prepare(
+        "UPDATE owner_refunds_adjustments SET status=?, reason=?, updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+      ).bind(status, body.reason !== undefined ? text(body.reason, 500) || null : row.reason,
+        row.id, merchantId).run();
+      const updated = await env.DB.prepare("SELECT * FROM owner_refunds_adjustments WHERE id=?").bind(row.id).first();
+      return respond({ refund_adjustment: updated, bank_verified: false });
+    }
+
+    // ------------------------------------------------------------ tags
+    if (sub === "tags" && method === "GET") {
+      const rows = await env.DB.prepare(
+        `SELECT t.*, COUNT(ot.order_id) AS order_count FROM owner_tags t
+           LEFT JOIN owner_order_tags ot ON ot.tag_id=t.id
+          WHERE t.merchant_id=? GROUP BY t.id ORDER BY t.name`
+      ).bind(merchantId).all();
+      return respond({ tags: rows.results || [], bank_verified: false });
+    }
+    if (sub === "tags" && method === "POST") {
+      const body = await readJsonBody(request);
+      const name = text(body?.name || body?.tag || "", 60).toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,59}$/.test(name)) return fail("Invalid tag name", 400, "invalid_tag");
+      const existing = await env.DB.prepare(
+        "SELECT * FROM owner_tags WHERE merchant_id=? AND name=? LIMIT 1").bind(merchantId, name).first();
+      if (existing) return respond({ tag: existing, bank_verified: false });
+      const id = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO owner_tags (id,merchant_id,name,color) VALUES (?,?,?,?)")
+        .bind(id, merchantId, name, text(body.color || "", 20) || null).run();
+      const row = await env.DB.prepare("SELECT * FROM owner_tags WHERE id=?").bind(id).first();
+      return respond({ tag: row, bank_verified: false }, 201);
+    }
+    const tagMatch = sub.match(/^tags\/([A-Za-z0-9-]{8,64})$/);
+    if (tagMatch && method === "DELETE") {
+      const res = await env.DB.prepare("DELETE FROM owner_tags WHERE id=? AND merchant_id=?")
+        .bind(tagMatch[1], merchantId).run();
+      return respond({ ok: Number(res.meta?.changes || 0) > 0, bank_verified: false },
+        Number(res.meta?.changes || 0) > 0 ? 200 : 404);
+    }
+
+    // ---------------------------------------------------------- export
+    if ((sub === "export.csv" || sub === "export.pdf" || sub === "export") &&
+        ["GET", "POST"].includes(method)) {
+      let format = sub === "export.pdf" ? "pdf" : "csv";
+      let type = text(url.searchParams.get("type") || "orders", 20);
+      let { from, to } = dateRange(url);
+      if (method === "POST") {
+        const body = await readJsonBody(request) || {};
+        if (body.format === "pdf" || body.format === "csv") format = body.format;
+        if (body.type) type = text(body.type, 20);
+        from = body.from || from; to = body.to || to;
+      }
+      if (!["orders", "expenses", "ledger", "refunds"].includes(type)) {
+        return fail("type must be orders|expenses|ledger|refunds", 400, "invalid_export_type");
+      }
+      let headers = [], records = [];
+      if (type === "orders") {
+        const args = [merchantId];
+        let where = "merchant_id=?";
+        where += rangeClause("created_at", from, to, args);
+        const rows = await env.DB.prepare(
+          `SELECT reference,status,mode,collection_source,base_amount_minor,offset_paise,
+                  payable_amount_minor,customer_ref,note,utr_masked,confirmation_label,
+                  created_at,confirmed_at,bank_verified
+             FROM owner_orders WHERE ${where} ORDER BY created_at DESC LIMIT 5000`
+        ).bind(...args).all();
+        headers = ["reference","status","mode","source","base_amount_minor","offset_paise",
+          "payable_amount_minor","customer_ref","note","utr_masked","confirmation_label",
+          "created_at","confirmed_at","bank_verified"];
+        records = rows.results || [];
+      } else if (type === "expenses") {
+        const args = [merchantId];
+        let where = "merchant_id=?";
+        where += rangeClause("spent_at", from, to, args);
+        const rows = await env.DB.prepare(
+          `SELECT title,category,amount_minor,spent_at,note FROM owner_expenses
+            WHERE ${where} ORDER BY spent_at DESC LIMIT 5000`).bind(...args).all();
+        headers = ["title","category","amount_minor","spent_at","note"];
+        records = rows.results || [];
+      } else if (type === "ledger") {
+        const args = [merchantId];
+        let where = "merchant_id=?";
+        where += rangeClause("created_at", from, to, args);
+        const rows = await env.DB.prepare(
+          `SELECT order_id,entry_type,direction,amount_minor,attested_by,bank_verified,created_at
+             FROM owner_ledger_entries WHERE ${where} ORDER BY created_at DESC LIMIT 5000`
+        ).bind(...args).all();
+        headers = ["order_id","entry_type","direction","amount_minor","attested_by","bank_verified","created_at"];
+        records = rows.results || [];
+      } else {
+        const args = [merchantId];
+        let where = "merchant_id=?";
+        where += rangeClause("created_at", from, to, args);
+        const rows = await env.DB.prepare(
+          `SELECT order_id,kind,amount_minor,reason,method,status,created_at
+             FROM owner_refunds_adjustments WHERE ${where} ORDER BY created_at DESC LIMIT 5000`
+        ).bind(...args).all();
+        headers = ["order_id","kind","amount_minor","reason","method","status","created_at"];
+        records = rows.results || [];
+      }
+      if (format === "csv") {
+        const csv = [headers.join(","),
+          ...records.map((r) => headers.map((h) => csvEscape(r[h])).join(","))].join("\n") + "\n";
+        return new Response(csv, { status: 200, headers: {
+          "content-type": "text/csv; charset=utf-8", "cache-control": "no-store",
+          "content-disposition": `attachment; filename="paynex-${type}.csv"`,
+          "access-control-allow-origin": origin } });
+      }
+      const lines = [
+        `Type: ${type}  Generated: ${new Date().toISOString()}`,
+        "Bank verified: No (owner-attested / notification-matched records)",
+        headers.join(" | "),
+        ...records.map((r) => headers.map((h) => String(r[h] ?? "")).join(" | "))
+      ];
+      return new Response(buildPdf(lines, "PAYNEX " + type + " export"), { status: 200, headers: {
+        "content-type": "application/pdf", "cache-control": "no-store",
+        "content-disposition": `attachment; filename="paynex-${type}.pdf"`,
+        "access-control-allow-origin": origin } });
+    }
+
+    // ------------------------------------------- payment-link upgrade
+    const linkMatch = sub.match(/^payment-links\/([A-Za-z0-9-]{8,64})$/);
+    if (linkMatch && ["DELETE", "PATCH"].includes(method)) {
+      const link = await env.DB.prepare(
+        "SELECT * FROM owner_payment_links WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(linkMatch[1], merchantId).first();
+      if (!link) return fail("Payment link not found", 404, "not_found");
+      if (method === "DELETE") {
+        await env.DB.prepare("DELETE FROM owner_payment_links WHERE id=? AND merchant_id=?")
+          .bind(link.id, merchantId).run();
+        return respond({ ok: true, deleted: true, payment_link_id: link.id, bank_verified: false });
+      }
+      const body = await readJsonBody(request) || {};
+      const maxUses = body.max_uses === undefined ? Number(link.max_uses) : Number(body.max_uses);
+      if (!Number.isSafeInteger(maxUses) || maxUses < 1 || maxUses > 1000 || maxUses < Number(link.uses)) {
+        return fail("max_uses must be 1..1000 and at least current uses", 400, "invalid_max_uses");
+      }
+      let expiresAt = link.expires_at;
+      if (body.expiry_minutes !== undefined) {
+        if (body.expiry_minutes === null) expiresAt = null;
+        else {
+          const mins = Number(body.expiry_minutes);
+          if (!Number.isFinite(mins) || mins < 5 || mins > 43200) {
+            return fail("expiry_minutes must be 5..43200 or null", 400, "invalid_expiry");
+          }
+          expiresAt = new Date(Date.now() + mins * 60000).toISOString();
+        }
+      }
+      if (body.expires_at !== undefined) expiresAt = body.expires_at;
+      // Android alias: extend_minutes adds to the current expiry (or now).
+      if (body.extend_minutes !== undefined) {
+        const mins = Number(body.extend_minutes);
+        if (!Number.isSafeInteger(mins) || mins < 5 || mins > 43200) {
+          return fail("extend_minutes must be an integer 5..43200", 400, "invalid_expiry");
+        }
+        const base = Math.max(Date.now(), parseDbTime(expiresAt) || 0);
+        expiresAt = new Date(base + mins * 60000).toISOString();
+      }
+      await env.DB.prepare(
+        `UPDATE owner_payment_links SET max_uses=?, expires_at=?, enabled=?,
+           label=?, note=?, updated_at=datetime('now') WHERE id=? AND merchant_id=?`
+      ).bind(maxUses, expiresAt,
+        body.enabled === undefined ? Number(link.enabled) : body.enabled ? 1 : 0,
+        body.label !== undefined ? text(body.label, 120) || null : link.label,
+        body.note !== undefined ? text(body.note, 200) || null : link.note,
+        link.id, merchantId).run();
+      const updated = await env.DB.prepare("SELECT * FROM owner_payment_links WHERE id=?").bind(link.id).first();
+      return respond({ payment_link: updated, bank_verified: false });
+    }
+
+    // -------------------------------------------------------- multi-UPI
+    if (sub === "upi-accounts" && method === "GET") {
+      const rows = await env.DB.prepare(
+        "SELECT * FROM owner_upi_accounts WHERE merchant_id=? ORDER BY is_active DESC, created_at DESC LIMIT 50"
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      return respond({
+        upi_accounts: (rows.results || []).map((r) => ({ ...r, is_active: Boolean(r.is_active) })),
+        active_upi_id: profile?.upi_id || null,
+        collection_enabled: Boolean(profile?.collection_enabled),
+        bank_verified: false
+      });
+    }
+    if (sub === "upi-accounts" && method === "POST") {
+      const body = await readJsonBody(request);
+      const upiId = text(body?.upi_id || "", 128);
+      const payeeName = text(body?.payee_name || "", 100);
+      const label = text(body?.label || payeeName, 80);
+      if (!UPI_RE.test(upiId) || !payeeName || !label) {
+        return fail("Valid upi_id, payee_name and label are required", 400, "invalid_upi_account");
+      }
+      const id = crypto.randomUUID();
+      try {
+        await env.DB.prepare(
+          "INSERT INTO owner_upi_accounts (id,merchant_id,label,upi_id,payee_name) VALUES (?,?,?,?,?)"
+        ).bind(id, merchantId, label, upiId, payeeName).run();
+      } catch (err) {
+        if (/UNIQUE/i.test(String(err?.message || err))) {
+          return fail("This UPI ID is already saved", 409, "upi_exists");
+        }
+        throw err;
+      }
+      const row = await env.DB.prepare("SELECT * FROM owner_upi_accounts WHERE id=?").bind(id).first();
+      return respond({ upi_account: { ...row, is_active: Boolean(row.is_active) }, bank_verified: false }, 201);
+    }
+    if (sub === "upi-accounts/confirm-collection" && method === "POST") {
+      const body = await readJsonBody(request);
+      if (body?.attestation !== true) {
+        return fail("Explicit attestation that this is your own personal UPI is required", 400, "attestation_required");
+      }
+      if (!profile?.upi_id || !profile?.payee_name) {
+        return fail("No active UPI account to confirm", 409, "collection_not_configured");
+      }
+      const settings = await getOwnerSettings(env, merchantId);
+      if (settings.paused) return fail("Collection is paused; unpause first", 409, "collection_paused");
+      await env.DB.prepare(
+        "UPDATE owner_profile SET collection_enabled=1, confirmed_at=datetime('now'), updated_at=datetime('now') WHERE id='owner'"
+      ).run();
+      await env.DB.prepare(
+        "UPDATE owner_upi_accounts SET confirmed_at=datetime('now'), updated_at=datetime('now') WHERE merchant_id=? AND is_active=1"
+      ).bind(merchantId).run().catch(() => {});
+      return respond({ ok: true, collection_enabled: true, upi_id: profile.upi_id, bank_verified: false });
+    }
+    const upiActivate = sub.match(/^upi-accounts\/([A-Za-z0-9-]{8,64})\/activate$/);
+    if (upiActivate && method === "POST") {
+      const body = await readJsonBody(request);
+      if (body?.confirm_collection_reset !== true) {
+        return fail(
+          "Switching UPI resets collection until you re-confirm. Send {confirm_collection_reset:true}.",
+          400, "collection_reset_confirmation_required");
+      }
+      const account = await env.DB.prepare(
+        "SELECT * FROM owner_upi_accounts WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(upiActivate[1], merchantId).first();
+      if (!account) return fail("UPI account not found", 404, "not_found");
+      await env.DB.batch([
+        env.DB.prepare("UPDATE owner_upi_accounts SET is_active=0, updated_at=datetime('now') WHERE merchant_id=?").bind(merchantId),
+        env.DB.prepare("UPDATE owner_upi_accounts SET is_active=1, confirmed_at=NULL, updated_at=datetime('now') WHERE id=? AND merchant_id=?").bind(account.id, merchantId),
+        env.DB.prepare(
+          `INSERT INTO owner_profile (id,merchant_id,owner_email,upi_id,payee_name,collection_enabled,confirmed_at,bank_verified)
+           VALUES ('owner',?,?,?,?,0,NULL,0)
+           ON CONFLICT(id) DO UPDATE SET upi_id=excluded.upi_id, payee_name=excluded.payee_name,
+             collection_enabled=0, confirmed_at=NULL, updated_at=datetime('now')`
+        ).bind(merchantId, session.email, account.upi_id, account.payee_name)
+      ]);
+      return respond({
+        ok: true, active_upi_id: account.upi_id, payee_name: account.payee_name,
+        collection_enabled: false, collection_reset: true, bank_verified: false,
+        note: "Collection reset. Re-confirm with POST upi-accounts/confirm-collection {attestation:true}."
+      });
+    }
+    const upiMatch = sub.match(/^upi-accounts\/([A-Za-z0-9-]{8,64})$/);
+    if (upiMatch && ["DELETE", "PATCH"].includes(method)) {
+      const account = await env.DB.prepare(
+        "SELECT * FROM owner_upi_accounts WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(upiMatch[1], merchantId).first();
+      if (!account) return fail("UPI account not found", 404, "not_found");
+      if (method === "DELETE") {
+        if (account.is_active) return fail("Active UPI account cannot be deleted; switch first", 409, "upi_active");
+        await env.DB.prepare("DELETE FROM owner_upi_accounts WHERE id=? AND merchant_id=?")
+          .bind(account.id, merchantId).run();
+        return respond({ ok: true, deleted: true, bank_verified: false });
+      }
+      const body = await readJsonBody(request) || {};
+      await env.DB.prepare(
+        "UPDATE owner_upi_accounts SET label=?, updated_at=datetime('now') WHERE id=? AND merchant_id=?"
+      ).bind(text(body.label ?? account.label, 80), account.id, merchantId).run();
+      const updated = await env.DB.prepare("SELECT * FROM owner_upi_accounts WHERE id=?").bind(account.id).first();
+      return respond({ upi_account: { ...updated, is_active: Boolean(updated.is_active) }, bank_verified: false });
+    }
+
+    // -------------------------------------------------------- telegram
+    if (sub === "telegram" && method === "GET") {
+      const cfg = await env.DB.prepare(
+        "SELECT * FROM owner_telegram_config WHERE id='owner' LIMIT 1").first().catch(() => null);
+      return respond({
+        telegram: {
+          configured: Boolean(cfg?.bot_token_encrypted && cfg?.chat_id),
+          enabled: Boolean(cfg?.enabled),
+          chat_id_masked: cfg?.chat_id ? "****" + String(cfg.chat_id).slice(-4) : null,
+          token_configured: Boolean(cfg?.bot_token_encrypted),
+          notify_observed: cfg ? Boolean(cfg.notify_observed) : true,
+          notify_confirmed: cfg ? Boolean(cfg.notify_confirmed) : true,
+          last_sent_at: cfg?.last_sent_at || null, last_error: cfg?.last_error || null
+        }, bank_verified: false
+      });
+    }
+    if (sub === "telegram" && ["PUT", "PATCH", "POST"].includes(method)) {
+      const body = await readJsonBody(request);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      const existing = await env.DB.prepare(
+        "SELECT * FROM owner_telegram_config WHERE id='owner' LIMIT 1").first().catch(() => null);
+      let tokenEncrypted = existing?.bot_token_encrypted || null;
+      if (body.bot_token !== undefined && body.bot_token !== null && body.bot_token !== "") {
+        const token = text(body.bot_token, 200);
+        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token)) {
+          return fail("bot_token does not look like a Telegram bot token", 400, "invalid_bot_token");
+        }
+        if (!env.WEBHOOK_ENCRYPTION_KEY) {
+          return fail("Token encryption is not configured (WEBHOOK_ENCRYPTION_KEY)", 503, "encryption_not_configured");
+        }
+        tokenEncrypted = await encryptSecret(token, env.WEBHOOK_ENCRYPTION_KEY);
+      }
+      const chatId = body.chat_id !== undefined ? text(body.chat_id, 40) || null : existing?.chat_id || null;
+      await env.DB.prepare(
+        `INSERT INTO owner_telegram_config
+           (id,merchant_id,enabled,chat_id,bot_token_encrypted,notify_observed,notify_confirmed)
+         VALUES ('owner',?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled, chat_id=excluded.chat_id,
+           bot_token_encrypted=excluded.bot_token_encrypted,
+           notify_observed=excluded.notify_observed, notify_confirmed=excluded.notify_confirmed,
+           updated_at=datetime('now')`
+      ).bind(merchantId,
+        body.enabled === undefined ? (existing ? Number(existing.enabled) : 1) : body.enabled ? 1 : 0,
+        chatId, tokenEncrypted,
+        body.notify_observed === undefined ? (existing ? Number(existing.notify_observed) : 1) : body.notify_observed ? 1 : 0,
+        body.notify_confirmed === undefined ? (existing ? Number(existing.notify_confirmed) : 1) : body.notify_confirmed ? 1 : 0
+      ).run();
+      // Token is never returned.
+      return respond({ ok: true, configured: Boolean(tokenEncrypted && chatId),
+        token_configured: Boolean(tokenEncrypted), bank_verified: false });
+    }
+    if (sub === "telegram" && method === "DELETE") {
+      await env.DB.prepare("DELETE FROM owner_telegram_config WHERE id='owner'").run().catch(() => {});
+      return respond({ ok: true, configured: false, bank_verified: false });
+    }
+    if (sub === "telegram/test" && method === "POST") {
+      const result = await notifyTelegram(env, "telegram.test", {
+        id: null, reference: "TEST", payable_amount_minor: 0,
+        confirmation_label: "PAYNEX Telegram test message" });
+      return respond({ ok: result.sent, ...result, bank_verified: false }, result.sent ? 200 : 502);
+    }
+
+    // ------------------------------------------------------ HMAC tester
+    if (sub === "hmac/test" && method === "POST") {
+      const body = await readJsonBody(request);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      let message = text(body.message ?? body.payload ?? "", 4096);
+      let secret = typeof body.secret === "string" ? body.secret : null;
+      if (body.order_id && body.status && body.timestamp) {
+        message = `${text(body.order_id, 64)}.${text(body.status, 40)}.${Number(body.timestamp)}`;
+      }
+      if (!secret && body.app_id) {
+        const mode = body.mode === "test" ? "test" : "live";
+        const endpoint = await env.DB.prepare(
+          "SELECT secret_encrypted FROM gateway_webhook_endpoints WHERE app_id=? AND mode=? AND enabled=1 LIMIT 1"
+        ).bind(text(body.app_id, 64), mode).first().catch(() => null);
+        if (!endpoint) return fail("No enabled webhook endpoint for app/mode", 404, "not_found");
+        secret = await decryptSecret(endpoint.secret_encrypted, env.WEBHOOK_ENCRYPTION_KEY);
+      }
+      if (!secret || !message) {
+        return fail("Provide {secret,message} or {app_id,mode,order_id,status,timestamp}", 400, "invalid_hmac_request");
+      }
+      const signature = await hmacHex(secret, message);
+      const supplied = text(body.signature || "", 128).toLowerCase().replace(/^v1=/, "");
+      return respond({
+        message, signature,
+        valid: supplied ? supplied === signature : null,
+        algorithm: "HMAC-SHA256 hex", bank_verified: false
+      });
+    }
+
+    // ---------------------------------------------------- webhook logs
+    if (sub === "webhook-logs" && method === "GET") {
+      const statusFilter = text(url.searchParams.get("status") || "", 20);
+      const args = [];
+      let where = "1=1";
+      if (statusFilter) { where += " AND d.status=?"; args.push(statusFilter); }
+      const rows = await env.DB.prepare(
+        `SELECT d.id AS delivery_id,d.status,d.attempt,d.response_status,d.next_retry_at,
+                d.created_at,d.updated_at,e.id AS event_id,e.event_type,e.order_id,e.app_id,
+                ep.url AS endpoint_url
+           FROM gateway_webhook_deliveries d
+           JOIN gateway_webhook_events e ON e.id=d.event_id
+           JOIN gateway_webhook_endpoints ep ON ep.id=d.endpoint_id
+          WHERE ${where} ORDER BY d.created_at DESC LIMIT 100`
+      ).bind(...args).all().catch(() => ({ results: [] }));
+      return respond({ webhook_logs: rows.results || [], bank_verified: false });
+    }
+    if (sub === "webhook-logs/retry-due" && method === "POST") {
+      const gateway = await import("./gateway.js");
+      const result = await gateway.retryDueWebhooks(env);
+      return respond({ ok: true, ...result, bank_verified: false });
+    }
+    const webhookRetry = sub.match(/^webhook-logs\/([A-Za-z0-9-]{8,64})\/retry$/);
+    if (webhookRetry && method === "POST") {
+      const gateway = await import("./gateway.js");
+      if (typeof gateway.retryWebhookDelivery !== "function") {
+        return fail("Single-delivery retry is unavailable", 501, "not_implemented");
+      }
+      const result = await gateway.retryWebhookDelivery(env, webhookRetry[1]);
+      return respond({ ok: Boolean(result.delivered), delivery_id: webhookRetry[1], ...result, bank_verified: false },
+        result.reason === "delivery_not_found" ? 404 : 200);
+    }
+
+    // ------------------------------------------- api logs / idempotency
+    if (sub === "api-logs" && method === "GET") {
+      const rows = await env.DB.prepare(
+        `SELECT id,method,path,status,duration_ms,actor,created_at
+           FROM owner_api_request_logs WHERE merchant_id=? ORDER BY created_at DESC LIMIT 200`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      return respond({ api_logs: rows.results || [], bank_verified: false });
+    }
+    if (sub === "idempotency" && method === "GET") {
+      const rows = await env.DB.prepare(
+        `SELECT scope,key_hash,request_hash,resource_id,response_json,created_at
+           FROM owner_idempotency_keys ORDER BY created_at DESC LIMIT 100`
+      ).all().catch(() => ({ results: [] }));
+      return respond({
+        idempotency_keys: (rows.results || []).map((r) => {
+          let response = null;
+          try { response = redactSecrets(JSON.parse(r.response_json || "null")); } catch { response = null; }
+          return {
+            scope: r.scope, key_hash_prefix: String(r.key_hash).slice(0, 12),
+            request_hash_prefix: String(r.request_hash || "").slice(0, 12),
+            resource_id: r.resource_id, created_at: r.created_at, response
+          };
+        }), bank_verified: false
+      });
+    }
+    if (sub === "utr-reviews" && method === "GET") {
+      const rows = await env.DB.prepare(
+        `SELECT id,order_id,reason,status,detail_json,created_at FROM owner_utr_reviews
+          WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      return respond({
+        utr_reviews: (rows.results || []).map((r) => ({
+          ...r, detail: JSON.parse(r.detail_json || "{}"), duplicate_utr: r.reason === "duplicate_utr"
+        })), bank_verified: false
+      });
+    }
+
+    // ------------------------------------------------------ playground
+    if (sub === "playground" && method === "POST") {
+      const body = await readJsonBody(request, 32768);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      const targetMethod = text(body.method || "GET", 10).toUpperCase();
+      const targetPath = text(body.path || "", 300);
+      const allowlisted =
+        /^\/api\/v1\/owner\/(profile|orders(\/[A-Za-z0-9-]{8,64}(\/(cancel|confirm|reject))?)?|dashboard\/(stats|timeseries)|ledger(\/summary)?|payment-links(\/[A-Za-z0-9-]{8,64}(\/disable)?)?|master\/[a-z0-9/_-]+)$/.test(targetPath.split("?")[0]) &&
+        !targetPath.includes("playground") && !targetPath.includes("telegram");
+      if (!["GET", "POST", "PATCH", "PUT", "DELETE"].includes(targetMethod) || !allowlisted) {
+        return fail("Playground only allows owner-session internal routes", 403, "playground_not_allowlisted");
+      }
+      if (typeof opts.dispatch !== "function") {
+        return fail("Playground dispatcher is not wired", 501, "playground_unavailable");
+      }
+      const subRequest = new Request(new URL(targetPath, url.origin).toString(), {
+        method: targetMethod,
+        headers: {
+          "content-type": "application/json",
+          authorization: request.headers.get("authorization") || "",
+          ...(body.idempotency_key ? { "idempotency-key": text(body.idempotency_key, 200) } : {})
+        },
+        body: targetMethod === "GET" || body.body === undefined
+          ? undefined : JSON.stringify(body.body)
+      });
+      const t0 = Date.now();
+      const subResponse = await opts.dispatch(subRequest);
+      const rawText = await subResponse.text();
+      let parsed = null;
+      try { parsed = JSON.parse(rawText); } catch { parsed = null; }
+      return respond({
+        status: subResponse.status, duration_ms: Date.now() - t0,
+        response: parsed === null ? rawText.slice(0, 4000) : redactSecrets(parsed),
+        bank_verified: false
+      });
+    }
+
+    // ----------------------------------------------------- diagnostics
+    if (sub === "diagnostics" && method === "POST") {
+      const body = await readJsonBody(request, 32768);
+      const event = text(body?.event || "", 120);
+      if (!event) return fail("event is required", 400, "invalid_diagnostic");
+      const level = ["debug", "info", "warn", "error"].includes(body.level) ? body.level : "info";
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO owner_diagnostics (id,merchant_id,level,event,message,context_json,app_version)
+         VALUES (?,?,?,?,?,?,?)`
+      ).bind(id, merchantId, level, event, text(body.message || "", 1000) || null,
+        JSON.stringify(redactSecrets(
+          body.context && typeof body.context === "object" ? body.context : {})).slice(0, 8192),
+        text(body.app_version || "", 40) || null).run();
+      return respond({ ok: true, diagnostic_id: id, bank_verified: false }, 201);
+    }
+    if (sub === "diagnostics" && method === "GET") {
+      const level = text(url.searchParams.get("level") || "", 10);
+      const args = [merchantId];
+      let where = "merchant_id=?";
+      if (level) { where += " AND level=?"; args.push(level); }
+      const rows = await env.DB.prepare(
+        `SELECT * FROM owner_diagnostics WHERE ${where} ORDER BY created_at DESC LIMIT 200`
+      ).bind(...args).all().catch(() => ({ results: [] }));
+      return respond({
+        diagnostics: (rows.results || []).map((r) => ({
+          ...r, context: JSON.parse(r.context_json || "{}") })),
+        bank_verified: false
+      });
+    }
+
+    // ------------------------------------------- LocalProof evidence API
+    if (sub === "localproof/evidence" && method === "POST") {
+      const body = await readJsonBody(request);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      if (body.utr !== undefined && body.utr !== null && body.utr !== "" &&
+          !UTR_RE.test(text(body.utr, 30))) {
+        return fail("Invalid UTR format", 400, "invalid_utr");
+      }
+      if ((body.source_package || body.app_package) &&
+          !PACKAGE_RE.test(text(body.source_package || body.app_package, 180))) {
+        return fail("Invalid source_package", 400, "invalid_package");
+      }
+      // Raw notification/SMS text is never accepted or stored.
+      if (body.notification_text !== undefined || body.sms_text !== undefined || body.raw_text !== undefined) {
+        return fail("Raw notification/SMS text is prohibited; send minimised parsed fields", 400, "raw_text_prohibited");
+      }
+      const result = await ingestEvidence(env, merchantId, {
+        source: body.source || "localproof_notification",
+        source_package: body.source_package || body.app_package, app_label: body.app_label,
+        device_id: body.device_id, amount_minor: body.amount_minor,
+        direction: body.direction || "credit", utr: body.utr,
+        observed_at: body.observed_at, order_id: body.order_id,
+        auto_confirm: body.auto_confirm, test: body.test, sandbox: body.sandbox
+      });
+      return respond(result, result.http_status || 202);
+    }
+    if ((sub === "localproof/evidence" && method === "GET") ||
+        (sub === "localproof/evidence/list" && method === "GET")) {
+      const rows = await env.DB.prepare(
+        `SELECT id,source,source_package,app_label,device_id,amount_minor,direction,
+                utr_masked,observed_at,order_id,unmatched_credit_id,outcome,duplicate_utr,created_at
+           FROM owner_evidence WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      return respond({
+        evidence: (rows.results || []).map((r) => ({ ...r, duplicate_utr: Boolean(r.duplicate_utr) })),
+        bank_verified: false
+      });
+    }
+    if (sub === "localproof/devices" && method === "GET") {
+      const rows = await env.DB.prepare(
+        `SELECT id,label,status,enrolled_at,last_seen_at,revoked_at,created_at
+           FROM localproof_devices WHERE merchant_id=? ORDER BY created_at DESC LIMIT 50`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const settings = await getOwnerSettings(env, merchantId);
+      return respond({
+        devices: rows.results || [],
+        auto_confirm_enabled: settings.auto_confirm_notification_enabled,
+        trusted_notification_packages: settings.trusted_notification_packages,
+        risk_note: AUTO_CONFIRM_RISK_NOTE, bank_verified: false
+      });
+    }
+    const deviceRevoke = sub.match(/^localproof\/devices\/([A-Za-z0-9-]{8,64})\/revoke$/);
+    if (deviceRevoke && method === "POST") {
+      const res = await env.DB.prepare(
+        "UPDATE localproof_devices SET status='revoked', revoked_at=datetime('now') WHERE id=? AND merchant_id=? AND status='active'"
+      ).bind(deviceRevoke[1], merchantId).run().catch(() => ({ meta: { changes: 0 } }));
+      const changed = Number(res.meta?.changes || 0) === 1;
+      return respond({ ok: changed, revoked: changed, device_id: deviceRevoke[1], bank_verified: false },
+        changed ? 200 : 404);
+    }
+
+    // ---------------------------------------------------- parser rules
+    if (sub === "parser-rules" && method === "GET") {
+      const rows = await env.DB.prepare(
+        "SELECT * FROM owner_parser_rules WHERE merchant_id=? ORDER BY priority ASC, created_at DESC LIMIT 100"
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      return respond({
+        parser_rules: (rows.results || []).map((r) => ({
+          ...r, enabled: Boolean(r.enabled), trusted: Boolean(r.trusted) })),
+        bank_verified: false
+      });
+    }
+    if (sub === "parser-rules" && method === "POST") {
+      const body = await readJsonBody(request);
+      const name = text(body?.name || "", 100);
+      if (!name) return fail("name is required", 400, "invalid_rule");
+      if (body.source_package && !PACKAGE_RE.test(text(body.source_package, 180))) {
+        return fail("Invalid source_package", 400, "invalid_package");
+      }
+      for (const field of ["amount_regex", "utr_regex"]) {
+        if (body[field]) {
+          if (String(body[field]).length > 200) return fail(field + " is too long", 400, "invalid_regex");
+          try { new RegExp(body[field]); } catch { return fail(field + " is not a valid regex", 400, "invalid_regex"); }
+        }
+      }
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO owner_parser_rules
+           (id,merchant_id,name,source_package,app_label,direction,amount_regex,utr_regex,enabled,trusted,priority)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+      ).bind(id, merchantId, name, text(body.source_package || "", 180) || null,
+        text(body.app_label || "", 80) || null,
+        ["credit", "debit", "unknown"].includes(body.direction) ? body.direction : "credit",
+        text(body.amount_regex || "", 200) || null, text(body.utr_regex || "", 200) || null,
+        body.enabled === false ? 0 : 1, body.trusted ? 1 : 0,
+        Math.max(1, Math.min(999, Number(body.priority || 100) || 100))).run();
+      const row = await env.DB.prepare("SELECT * FROM owner_parser_rules WHERE id=?").bind(id).first();
+      return respond({ parser_rule: { ...row, enabled: Boolean(row.enabled), trusted: Boolean(row.trusted) }, bank_verified: false }, 201);
+    }
+    if (sub === "parser-rules/test" && method === "POST") {
+      const body = await readJsonBody(request);
+      const sample = text(body?.text || "", 2000);
+      if (!sample) return fail("text sample is required (processed in memory, never stored)", 400, "invalid_sample");
+      const rules = await env.DB.prepare(
+        `SELECT * FROM owner_parser_rules WHERE merchant_id=? AND enabled=1
+           AND (source_package IS NULL OR source_package=?)
+          ORDER BY priority ASC LIMIT 20`
+      ).bind(merchantId, text(body.source_package || "", 180)).all().catch(() => ({ results: [] }));
+      let amountMinor = null, utr = null, matchedRule = null;
+      for (const rule of rules.results || []) {
+        try {
+          if (rule.amount_regex && amountMinor === null) {
+            const m = sample.match(new RegExp(rule.amount_regex));
+            if (m) {
+              const value = parseFloat(String(m[1] ?? m[0]).replace(/,/g, ""));
+              if (Number.isFinite(value)) amountMinor = Math.round(value * 100);
+            }
+          }
+          if (rule.utr_regex && !utr) {
+            const m = sample.match(new RegExp(rule.utr_regex));
+            if (m) utr = text(m[1] ?? m[0], 30);
+          }
+          if (amountMinor !== null || utr) { matchedRule = rule.id; break; }
+        } catch { /* invalid stored regex is skipped */ }
+      }
+      if (amountMinor === null) {
+        const m = sample.match(/(?:Rs\.?|INR|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+        if (m) amountMinor = Math.round(parseFloat(m[1].replace(/,/g, "")) * 100);
+      }
+      if (!utr) {
+        const m = sample.match(/\b(?:UTR|Ref(?:erence)?(?:\s*No)?)[:\s]*([A-Za-z0-9]{8,30})\b/i);
+        if (m) utr = m[1];
+      }
+      return respond({
+        amount_minor: amountMinor, utr_masked: utr ? maskUtr(utr) : null,
+        matched_rule_id: matchedRule, stored: false, bank_verified: false
+      });
+    }
+    const parserMatch = sub.match(/^parser-rules\/([A-Za-z0-9-]{8,64})$/);
+    if (parserMatch && ["PATCH", "DELETE"].includes(method)) {
+      const rule = await env.DB.prepare(
+        "SELECT * FROM owner_parser_rules WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(parserMatch[1], merchantId).first();
+      if (!rule) return fail("Parser rule not found", 404, "not_found");
+      if (method === "DELETE") {
+        await env.DB.prepare("DELETE FROM owner_parser_rules WHERE id=? AND merchant_id=?")
+          .bind(rule.id, merchantId).run();
+        return respond({ ok: true, deleted: true, bank_verified: false });
+      }
+      const body = await readJsonBody(request) || {};
+      await env.DB.prepare(
+        `UPDATE owner_parser_rules SET name=?, source_package=?, app_label=?, direction=?,
+           amount_regex=?, utr_regex=?, enabled=?, trusted=?, priority=?, updated_at=datetime('now')
+         WHERE id=? AND merchant_id=?`
+      ).bind(text(body.name ?? rule.name, 100),
+        body.source_package !== undefined ? text(body.source_package, 180) || null : rule.source_package,
+        body.app_label !== undefined ? text(body.app_label, 80) || null : rule.app_label,
+        ["credit", "debit", "unknown"].includes(body.direction) ? body.direction : rule.direction,
+        body.amount_regex !== undefined ? text(body.amount_regex, 200) || null : rule.amount_regex,
+        body.utr_regex !== undefined ? text(body.utr_regex, 200) || null : rule.utr_regex,
+        body.enabled === undefined ? Number(rule.enabled) : body.enabled ? 1 : 0,
+        body.trusted === undefined ? Number(rule.trusted) : body.trusted ? 1 : 0,
+        Math.max(1, Math.min(999, Number(body.priority ?? rule.priority) || 100)),
+        rule.id, merchantId).run();
+      const updated = await env.DB.prepare("SELECT * FROM owner_parser_rules WHERE id=?").bind(rule.id).first();
+      return respond({ parser_rule: { ...updated, enabled: Boolean(updated.enabled), trusted: Boolean(updated.trusted) }, bank_verified: false });
+    }
+
+    // ------------------------------------------------------ bank match
+    if (sub === "bank-match" && method === "GET") {
+      const statusFilter = text(url.searchParams.get("status") || "", 20);
+      const args = [merchantId];
+      let where = "merchant_id=?";
+      if (statusFilter) { where += " AND status=?"; args.push(statusFilter); }
+      const rows = await env.DB.prepare(
+        `SELECT * FROM owner_bank_matches WHERE ${where} ORDER BY created_at DESC LIMIT 100`
+      ).bind(...args).all().catch(() => ({ results: [] }));
+      return respond({
+        bank_matches: (rows.results || []).map((r) => ({
+          ...r, amount_minor: Number(r.amount_minor), ticked: r.status === "matched",
+          detail: JSON.parse(r.detail_json || "{}") })),
+        bank_verified: false
+      });
+    }
+    if (sub === "bank-match/import-csv" && method === "POST") {
+      const body = await readJsonBody(request, 262144);
+      const csv = String(body?.csv || "");
+      if (!csv) return fail("csv text is required", 400, "invalid_csv");
+      const rows = parseCsv(csv);
+      if (rows.length < 2) return fail("CSV needs a header row and at least one data row", 400, "invalid_csv");
+      const header = rows[0].map((h) => String(h).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+      const col = (...names) => header.findIndex((h) => names.includes(h));
+      const dateIdx = col("date", "value_date", "txn_date", "transaction_date");
+      const amountIdx = col("amount", "credit", "deposit", "amount_inr");
+      const amountMinorIdx = col("amount_minor");
+      const utrIdx = col("utr", "reference", "ref_no", "reference_no", "utr_no");
+      const narrationIdx = col("narration", "description", "particulars", "remarks");
+      if (amountIdx < 0 && amountMinorIdx < 0) {
+        return fail("CSV needs an amount (rupees) or amount_minor column", 400, "invalid_csv");
+      }
+      let matched = 0, review = 0, unmatched = 0, observed = 0;
+      const results = [];
+      for (const cells of rows.slice(1, 501)) {
+        let amountMinor = null;
+        if (amountMinorIdx >= 0) amountMinor = Math.round(Number(String(cells[amountMinorIdx]).replace(/,/g, "")));
+        else {
+          const rupees = parseFloat(String(cells[amountIdx] || "").replace(/[^0-9.\-]/g, ""));
+          if (Number.isFinite(rupees) && rupees > 0) amountMinor = Math.round(rupees * 100);
+        }
+        if (!Number.isSafeInteger(amountMinor) || amountMinor < 1) continue;
+        const rawUtr = utrIdx >= 0 ? text(cells[utrIdx], 30).toUpperCase() : "";
+        const utrHash = rawUtr && UTR_RE.test(rawUtr) ? await sha256Hex(rawUtr) : null;
+        const valueDate = dateIdx >= 0 ? text(cells[dateIdx], 40) || null : null;
+        const narration = narrationIdx >= 0 ? text(cells[narrationIdx], 200) : null;
+        // Auto-match by UTR + amount + date window, else amount + date.
+        let candidates = [];
+        if (utrHash) {
+          const byUtr = await env.DB.prepare(
+            `SELECT * FROM owner_orders WHERE merchant_id=? AND utr_hash=?
+               AND payable_amount_minor=? AND COALESCE(mode,'live')='live' LIMIT 5`
+          ).bind(merchantId, utrHash, amountMinor).all().catch(() => ({ results: [] }));
+          candidates = byUtr.results || [];
+          if (candidates.length === 0) {
+            const byEvidence = await env.DB.prepare(
+              `SELECT o.* FROM owner_evidence e JOIN owner_orders o ON o.id=e.order_id
+                WHERE e.merchant_id=? AND e.utr_hash=? AND o.payable_amount_minor=? LIMIT 5`
+            ).bind(merchantId, utrHash, amountMinor).all().catch(() => ({ results: [] }));
+            candidates = byEvidence.results || [];
+          }
+        }
+        if (candidates.length === 0) {
+          const byAmount = await env.DB.prepare(
+            `SELECT * FROM owner_orders WHERE merchant_id=? AND payable_amount_minor=?
+               AND COALESCE(mode,'live')='live' AND status IN ('pending','observed_paid','confirmed')
+               AND datetime(created_at) >= datetime('now','-30 days')
+              ORDER BY created_at DESC LIMIT 5`
+          ).bind(merchantId, amountMinor).all().catch(() => ({ results: [] }));
+          candidates = byAmount.results || [];
+        }
+        const valueMs = valueDate ? Date.parse(valueDate) : NaN;
+        if (Number.isFinite(valueMs)) {
+          candidates = candidates.filter((o) => {
+            const createdMs = parseDbTime(o.created_at);
+            return !Number.isFinite(createdMs) ||
+              (valueMs >= createdMs - 2 * 86400000 && valueMs <= createdMs + 30 * 86400000);
+          });
+        }
+        if (candidates.length === 1) {
+          const order = candidates[0];
+          await recordBankMatch(env, merchantId, {
+            orderId: order.id, source: "statement_csv", amountMinor, utrHash,
+            utrMasked: rawUtr ? maskUtr(rawUtr) : null, valueDate, narration,
+            status: "matched",
+            detail: { auto_matched: true, by: utrHash ? "utr_amount_date" : "amount_date" } });
+          matched++;
+          // Statement CSV auto-matches and ticks, but never auto-confirms:
+          // CSV provenance is not bank-authenticated.
+          if (order.status === "pending") {
+            await markObserved(env, order, { utrHash, utrMasked: rawUtr ? maskUtr(rawUtr) : null });
+            observed++;
+          }
+          results.push({ amount_minor: amountMinor, order_id: order.id, outcome: "matched" });
+        } else if (candidates.length > 1) {
+          await recordBankMatch(env, merchantId, {
+            source: "statement_csv", amountMinor, utrHash,
+            utrMasked: rawUtr ? maskUtr(rawUtr) : null, valueDate, narration,
+            status: "review", detail: { candidate_order_ids: candidates.map((c) => c.id) } });
+          review++;
+          results.push({ amount_minor: amountMinor, outcome: "review", candidate_order_ids: candidates.map((c) => c.id) });
+        } else {
+          await recordBankMatch(env, merchantId, {
+            source: "statement_csv", amountMinor, utrHash,
+            utrMasked: rawUtr ? maskUtr(rawUtr) : null, valueDate, narration,
+            status: "unmatched", detail: {} });
+          unmatched++;
+          results.push({ amount_minor: amountMinor, outcome: "unmatched" });
+        }
+      }
+      return respond({ ok: true, matched, review, unmatched, observed, results, bank_verified: false,
+        note: "Statement CSV auto-matches and ticks bank match; it never auto-confirms (bank_verified stays false)." });
+    }
+    const bankMatchAction = sub.match(/^bank-match\/([A-Za-z0-9-]{8,64})\/(accept|dismiss)$/);
+    if (bankMatchAction && method === "POST") {
+      const row = await env.DB.prepare(
+        "SELECT * FROM owner_bank_matches WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(bankMatchAction[1], merchantId).first();
+      if (!row) return fail("Bank match not found", 404, "not_found");
+      if (bankMatchAction[2] === "dismiss") {
+        await env.DB.prepare(
+          "UPDATE owner_bank_matches SET status='dismissed', updated_at=datetime('now') WHERE id=?"
+        ).bind(row.id).run();
+        return respond({ ok: true, bank_match_id: row.id, status: "dismissed", bank_verified: false });
+      }
+      const body = await readJsonBody(request) || {};
+      const orderId = text(body.order_id || row.order_id || "", 64);
+      const order = await env.DB.prepare(
+        "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(orderId, merchantId).first();
+      if (!order) return fail("Order not found", 404, "not_found");
+      if (Number(order.payable_amount_minor) !== Number(row.amount_minor)) {
+        return fail("Bank-match amount does not match order payable amount", 422, "amount_mismatch");
+      }
+      await env.DB.prepare(
+        `UPDATE owner_bank_matches SET status='matched', order_id=?, matched_at=datetime('now'),
+           updated_at=datetime('now') WHERE id=?`
+      ).bind(order.id, row.id).run();
+      if (order.status === "pending") {
+        await markObserved(env, order, { utrHash: row.utr_hash, utrMasked: row.utr_masked });
+      }
+      return respond({ ok: true, bank_match_id: row.id, order_id: order.id, ticked: true,
+        order_status: order.status === "pending" ? "observed_paid" : order.status,
+        bank_verified: false });
+    }
+
+    // ---------------------------------------------------------- sweep
+    if (sub === "sweep/reminders" && method === "GET") {
+      const rows = await env.DB.prepare(
+        `SELECT * FROM owner_sweep_reminders WHERE merchant_id=? AND acknowledged_at IS NULL
+          ORDER BY created_at DESC LIMIT 50`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const legacy = await env.DB.prepare(
+        `SELECT id,kind,summary_json,created_at FROM personal_sweep_reminders
+          WHERE merchant_id=? AND acknowledged_at IS NULL ORDER BY created_at DESC LIMIT 50`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const mapRow = (r, source) => ({
+        id: r.id, kind: r.kind, source,
+        summary: JSON.parse(r.summary_json || "{}"), created_at: r.created_at });
+      return respond({
+        reminders: [
+          ...(rows.results || []).map((r) => mapRow(r, "owner")),
+          ...(legacy.results || []).map((r) => mapRow(r, "personal_lane"))
+        ], bank_verified: false
+      });
+    }
+    if (sub === "sweep/run" && method === "POST") {
+      const expired = await env.DB.prepare(
+        "UPDATE owner_orders SET status='expired', updated_at=datetime('now') WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')"
+      ).bind(merchantId).run().catch(() => ({ meta: { changes: 0 } }));
+      const pendingRow = await env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid') AND COALESCE(mode,'live')='live'"
+      ).bind(merchantId).first().catch(() => null);
+      const unmatchedRow = await env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM owner_unmatched_credits WHERE merchant_id=? AND status='open'"
+      ).bind(merchantId).first().catch(() => null);
+      const day = new Date().toISOString().slice(0, 10);
+      let remindersCreated = 0;
+      const plan = [
+        ["pending_orders", Number(pendingRow?.cnt || 0)],
+        ["unmatched_credits", Number(unmatchedRow?.cnt || 0)]
+      ];
+      for (const [kind, count] of plan) {
+        if (count < 1) continue;
+        const res = await env.DB.prepare(
+          `INSERT OR IGNORE INTO owner_sweep_reminders (id,merchant_id,kind,dedupe_key,summary_json)
+           VALUES (?,?,?,?,?)`
+        ).bind(crypto.randomUUID(), merchantId, kind,
+          `${merchantId}:${kind}:${day}`,
+          JSON.stringify({ count, day })).run().catch(() => ({ meta: { changes: 0 } }));
+        remindersCreated += Number(res.meta?.changes || 0);
+      }
+      return respond({
+        ok: true, expired_orders: Number(expired.meta?.changes || 0),
+        pending_orders: Number(pendingRow?.cnt || 0),
+        unmatched_credits: Number(unmatchedRow?.cnt || 0),
+        reminders_created: remindersCreated, bank_verified: false,
+        note: "Sweep expires stale orders and raises reminders. It never confirms a payment."
+      });
+    }
+    const sweepAck = sub.match(/^sweep\/reminders\/([A-Za-z0-9-]{8,64})\/acknowledge$/);
+    if (sweepAck && method === "POST") {
+      const body = await readJsonBody(request) || {};
+      let res = await env.DB.prepare(
+        `UPDATE owner_sweep_reminders SET acknowledged_at=datetime('now'), acknowledged_note=?
+          WHERE id=? AND merchant_id=? AND acknowledged_at IS NULL`
+      ).bind(text(body.note || "", 200) || null, sweepAck[1], merchantId).run().catch(() => ({ meta: { changes: 0 } }));
+      if (Number(res.meta?.changes || 0) === 0) {
+        res = await env.DB.prepare(
+          `UPDATE personal_sweep_reminders SET acknowledged_at=datetime('now'), acknowledged_note=?
+            WHERE id=? AND merchant_id=? AND acknowledged_at IS NULL`
+        ).bind(text(body.note || "", 200) || null, sweepAck[1], merchantId).run().catch(() => ({ meta: { changes: 0 } }));
+      }
+      const changed = Number(res.meta?.changes || 0) === 1;
+      return respond({ ok: changed, acknowledged: changed, reminder_id: sweepAck[1], bank_verified: false },
+        changed ? 200 : 404);
+    }
+
+
+    // ------------------------------------- Android alias routes
+    if (sub === "verify-utr" && method === "POST") {
+      const body = await readJsonBody(request);
+      const utr = text(body?.utr || "", 30).toUpperCase();
+      if (!UTR_RE.test(utr)) return fail("Valid UTR is required", 400, "invalid_utr");
+      const utrHash = await sha256Hex(utr);
+      const order = await env.DB.prepare(
+        `SELECT id,reference,status,payable_amount_minor,confirmation_label,created_at
+           FROM owner_orders WHERE merchant_id=? AND utr_hash=? ORDER BY created_at DESC LIMIT 1`
+      ).bind(merchantId, utrHash).first().catch(() => null);
+      const evidence = await env.DB.prepare(
+        "SELECT id,order_id,outcome,amount_minor,created_at FROM owner_evidence WHERE merchant_id=? AND utr_hash=? ORDER BY created_at DESC LIMIT 1"
+      ).bind(merchantId, utrHash).first().catch(() => null);
+      const dup = await duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId: order?.id || null });
+      return respond({
+        found: Boolean(order || evidence),
+        status: order?.status || evidence?.outcome || null,
+        result: order?.status || evidence?.outcome || "not_found",
+        reference: order?.reference || null, order_id: order?.id || evidence?.order_id || null,
+        amount_minor: order ? Number(order.payable_amount_minor) : evidence?.amount_minor ?? null,
+        confirmation_label: order?.confirmation_label || null,
+        duplicate: Boolean(dup), duplicate_utr: Boolean(dup),
+        utr_masked: maskUtr(utr), bank_verified: false,
+        note: "UTR lookup only. It never confirms a payment."
+      });
+    }
+    if (sub === "sandbox" && method === "POST") {
+      const body = await readJsonBody(request);
+      if (typeof body?.enabled !== "boolean") return fail("Body must be {enabled:boolean}", 400, "invalid_body");
+      await ensureSettingsRow(env, merchantId);
+      const current = await getOwnerSettings(env, merchantId);
+      const extra = { ...current.extra, sandbox_mode: body.enabled };
+      await env.DB.prepare(
+        "UPDATE owner_settings SET settings_json=?, updated_at=datetime('now') WHERE id='owner'"
+      ).bind(JSON.stringify(extra).slice(0, 8192)).run();
+      return respond({ ok: true, sandbox_mode: body.enabled, bank_verified: false,
+        note: "Sandbox preference stored. Gateway test-mode orders remain the isolated test lane." });
+    }
+    if (sub === "telegram/notify" && method === "POST") {
+      const body = await readJsonBody(request);
+      const message = text(body?.message || "", 1000) ||
+        `PAYNEX ${text(body?.event || "notification", 60)}` +
+        (body?.amount_minor ? ` Rs ${(Number(body.amount_minor) / 100).toFixed(2)}` : "") +
+        "\nBank verified: No";
+      const result = await sendTelegramMessage(env, message,
+        text(body?.event || "owner.notify", 60), text(body?.order_id || "", 64) || null);
+      return respond({ ok: result.sent, ...result, bank_verified: false },
+        result.sent ? 200 : result.reason === "not_configured" ? 409 : 502);
+    }
+    if (sub === "localproof/status" && method === "GET") {
+      const settings = await getOwnerSettings(env, merchantId);
+      const devices = await env.DB.prepare(
+        `SELECT id,label,status,last_seen_at FROM localproof_devices
+          WHERE merchant_id=? ORDER BY created_at DESC LIMIT 20`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const rows = devices.results || [];
+      const active = rows.filter((d) => d.status === "active");
+      const lastSeenMs = Math.max(0, ...active.map((d) => parseDbTime(d.last_seen_at) || 0));
+      const evidenceCount = await env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM owner_evidence WHERE merchant_id=? AND datetime(created_at)>=datetime('now','-1 day')"
+      ).bind(merchantId).first().catch(() => null);
+      return respond({
+        status: active.length === 0 ? "no_device"
+          : Date.now() - lastSeenMs <= 15 * 60 * 1000 ? "online" : "stale",
+        active_devices: active.length, devices: rows,
+        last_seen_at: lastSeenMs ? new Date(lastSeenMs).toISOString() : null,
+        evidence_24h: Number(evidenceCount?.cnt || 0),
+        auto_confirm_enabled: settings.auto_confirm_notification_enabled,
+        trusted_notification_packages: settings.trusted_notification_packages,
+        risk_note: AUTO_CONFIRM_RISK_NOTE, bank_verified: false
+      });
+    }
+    const deviceDelete = sub.match(/^devices\/([A-Za-z0-9-]{8,64})$/);
+    if (deviceDelete && method === "DELETE") {
+      const res = await env.DB.prepare(
+        "UPDATE localproof_devices SET status='revoked', revoked_at=datetime('now') WHERE id=? AND merchant_id=? AND status='active'"
+      ).bind(deviceDelete[1], merchantId).run().catch(() => ({ meta: { changes: 0 } }));
+      const changed = Number(res.meta?.changes || 0) === 1;
+      return respond({ ok: changed, revoked: changed, device_id: deviceDelete[1], bank_verified: false },
+        changed ? 200 : 404);
+    }
+    if (sub === "ledger/entries" && method === "POST") {
+      const body = await readJsonBody(request);
+      const kind = text(body?.kind || "expense", 40).toLowerCase();
+      const amount = Number(body?.amount_minor);
+      if (!Number.isSafeInteger(amount) || amount < 1) {
+        return fail("positive integer amount_minor is required", 400, "invalid_amount");
+      }
+      const tags = Array.isArray(body.tags) ? body.tags.map((t) => text(t, 60)).filter(Boolean) : [];
+      if (kind === "expense") {
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO owner_expenses (id,merchant_id,title,category,amount_minor,note) VALUES (?,?,?,?,?,?)"
+        ).bind(id, merchantId, text(body.title || body.note || "Expense", 160),
+          text(body.category || tags[0] || "general", 60), amount,
+          text(body.note || "", 500) || null).run();
+        return respond({ ok: true, entry: { id, kind, amount_minor: amount, tags }, bank_verified: false }, 201);
+      }
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        `INSERT INTO owner_refunds_adjustments (id,merchant_id,order_id,kind,amount_minor,reason,created_by)
+         VALUES (?,?,?,?,?,?,?)`
+      ).bind(id, merchantId, text(body.order_id || "", 64) || null,
+        kind === "refund" ? "refund" : "adjustment", amount,
+        text(body.note || body.reason || "", 500) || null, session.email).run();
+      return respond({ ok: true, entry: { id, kind, amount_minor: amount, tags }, bank_verified: false,
+        note: "Record only. PAYNEX never moves money." }, 201);
+    }
+    const ledgerEntryPatch = sub.match(/^ledger\/entries\/([A-Za-z0-9-]{8,64})$/);
+    if (ledgerEntryPatch && method === "PATCH") {
+      const body = await readJsonBody(request) || {};
+      const entryId = ledgerEntryPatch[1];
+      const expense = await env.DB.prepare(
+        "SELECT * FROM owner_expenses WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(entryId, merchantId).first().catch(() => null);
+      const refund = expense ? null : await env.DB.prepare(
+        "SELECT * FROM owner_refunds_adjustments WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(entryId, merchantId).first().catch(() => null);
+      // Real collection ledger entries are tickable too (Android Money tab).
+      const ledgerEntry = (expense || refund) ? null : await env.DB.prepare(
+        "SELECT * FROM owner_ledger_entries WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(entryId, merchantId).first().catch(() => null);
+      const amount = Number(expense?.amount_minor || refund?.amount_minor ||
+        ledgerEntry?.amount_minor || body.amount_minor || 0);
+      if (body.bank_matched !== undefined && amount > 0) {
+        await recordBankMatch(env, merchantId, {
+          orderId: refund?.order_id || ledgerEntry?.order_id || null, source: "manual_tick", amountMinor: amount,
+          status: body.bank_matched ? "matched" : "review",
+          detail: { entry_id: entryId, bank_matched: Boolean(body.bank_matched) } });
+      }
+      return respond({
+        ok: true, entry_id: entryId, found: Boolean(expense || refund || ledgerEntry),
+        bank_matched: body.bank_matched === undefined ? null : Boolean(body.bank_matched),
+        tags: Array.isArray(body.tags) ? body.tags : null, bank_verified: false
+      });
+    }
+
+    return fail("Master route not found", 404, "not_found");
+  } catch (err) {
+    if (isSchemaMissing(err)) {
+      return json({
+        error: "Master backend is not provisioned. Apply migrations 0045 and 0046 first.",
+        code: "master_not_provisioned", bank_verified: false
+      }, 503, origin);
+    }
+    throw err;
+  }
+}

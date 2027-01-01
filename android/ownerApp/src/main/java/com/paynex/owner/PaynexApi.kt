@@ -101,12 +101,14 @@ object PaynexApi {
         idempotencyKey: String,
         amountMinor: Long,
         note: String?,
-        expiryMinutes: Int
+        expiryMinutes: Int,
+        mode: String = "live"
     ) = call(
         base, "/api/v1/owner/orders", "POST",
         accessToken = accessToken,
         idempotencyKey = idempotencyKey,
-        body = JSONObject().put("amount_minor", amountMinor).put("note", note ?: "").put("expiry_minutes", expiryMinutes)
+        body = JSONObject().put("amount_minor", amountMinor).put("note", note ?: "")
+            .put("expiry_minutes", expiryMinutes).put("mode", mode)
     )
 
     suspend fun listOrders(base: String, accessToken: String, status: String? = null): JSONObject {
@@ -224,4 +226,125 @@ object PaynexApi {
             accessToken = accessToken,
             body = JSONObject().put("mode", mode)
         )
+
+    // ---- Stage 1.5 owner APIs ----
+    // worker/MASTER-API.md had not landed when this client was written, so
+    // these use sensible /api/v1/owner/* routes (documented in the handoff).
+    // Callers treat 404 as "endpoint not deployed yet" and fall back to
+    // on-device storage with an honest message — never a fake success.
+
+    /** Generic owner call for the Developer API playground + new endpoints. */
+    suspend fun ownerCall(
+        base: String,
+        accessToken: String,
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        idempotencyKey: String? = null
+    ): JSONObject {
+        require(path.startsWith("/api/")) { "Playground path must start with /api/" }
+        return call(base, path, method.uppercase(), accessToken = accessToken,
+            idempotencyKey = idempotencyKey, body = body)
+    }
+
+    /** Health ping with latency. Tries /health, falls back to /api/config. */
+    suspend fun pingHealth(base: String): Pair<Long, JSONObject> {
+        val started = System.currentTimeMillis()
+        return try {
+            val res = call(base, "/health", "GET")
+            (System.currentTimeMillis() - started) to res
+        } catch (_: Exception) {
+            val res = call(base, "/api/config", "GET")
+            (System.currentTimeMillis() - started) to res
+        }
+    }
+
+    suspend fun postCollectionPause(base: String, accessToken: String, paused: Boolean) =
+        call(base, "/api/v1/owner/collection/pause", "POST", accessToken = accessToken,
+            body = JSONObject().put("paused", paused))
+
+    suspend fun patchProfileExtras(base: String, accessToken: String, extras: JSONObject) =
+        call(base, "/api/v1/owner/profile", "PATCH", accessToken = accessToken, body = extras)
+
+    suspend fun postVerifyUtr(base: String, accessToken: String, utr: String) =
+        call(base, "/api/v1/owner/verify-utr", "POST", accessToken = accessToken,
+            body = JSONObject().put("utr", utr.trim()))
+
+    suspend fun postExtendOrder(base: String, accessToken: String, orderId: String, minutes: Int) =
+        call(base, "/api/v1/owner/orders/${pathSegment(orderId)}/extend", "POST", accessToken = accessToken,
+            body = JSONObject().put("minutes", minutes))
+
+    suspend fun postDisputeNote(base: String, accessToken: String, orderId: String, note: String) =
+        call(base, "/api/v1/owner/orders/${pathSegment(orderId)}/dispute", "POST", accessToken = accessToken,
+            body = JSONObject().put("note", note.trim()))
+
+    suspend fun postArchiveOrder(base: String, accessToken: String, orderId: String, archived: Boolean) =
+        call(base, "/api/v1/owner/orders/${pathSegment(orderId)}/archive", "POST", accessToken = accessToken,
+            body = JSONObject().put("archived", archived))
+
+    suspend fun postAcceptFlag(base: String, accessToken: String, orderId: String, flag: String) =
+        call(base, "/api/v1/owner/orders/${pathSegment(orderId)}/accept-flag", "POST", accessToken = accessToken,
+            body = JSONObject().put("flag", flag))
+
+    suspend fun getUnmatched(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/unmatched", "GET", accessToken = accessToken)
+
+    suspend fun postUnmatchedMatch(base: String, accessToken: String, unmatchedId: String, orderId: String) =
+        call(base, "/api/v1/owner/unmatched/${pathSegment(unmatchedId)}/match", "POST", accessToken = accessToken,
+            body = JSONObject().put("order_id", orderId))
+
+    suspend fun postUnmatchedDismiss(base: String, accessToken: String, unmatchedId: String) =
+        call(base, "/api/v1/owner/unmatched/${pathSegment(unmatchedId)}/dismiss", "POST", accessToken = accessToken,
+            body = JSONObject())
+
+    suspend fun getCustomers(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/customers", "GET", accessToken = accessToken)
+
+    suspend fun postCustomerFlag(base: String, accessToken: String, customerKey: String, vip: Boolean?, blocked: Boolean?) =
+        call(base, "/api/v1/owner/customers/${pathSegment(customerKey)}/flags", "POST", accessToken = accessToken,
+            body = JSONObject().apply {
+                if (vip != null) put("vip", vip)
+                if (blocked != null) put("blocked", blocked)
+            })
+
+    suspend fun postLedgerEntry(base: String, accessToken: String, body: JSONObject) =
+        call(base, "/api/v1/owner/ledger/entries", "POST", accessToken = accessToken, body = body)
+
+    suspend fun patchLedgerEntry(base: String, accessToken: String, entryId: String, body: JSONObject) =
+        call(base, "/api/v1/owner/ledger/entries/${pathSegment(entryId)}", "PATCH", accessToken = accessToken, body = body)
+
+    suspend fun deletePaymentLink(base: String, accessToken: String, linkId: String) =
+        call(base, "/api/v1/owner/payment-links/${pathSegment(linkId)}", "DELETE", accessToken = accessToken)
+
+    suspend fun patchPaymentLink(base: String, accessToken: String, linkId: String, body: JSONObject) =
+        call(base, "/api/v1/owner/payment-links/${pathSegment(linkId)}", "PATCH", accessToken = accessToken, body = body)
+
+    suspend fun getDevices(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/devices", "GET", accessToken = accessToken)
+
+    suspend fun deleteDevice(base: String, accessToken: String, deviceId: String) =
+        call(base, "/api/v1/owner/devices/${pathSegment(deviceId)}", "DELETE", accessToken = accessToken)
+
+    suspend fun getWebhookLogs(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/gateway/webhook-logs", "GET", accessToken = accessToken)
+
+    suspend fun postWebhookLogRetry(base: String, accessToken: String, logId: String) =
+        call(base, "/api/v1/owner/gateway/webhook-logs/${pathSegment(logId)}/retry", "POST",
+            accessToken = accessToken, body = JSONObject())
+
+    suspend fun getIdempotencyKeys(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/developer/idempotency", "GET", accessToken = accessToken)
+
+    suspend fun postLocalProofEvidence(base: String, accessToken: String, body: JSONObject) =
+        call(base, "/api/v1/owner/local-proof/evidence", "POST", accessToken = accessToken, body = body)
+
+    suspend fun getLocalProofStatus(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/local-proof/status", "GET", accessToken = accessToken)
+
+    suspend fun postTelegramNotify(base: String, accessToken: String, body: JSONObject) =
+        call(base, "/api/v1/owner/telegram/notify", "POST", accessToken = accessToken, body = body)
+
+    suspend fun postSandbox(base: String, accessToken: String, enabled: Boolean) =
+        call(base, "/api/v1/owner/sandbox", "POST", accessToken = accessToken,
+            body = JSONObject().put("enabled", enabled))
 }

@@ -46,10 +46,11 @@ import kotlinx.coroutines.delay
 @Composable
 fun CollectScreen(
     state: OwnerUiState,
-    onCreateOrder: (amount: String, note: String, expiryMinutes: Int, idempotencyKey: String) -> Unit,
-    onCreateLink: (amount: String, note: String, expiryMinutes: Int, idempotencyKey: String) -> Unit,
-    onClearActive: () -> Unit
+    vm: com.paynex.owner.OwnerViewModel
 ) {
+    val onCreateOrder = vm::createCollectOrder
+    val onCreateLink = vm::createShareableLink
+    val onClearActive = vm::clearActiveCollect
     val c = LocalPaynexColors.current
     val context = LocalContext.current
     var amountInput by remember { mutableStateOf("5") }
@@ -336,7 +337,7 @@ fun CollectScreen(
                     )
                     if (activeOrder.expiresAt.isNotBlank()) {
                         Text(
-                            "Expires: ${activeOrder.expiresAt}",
+                            "Expires: ${OwnerCore.formatIst(activeOrder.expiresAt)}",
                             fontSize = 12.sp,
                             color = c.textMuted
                         )
@@ -428,6 +429,7 @@ fun CollectScreen(
                 }
             }
         }
+        PosSection(state = state, vm = vm)
     }
 }
 
@@ -523,4 +525,217 @@ private fun shareText(context: Context, value: String) {
         putExtra(Intent.EXTRA_TEXT, value)
     }
     context.startActivity(Intent.createChooser(intent, "Share PAYNEX"))
+}
+
+
+// ================= POS (dynamic QR, presets, kiosk) =================
+
+@androidx.compose.runtime.Composable
+private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel) {
+    val c = LocalPaynexColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var posAmount by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var presetLabel by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var kiosk by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val active = state.settings.activeUpi(state.profile.upiId, state.profile.payeeName)
+    val minor = OwnerCore.parseAmountToMinor(posAmount)
+    val payload = if (minor != null && OwnerCore.isValidUpiId(active.upiId)) {
+        runCatching {
+            OwnerCore.buildUpiIntent(active.upiId, active.payeeName, minor, "PAYNEX-POS")
+        }.getOrNull()
+    } else null
+
+    PaynexSolidCard {
+        Eyebrow("POS • Dynamic QR", c.accentCyan)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Instant counter QR for ${active.payeeName} (${active.upiId}). " +
+                "Dynamic QR is untracked — use Create Tracked Order above for auto-confirm matching.",
+            fontSize = 12.sp, color = c.textMuted
+        )
+        Spacer(Modifier.height(12.dp))
+        if (state.settings.presets.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.settings.presets.forEach { preset ->
+                    FilterChip(
+                        selected = minor == preset.amountMinor,
+                        onClick = { posAmount = (preset.amountMinor / 100.0).let {
+                            if (preset.amountMinor % 100L == 0L) (preset.amountMinor / 100).toString()
+                            else "%.2f".format(it)
+                        } },
+                        label = { Text("${preset.label} ${OwnerCore.formatMinor(preset.amountMinor)}") },
+                        colors = paynexChipColors(),
+                        border = paynexChipBorder(minor == preset.amountMinor)
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        OutlinedTextField(
+            value = posAmount,
+            onValueChange = { posAmount = it },
+            label = { Text("POS amount (INR)") },
+            prefix = { Text("₹ ", color = c.accentCyan, fontWeight = FontWeight.Bold) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = PaynexTokens.RadiusButton,
+            colors = paynexFieldColors(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        if (payload != null && minor != null) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                QrCodeCard(payload = payload)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "${state.settings.qrCardTitle} • ${OwnerCore.formatMinor(minor)} • ${active.payeeName}",
+                fontSize = 13.sp, color = c.textSecondary,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostSmallButton("Kiosk mode", { kiosk = true }, Modifier.weight(1f))
+                GhostSmallButton("Share QR", {
+                    val bmp = com.paynex.owner.ShareExport.qrCardBitmap(
+                        payload, state.settings.qrCardTitle, minor, active.payeeName, active.upiId,
+                        state.settings.qrCardFooter, state.settings.qrShowAmount
+                    )
+                    if (bmp == null || !com.paynex.owner.ShareExport.shareBitmap(context, bmp, "paynex-pos-qr.png", "Share QR"))
+                        vm.showInfo("Could not create QR image")
+                }, Modifier.weight(1f))
+                GhostSmallButton("Save QR", {
+                    val bmp = com.paynex.owner.ShareExport.qrCardBitmap(
+                        payload, state.settings.qrCardTitle, minor, active.payeeName, active.upiId,
+                        state.settings.qrCardFooter, state.settings.qrShowAmount
+                    )
+                    vm.showInfo(
+                        if (bmp != null && com.paynex.owner.ShareExport.saveBitmapToGallery(context, bmp, "paynex-pos-qr.png"))
+                            "QR saved to Pictures/PAYNEX" else "Could not save QR"
+                    )
+                }, Modifier.weight(1f))
+            }
+        } else {
+            Text("Enter an amount to generate the dynamic QR instantly.",
+                fontSize = 13.sp, color = c.textMuted)
+        }
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = c.glassBorder)
+        Spacer(Modifier.height(12.dp))
+        Eyebrow("Presets", c.textMuted)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = presetLabel,
+                onValueChange = { presetLabel = it },
+                label = { Text("Preset label") },
+                singleLine = true,
+                shape = PaynexTokens.RadiusButton,
+                colors = paynexFieldColors(),
+                modifier = Modifier.weight(1f)
+            )
+            GhostSmallButton("Save preset", {
+                if (minor == null) vm.reportError("Enter a POS amount first")
+                else {
+                    val preset = com.paynex.owner.PosPreset(
+                        UUID.randomUUID().toString(),
+                        presetLabel.ifBlank { "Preset" }, minor, ""
+                    )
+                    vm.updateSettings { it.copy(presets = it.presets + preset) }
+                    presetLabel = ""
+                    vm.showInfo("Preset saved")
+                }
+            })
+        }
+        state.settings.presets.forEach { preset ->
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("${preset.label} • ${OwnerCore.formatMinor(preset.amountMinor)}",
+                    style = MaterialTheme.typography.bodyMedium, color = c.textPrimary,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    vm.updateSettings { it.copy(presets = it.presets.filter { p -> p.id != preset.id }) }
+                }) { Text("Delete", color = c.error) }
+            }
+        }
+    }
+
+    if (kiosk && payload != null && minor != null) {
+        KioskDialog(
+            payload = payload,
+            amountMinor = minor,
+            payeeName = active.payeeName,
+            upiId = active.upiId,
+            title = state.settings.qrCardTitle,
+            onClose = { kiosk = false }
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun KioskDialog(
+    payload: String,
+    amountMinor: Long,
+    payeeName: String,
+    upiId: String,
+    title: String,
+    onClose: () -> Unit
+) {
+    val c = LocalPaynexColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Fullscreen + max brightness + keep-screen-on while kiosk is open;
+    // everything is restored on close/dispose.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val activity = generateSequence(context) {
+            (it as? android.content.ContextWrapper)?.baseContext
+        }.filterIsInstance<android.app.Activity>().firstOrNull()
+        val window = activity?.window
+        val oldBrightness = window?.attributes?.screenBrightness ?: -1f
+        if (window != null) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.attributes = window.attributes.apply { screenBrightness = 1.0f }
+            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                .hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (window != null) {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                window.attributes = window.attributes.apply { screenBrightness = oldBrightness }
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(c.bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Text("PAYNEX ONE", style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.height(6.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, color = c.accentCyan)
+                Spacer(Modifier.height(20.dp))
+                QrCodeCard(payload = payload)
+                Spacer(Modifier.height(20.dp))
+                Text(OwnerCore.formatMinor(amountMinor),
+                    style = MaterialTheme.typography.displaySmall, color = c.confirmed,
+                    fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.height(6.dp))
+                Text("$payeeName • $upiId", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                Spacer(Modifier.height(28.dp))
+                GhostSmallButton("Exit kiosk", onClose)
+            }
+        }
+    }
 }

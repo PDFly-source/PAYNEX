@@ -23,7 +23,10 @@ data class OwnerProfileUi(
     val ownerEmail: String = "",
     val upiId: String = OwnerCore.DEFAULT_UPI_ID,
     val payeeName: String = OwnerCore.DEFAULT_PAYEE_NAME,
-    val collectionEnabled: Boolean = false
+    val collectionEnabled: Boolean = false,
+    val dailyCapMinor: Long = 0L,
+    val monthlyCapMinor: Long = 0L,
+    val maxOrderMinor: Long = 0L
 )
 
 data class OrderUi(
@@ -39,8 +42,32 @@ data class OrderUi(
     val observedAt: String,
     val confirmedAt: String,
     val rejectionReason: String,
-    val customerName: String = ""
-)
+    val customerName: String = "",
+    val baseAmountMinor: Long = 0L,
+    val offsetPaise: Int = 0,
+    val screenshotUrl: String = "",
+    val duplicateFlag: Boolean = false,
+    val mismatchFlag: Boolean = false,
+    val claimedAmountMinor: Long = 0L,
+    val disputeNote: String = "",
+    val archived: Boolean = false,
+    val appSource: String = "",
+    val mode: String = "live",
+    val autoConfirmed: Boolean = false,
+    val customerRef: String = ""
+) {
+    /** Observed review is ONLY for mismatch / duplicate / ambiguous. */
+    val needsReview: Boolean
+        get() = status == "observed_paid" && (duplicateFlag || mismatchFlag)
+    val statusLabel: String
+        get() = when {
+            autoConfirmed && status == "confirmed" -> "Auto-confirmed • Notification matched"
+            status == "confirmed" -> "Confirmed by owner"
+            needsReview -> "Observed — review needed"
+            status == "observed_paid" -> "Observed paid"
+            else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
+}
 
 data class TimeseriesPoint(val day: String, val totalMinor: Long, val count: Int)
 
@@ -55,7 +82,10 @@ data class DashboardUi(
     val observedReviewCount: Int = 0,
     val computedAt: String = "",
     val recentOrders: List<OrderUi> = emptyList(),
-    val chartPoints: List<TimeseriesPoint> = emptyList()
+    val chartPoints: List<TimeseriesPoint> = emptyList(),
+    val expiredCount: Int = 0,
+    val rejectedCount: Int = 0,
+    val autoConfirmedTodayCount: Int = 0
 )
 
 data class LedgerEntryUi(
@@ -65,7 +95,12 @@ data class LedgerEntryUi(
     val direction: String,
     val attestedBy: String,
     val note: String,
-    val createdAt: String
+    val createdAt: String,
+    val kind: String = "collection",
+    val tags: List<String> = emptyList(),
+    val appSource: String = "",
+    val bankMatched: Boolean = false,
+    val autoConfirmed: Boolean = false
 )
 
 data class PaymentLinkUi(
@@ -75,7 +110,45 @@ data class PaymentLinkUi(
     val label: String,
     val enabled: Boolean,
     val uses: Int,
-    val maxUses: Int
+    val maxUses: Int,
+    val url: String = "",
+    val note: String = "",
+    val expiresAt: String = "",
+    val createdAt: String = ""
+)
+
+data class UnmatchedUi(
+    val id: String,
+    val amountMinor: Long,
+    val utrMasked: String,
+    val appLabel: String,
+    val observedAt: String,
+    val local: Boolean = false
+)
+
+data class DeviceUi(val id: String, val label: String, val lastSeenAt: String, val current: Boolean)
+
+data class WebhookLogUi(
+    val id: String, val event: String, val status: String,
+    val attempts: Int, val createdAt: String, val detail: String
+)
+
+data class Stage15UiState(
+    val unmatched: List<UnmatchedUi> = emptyList(),
+    val customers: List<CustomerLocal> = emptyList(),
+    val devices: List<DeviceUi> = emptyList(),
+    val devicesLoaded: Boolean = false,
+    val webhookLogs: List<WebhookLogUi> = emptyList(),
+    val webhookLogsLoaded: Boolean = false,
+    val healthText: String = "",
+    val healthLatencyMs: Long = -1L,
+    val playgroundResult: String = "",
+    val idempotencyResult: String = "",
+    val queueCount: Int = 0,
+    val diagnostics: List<String> = emptyList(),
+    val verifyUtrResult: String = "",
+    val simulatorResult: String = "",
+    val localProofServerStatus: String = ""
 )
 
 data class GatewayAppUi(
@@ -150,7 +223,9 @@ data class OwnerUiState(
     val ledgerEntries: List<LedgerEntryUi> = emptyList(),
     val ledgerNetMinor: Long = 0L,
     val paymentLinks: List<PaymentLinkUi> = emptyList(),
-    val gateway: GatewayUiState = GatewayUiState()
+    val gateway: GatewayUiState = GatewayUiState(),
+    val settings: OwnerSettings = OwnerSettings(),
+    val stage15: Stage15UiState = Stage15UiState()
 )
 
 class OwnerViewModel(application: Application) : AndroidViewModel(application) {
@@ -162,9 +237,15 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     private val _ui = MutableStateFlow(
         OwnerUiState(
             darkTheme = prefs.getBoolean("dark_theme", true),
-            baseUrl = OwnerCore.DEFAULT_STAGING_BASE
+            baseUrl = OwnerCore.DEFAULT_STAGING_BASE,
+            settings = LocalSettingsStore.load(application),
+            stage15 = Stage15UiState(
+                queueCount = LocalProofQueue.readAll(application).size,
+                diagnostics = DiagnosticsLog.read(application)
+            )
         )
     )
+    private var knownAutoConfirmedIds: Set<String>? = null
     val ui: StateFlow<OwnerUiState> = _ui.asStateFlow()
 
     init {
@@ -273,6 +354,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
         val refresh = res.cleanString("refresh_token", "")
         require(accessToken.isNotBlank() && refresh.isNotBlank()) { "Server sign-in response missing tokens (keys: ${res.keys().asSequence().joinToString()})" }
         if (refresh.isNotBlank()) sessionStore.saveRefreshToken(refresh)
+        if (accessToken.isNotBlank()) LocalProof.saveAccessToken(getApplication<Application>(), accessToken)
         _ui.update {
             it.copy(
                 ownerEmail = res.cleanString("owner_email", ""),
@@ -306,7 +388,10 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             ownerEmail = prof.cleanString("owner_email", _ui.value.ownerEmail),
             upiId = if (!configured && serverUpi.isBlank()) OwnerCore.DEFAULT_UPI_ID else serverUpi,
             payeeName = if (!configured && serverPayee.isBlank()) OwnerCore.DEFAULT_PAYEE_NAME else serverPayee,
-            collectionEnabled = prof.optBoolean("collection_enabled", false)
+            collectionEnabled = prof.optBoolean("collection_enabled", false),
+            dailyCapMinor = prof.optLong("daily_cap_minor"),
+            monthlyCapMinor = prof.optLong("monthly_cap_minor"),
+            maxOrderMinor = prof.optLong("max_order_minor")
         )
         val nextRoute = if (profileUi.collectionEnabled) AppRoute.Main else AppRoute.FirstRunSetup
         _ui.update { it.copy(profile = profileUi, route = nextRoute, loading = false) }
@@ -363,13 +448,20 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             }
             val ledgerList = ledgerRes?.optJSONArray("entries")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
-                    add(LedgerEntryUi(o.cleanString("id"), o.cleanString("order_id"), o.optLong("amount_minor"),
-                        o.cleanString("direction", "credit"), o.cleanString("attested_by"), o.cleanString("note", ""), o.cleanString("created_at"))) } }
+                    add(parseLedgerEntry(o)) } }
             }
             val linksList = linksRes?.optJSONArray("payment_links")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
+                    val rawUrl = o.cleanString("url")
                     add(PaymentLinkUi(o.cleanString("id"), o.cleanString("token"), o.optLong("amount_minor"),
-                        o.cleanString("label", ""), o.optInt("enabled", 0) == 1, o.optInt("uses", 0), o.optInt("max_uses", 1))) } }
+                        o.cleanString("label", ""), o.optInt("enabled", 0) == 1 || o.optBoolean("enabled", false),
+                        o.optInt("uses", 0), o.optInt("max_uses", 1),
+                        url = if (rawUrl.startsWith("http")) rawUrl
+                            else if (rawUrl.isNotBlank()) _ui.value.baseUrl.trimEnd('/') + rawUrl
+                            else if (o.cleanString("token").isNotBlank()) _ui.value.baseUrl.trimEnd('/') + "/pay/" + o.cleanString("token")
+                            else "",
+                        note = o.cleanString("note"), expiresAt = o.cleanString("expires_at"),
+                        createdAt = o.cleanString("created_at"))) } }
             }
             _ui.update { cur ->
                 cur.copy(
@@ -385,7 +477,10 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                         observedReviewCount = stats.optInt("observed_review_count"),
                         computedAt = stats.cleanString("computed_at"),
                         recentOrders = recentList ?: cur.dashboard.recentOrders,
-                        chartPoints = ptsList ?: cur.dashboard.chartPoints
+                        chartPoints = ptsList ?: cur.dashboard.chartPoints,
+                        expiredCount = stats.optInt("expired_count"),
+                        rejectedCount = stats.optInt("rejected_count"),
+                        autoConfirmedTodayCount = stats.optInt("auto_confirmed_today_count")
                     ) else cur.dashboard.copy(chartPoints = ptsList ?: cur.dashboard.chartPoints),
                     orders = ordersList ?: cur.orders,
                     ledgerEntries = ledgerList ?: cur.ledgerEntries,
@@ -394,7 +489,123 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = if (failed.isEmpty()) null else "Could not refresh: ${failed.joinToString()}. Showing last known values."
                 )
             }
+            onDataRefreshed()
+            loadStage15Extras()
         }
+    }
+
+    /** Widget + auto-confirm side effects (voice / receipt / Telegram). */
+    private suspend fun onDataRefreshed() {
+        val state = _ui.value
+        LocalProof.recordTodayCollection(getApplication<Application>(), state.dashboard.confirmedTodayMinor)
+        val autoOrders = (state.orders + state.dashboard.recentOrders)
+            .filter { it.autoConfirmed && it.status == "confirmed" }
+            .distinctBy { it.id }
+        val known = knownAutoConfirmedIds
+        knownAutoConfirmedIds = autoOrders.map { it.id }.toSet()
+        if (known == null) return // first load seeds only; no replay announcements
+        val fresh = autoOrders.filter { it.id !in known }
+        for (order in fresh) {
+            DiagnosticsLog.log(getApplication<Application>(), "Auto-confirmed • Notification matched ${OwnerCore.formatMinor(order.payableAmountMinor)} ${order.reference}")
+            if (state.settings.ttsEnabled) {
+                VoiceTts.announceAutoConfirmed(getApplication<Application>(), order.payableAmountMinor, state.settings)
+            }
+            if (state.settings.autoReceiptEnabled) {
+                ShareExport.saveReceiptToGallery(
+                    getApplication<Application>(), order, state.settings,
+                    state.profile.payeeName, state.profile.upiId
+                )
+            }
+            if (state.settings.telegramNotifyEnabled) {
+                runCatching {
+                    withValidToken {
+                        PaynexApi.postTelegramNotify(state.baseUrl, it, org.json.JSONObject()
+                            .put("chat_id", state.settings.telegramChatId)
+                            .put("event", "auto_confirmed")
+                            .put("order_id", order.id)
+                            .put("amount_minor", order.payableAmountMinor)
+                            .put("message", "Auto-confirmed • Notification matched ${OwnerCore.formatMinor(order.payableAmountMinor)} (${order.reference})"))
+                    }
+                }
+            }
+        }
+        if (fresh.isNotEmpty()) {
+            _ui.update { it.copy(infoMessage = "Auto-confirmed • Notification matched ${OwnerCore.formatMinor(fresh.first().payableAmountMinor)}") }
+        }
+        refreshLocalStage15Counts()
+    }
+
+    fun refreshLocalStage15Counts() {
+        _ui.update {
+            it.copy(stage15 = it.stage15.copy(
+                queueCount = LocalProofQueue.readAll(getApplication<Application>()).size,
+                diagnostics = DiagnosticsLog.read(getApplication<Application>())
+            ))
+        }
+    }
+
+    /** Unmatched + customers from server when available; local fallbacks otherwise. */
+    private suspend fun loadStage15Extras() {
+        val localUnmatched = LocalProofQueue.readUnmatched(getApplication<Application>()).map { o ->
+            UnmatchedUi(
+                id = o.cleanString("id"),
+                amountMinor = o.optLong("amount_minor"),
+                utrMasked = Stage15Core.maskUtr(o.cleanString("utr")),
+                appLabel = o.cleanString("app_label").ifBlank { appLabelForPackage(o.cleanString("app_package")) },
+                observedAt = o.cleanString("observed_at"),
+                local = true
+            )
+        }
+        val serverUnmatched = try {
+            val res = withValidToken { PaynexApi.getUnmatched(_ui.value.baseUrl, it) }
+            val arr = res.optJSONArray("unmatched") ?: res.optJSONArray("items")
+            arr?.let { a -> buildList { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
+                add(UnmatchedUi(o.cleanString("id"), o.optLong("amount_minor"),
+                    o.cleanString("utr_masked").ifBlank { Stage15Core.maskUtr(o.cleanString("utr")) },
+                    o.cleanString("app_label").ifBlank { appLabelForPackage(o.cleanString("source_package").ifBlank { o.cleanString("app_package") }) },
+                    o.cleanString("observed_at"))) } } }
+        } catch (_: Exception) { null }
+        val serverCustomers = try {
+            val res = withValidToken { PaynexApi.getCustomers(_ui.value.baseUrl, it) }
+            val arr = res.optJSONArray("customers") ?: res.optJSONArray("items")
+            arr?.let { a -> buildList { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
+                // Flags endpoint keys on customer_ref, never the row id.
+                val key = o.cleanString("customer_ref").ifBlank { o.cleanString("name") }
+                    .ifBlank { o.cleanString("id") }
+                val flags = _ui.value.settings.customerFlags[key]
+                add(CustomerLocal(key,
+                    o.cleanString("display_name").ifBlank { o.cleanString("name") }.ifBlank { key },
+                    o.optBoolean("is_vip", o.optBoolean("vip", flags?.first ?: false)),
+                    o.optBoolean("is_blocked", o.optBoolean("blocked", flags?.second ?: false)),
+                    o.optInt("order_count"),
+                    if (o.has("confirmed_minor")) o.optLong("confirmed_minor") else o.optLong("total_minor"),
+                    o.cleanString("last_order_at").ifBlank { o.cleanString("last_at") })) } } }
+        } catch (_: Exception) { null }
+        _ui.update { cur ->
+            cur.copy(stage15 = cur.stage15.copy(
+                unmatched = (serverUnmatched ?: emptyList()) + localUnmatched,
+                customers = serverCustomers ?: deriveCustomers(cur)
+            ))
+        }
+    }
+
+    private fun deriveCustomers(state: OwnerUiState): List<CustomerLocal> {
+        val grouped = (state.orders + state.dashboard.recentOrders)
+            .filter { it.customerName.isNotBlank() || it.customerRef.isNotBlank() }
+            .distinctBy { it.id }
+            .groupBy { it.customerRef.ifBlank { it.customerName } }
+        return grouped.map { (key, orders) ->
+            val flags = state.settings.customerFlags[key]
+            CustomerLocal(
+                key = key,
+                name = orders.first().customerName.ifBlank { key },
+                vip = flags?.first ?: false,
+                blocked = flags?.second ?: false,
+                orderCount = orders.size,
+                totalMinor = orders.filter { it.status == "confirmed" }.sumOf { it.payableAmountMinor },
+                lastAt = orders.maxOfOrNull { it.createdAt } ?: ""
+            )
+        }.sortedByDescending { it.totalMinor }
     }
 
     fun setOrderFilter(filter: String) {
@@ -413,7 +624,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             _ui.update { it.copy(loading = true, errorMessage = null, infoMessage = null) }
             try {
                 val res = withValidToken {
-                    PaynexApi.createOrder(_ui.value.baseUrl, it, idempotencyKey, minor, note, expiryMinutes)
+                    PaynexApi.createOrder(_ui.value.baseUrl, it, idempotencyKey, minor, note, expiryMinutes, if (_ui.value.settings.sandboxMode) "test" else "live")
                 }
                 val order = parseOrder(res.getJSONObject("order"))
                 _ui.update { it.copy(loading = false, activeCollectOrder = order, activeCollectLinkUrl = null) }
@@ -507,19 +718,595 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 // Best effort server revocation; always clear local Keystore tokens
             }
             sessionStore.clear()
+            LocalProof.clearAccessToken(getApplication<Application>())
             accessToken = ""
+            knownAutoConfirmedIds = null
             _ui.update {
                 OwnerUiState(
                     route = AppRoute.Login,
                     darkTheme = it.darkTheme,
                     baseUrl = it.baseUrl,
-                    googleClientId = it.googleClientId
+                    googleClientId = it.googleClientId,
+                    settings = it.settings
                 )
             }
         }
     }
 
     // ---- Gateway ----
+
+    // ================= Stage 1.5 actions =================
+
+    fun updateSettings(transform: (OwnerSettings) -> OwnerSettings) {
+        val next = transform(_ui.value.settings)
+        LocalSettingsStore.save(getApplication<Application>(), next)
+        _ui.update { it.copy(settings = next) }
+        PaynexWidgetProvider.refresh(getApplication<Application>())
+    }
+
+    fun showInfo(message: String) = _ui.update { it.copy(infoMessage = message) }
+
+    /**
+     * Server-first with honest on-device fallback: if the endpoint is not
+     * deployed yet (404) or unreachable, the local change is kept and the
+     * owner is told it is device-only for now. Never a fake server success.
+     */
+    private fun serverOrLocal(
+        label: String,
+        local: () -> Unit,
+        server: suspend (String) -> Unit
+    ) {
+        local()
+        viewModelScope.launch {
+            try {
+                withValidToken { server(it) }
+                _ui.update { it.copy(infoMessage = "$label saved") }
+            } catch (e: Exception) {
+                val msg = if (e is PaynexHttpException && e.statusCode == 404)
+                    "$label saved on this device (server endpoint not deployed yet)"
+                else "$label saved on this device; server sync failed: ${e.message ?: "network"}"
+                _ui.update { it.copy(infoMessage = msg) }
+                DiagnosticsLog.log(getApplication<Application>(), "$label local-only: ${e.message}")
+            }
+        }
+    }
+
+    fun setCollectionPaused(paused: Boolean) {
+        serverOrLocal(if (paused) "Collection paused" else "Collection resumed",
+            local = { updateSettings { it.copy(collectionPaused = paused) } }
+        ) { token -> PaynexApi.postCollectionPause(_ui.value.baseUrl, token, paused) }
+    }
+
+    fun setSandboxMode(enabled: Boolean) {
+        serverOrLocal(if (enabled) "Sandbox/test mode ON" else "Live mode ON",
+            local = { updateSettings { it.copy(sandboxMode = enabled) } }
+        ) { token -> PaynexApi.postSandbox(_ui.value.baseUrl, token, enabled) }
+    }
+
+    fun setAutoConfirm(enabled: Boolean) {
+        serverOrLocal(if (enabled) "Auto-confirm ON" else "Auto-confirm OFF (manual review)",
+            local = { updateSettings { it.copy(autoConfirmEnabled = enabled) } }
+        ) { token ->
+            PaynexApi.patchProfileExtras(_ui.value.baseUrl, token,
+                org.json.JSONObject().put("auto_confirm", enabled))
+        }
+    }
+
+    fun verifyUtr(utr: String) {
+        val clean = utr.trim()
+        if (clean.length < 6) {
+            _ui.update { it.copy(stage15 = it.stage15.copy(verifyUtrResult = "Enter a valid UTR (at least 6 characters)")) }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true) }
+            try {
+                val res = withValidToken { PaynexApi.postVerifyUtr(_ui.value.baseUrl, it, clean) }
+                val status = res.cleanString("status").ifBlank { res.cleanString("result") }
+                val ref = res.cleanString("reference").ifBlank { res.cleanString("order_reference") }
+                val text = buildString {
+                    append(if (res.optBoolean("found", status.isNotBlank())) "UTR found" else "UTR not found")
+                    if (status.isNotBlank()) append(" • $status")
+                    if (ref.isNotBlank()) append(" • $ref")
+                    if (res.optBoolean("duplicate", false)) append(" • DUPLICATE")
+                    append(" • Bank verified: No")
+                }
+                _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(verifyUtrResult = text)) }
+            } catch (e: Exception) {
+                // Local fallback: search loaded orders by masked UTR / reference.
+                val local = (_ui.value.orders + _ui.value.dashboard.recentOrders)
+                    .firstOrNull { it.utrMasked.endsWith(clean.takeLast(4)) || it.reference == clean }
+                val text = if (local != null)
+                    "Found on device: ${local.reference} • ${local.statusLabel} • ${OwnerCore.formatMinor(local.payableAmountMinor)} (server verify unavailable: ${e.message})"
+                else "Not found in loaded orders. Server verify unavailable: ${e.message}"
+                _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(verifyUtrResult = text)) }
+            }
+        }
+    }
+
+    /** Manual fallback confirm (happy path is auto-confirm). One tap = owner attestation. */
+    fun quickConfirmOrder(orderId: String) = confirmSelectedOrder(orderId, true, "")
+
+    fun quickRejectOrder(orderId: String) = rejectSelectedOrder(orderId, "Rejected by owner")
+
+    fun extendOrder(orderId: String, minutes: Int = 10) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                withValidToken { PaynexApi.postExtendOrder(_ui.value.baseUrl, it, orderId, minutes) }
+                _ui.update { it.copy(loading = false, infoMessage = "Grace +$minutes min added") }
+                refreshAllData()
+            } catch (e: Exception) {
+                _ui.update { it.copy(loading = false, errorMessage = "Could not extend: ${e.message}") }
+            }
+        }
+    }
+
+    fun saveDisputeNote(orderId: String, note: String) {
+        serverOrLocal("Dispute note",
+            local = {
+                updateSettings { it.copy(disputeNotes = it.disputeNotes + (orderId to note.trim())) }
+                _ui.update { cur -> cur.copy(
+                    orders = cur.orders.map { if (it.id == orderId) it.copy(disputeNote = note.trim()) else it },
+                    selectedOrder = cur.selectedOrder?.let { if (it.id == orderId) it.copy(disputeNote = note.trim()) else it }
+                ) }
+            }
+        ) { token -> PaynexApi.postDisputeNote(_ui.value.baseUrl, token, orderId, note) }
+    }
+
+    fun archiveOrder(orderId: String, archived: Boolean = true) {
+        serverOrLocal(if (archived) "Order archived" else "Order unarchived",
+            local = {
+                updateSettings {
+                    it.copy(archivedOrderIds = if (archived) it.archivedOrderIds + orderId
+                        else it.archivedOrderIds - orderId)
+                }
+                _ui.update { cur -> cur.copy(
+                    orders = cur.orders.map { if (it.id == orderId) it.copy(archived = archived) else it },
+                    selectedOrder = null
+                ) }
+            }
+        ) { token -> PaynexApi.postArchiveOrder(_ui.value.baseUrl, token, orderId, archived) }
+    }
+
+    fun archiveAllExpired() {
+        val expired = _ui.value.orders.filter { it.status == "expired" && !it.archived }
+        if (expired.isEmpty()) { showInfo("No expired orders to archive"); return }
+        updateSettings { it.copy(archivedOrderIds = it.archivedOrderIds + expired.map { o -> o.id }) }
+        _ui.update { cur -> cur.copy(orders = cur.orders.map {
+            if (it.status == "expired") it.copy(archived = true) else it }) }
+        viewModelScope.launch {
+            var synced = 0
+            for (order in expired) {
+                runCatching { withValidToken { PaynexApi.postArchiveOrder(_ui.value.baseUrl, it, order.id, true) } }
+                    .onSuccess { synced++ }
+            }
+            showInfo("Archived ${expired.size} expired orders ($synced synced to server)")
+        }
+    }
+
+    fun acceptOrderFlag(orderId: String, flag: String) {
+        serverOrLocal("Flag accepted",
+            local = {
+                updateSettings { it.copy(acceptedFlags = it.acceptedFlags + "$orderId:$flag") }
+                _ui.update { cur -> cur.copy(
+                    orders = cur.orders.map {
+                        if (it.id == orderId) it.copy(
+                            duplicateFlag = if (flag == "duplicate") false else it.duplicateFlag,
+                            mismatchFlag = if (flag == "mismatch") false else it.mismatchFlag
+                        ) else it
+                    },
+                    selectedOrder = cur.selectedOrder?.let {
+                        if (it.id == orderId) it.copy(
+                            duplicateFlag = if (flag == "duplicate") false else it.duplicateFlag,
+                            mismatchFlag = if (flag == "mismatch") false else it.mismatchFlag
+                        ) else it
+                    }
+                ) }
+            }
+        ) { token -> PaynexApi.postAcceptFlag(_ui.value.baseUrl, token, orderId, flag) }
+    }
+
+    fun matchUnmatched(unmatchedId: String, orderId: String, local: Boolean) {
+        if (local) {
+            LocalProofQueue.removeUnmatched(getApplication<Application>(), unmatchedId)
+            _ui.update { it.copy(stage15 = it.stage15.copy(
+                unmatched = it.stage15.unmatched.filter { u -> u.id != unmatchedId })) }
+        }
+        viewModelScope.launch {
+            try {
+                withValidToken { PaynexApi.postUnmatchedMatch(_ui.value.baseUrl, it, unmatchedId, orderId) }
+                showInfo("Unmatched payment matched to order")
+                refreshAllData()
+            } catch (e: Exception) {
+                _ui.update { it.copy(errorMessage = "Match failed: ${e.message}. Confirm the order manually as fallback.") }
+            }
+        }
+    }
+
+    fun dismissUnmatched(unmatchedId: String, local: Boolean) {
+        if (local) LocalProofQueue.removeUnmatched(getApplication<Application>(), unmatchedId)
+        _ui.update { it.copy(stage15 = it.stage15.copy(
+            unmatched = it.stage15.unmatched.filter { u -> u.id != unmatchedId })) }
+        if (!local) viewModelScope.launch {
+            runCatching { withValidToken { PaynexApi.postUnmatchedDismiss(_ui.value.baseUrl, it, unmatchedId) } }
+                .onFailure { _ui.update { cur -> cur.copy(infoMessage = "Dismissed on device; server: ${it.message}") } }
+        }
+    }
+
+    fun setCustomerFlag(key: String, vip: Boolean?, blocked: Boolean?) {
+        serverOrLocal("Customer updated",
+            local = {
+                updateSettings { settings ->
+                    val current = settings.customerFlags[key] ?: (false to false)
+                    settings.copy(customerFlags = settings.customerFlags + (key to
+                        ((vip ?: current.first) to (blocked ?: current.second))))
+                }
+                _ui.update { cur -> cur.copy(stage15 = cur.stage15.copy(
+                    customers = cur.stage15.customers.map {
+                        if (it.key == key) it.copy(vip = vip ?: it.vip, blocked = blocked ?: it.blocked) else it
+                    })) }
+            }
+        ) { token -> PaynexApi.postCustomerFlag(_ui.value.baseUrl, token, key, vip, blocked) }
+    }
+
+    /** Owner-entered refund/expense. Stored locally + posted when endpoint exists. */
+    fun addManualLedgerEntry(kind: String, amountInput: String, note: String, tagsInput: String) {
+        val minor = OwnerCore.parseAmountToMinor(amountInput)
+        if (minor == null) { _ui.update { it.copy(errorMessage = "Enter a valid amount") }; return }
+        val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        val entry = LedgerEntryUi(
+            id = "local-" + UUID.randomUUID().toString(),
+            orderId = "",
+            amountMinor = minor,
+            direction = "debit",
+            attestedBy = "owner",
+            note = note.ifBlank { kind.replaceFirstChar { c -> c.uppercase() } },
+            createdAt = java.time.Instant.now().toString(),
+            kind = kind,
+            tags = tags,
+            bankMatched = false
+        )
+        val arr = try { org.json.JSONArray(_ui.value.settings.localLedgerJson) } catch (_: Exception) { org.json.JSONArray() }
+        arr.put(org.json.JSONObject()
+            .put("id", entry.id).put("kind", kind).put("amount_minor", minor)
+            .put("note", entry.note).put("tags", org.json.JSONArray(tags))
+            .put("created_at", entry.createdAt))
+        updateSettings { it.copy(localLedgerJson = arr.toString()) }
+        _ui.update { it.copy(ledgerEntries = listOf(entry) + it.ledgerEntries) }
+        viewModelScope.launch {
+            try {
+                withValidToken { PaynexApi.postLedgerEntry(_ui.value.baseUrl, it, org.json.JSONObject()
+                    .put("kind", kind).put("amount_minor", minor).put("direction", "debit")
+                    .put("note", entry.note).put("tags", org.json.JSONArray(tags))) }
+                showInfo("${kind.replaceFirstChar { c -> c.uppercase() }} entry saved")
+            } catch (e: Exception) {
+                showInfo("${kind.replaceFirstChar { c -> c.uppercase() }} saved on device (server: ${e.message})")
+            }
+        }
+    }
+
+    fun localLedgerEntries(): List<LedgerEntryUi> {
+        val settings = _ui.value.settings
+        return try {
+            val arr = org.json.JSONArray(settings.localLedgerJson)
+            buildList { for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
+                val id = o.cleanString("id")
+                add(LedgerEntryUi(id, "", o.optLong("amount_minor"), "debit", "owner",
+                    o.cleanString("note"), o.cleanString("created_at"),
+                    kind = o.cleanString("kind", "expense"),
+                    tags = settings.entryTags[id] ?: (o.optJSONArray("tags")?.let { t ->
+                        buildList { for (j in 0 until t.length()) {
+                            val v = OwnerCore.cleanNullableString(t.optString(j, ""))
+                            if (v.isNotBlank()) add(v)
+                        } }
+                    } ?: emptyList()),
+                    bankMatched = id in settings.entryBankMatched))
+            } }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun toggleBankMatched(entryId: String, matched: Boolean) {
+        serverOrLocal(if (matched) "Bank match ticked" else "Bank match removed",
+            local = {
+                updateSettings {
+                    it.copy(entryBankMatched = if (matched) it.entryBankMatched + entryId
+                        else it.entryBankMatched - entryId)
+                }
+                _ui.update { cur -> cur.copy(ledgerEntries = cur.ledgerEntries.map {
+                    if (it.id == entryId) it.copy(bankMatched = matched) else it }) }
+            }
+        ) { token -> PaynexApi.patchLedgerEntry(_ui.value.baseUrl, token, entryId,
+            org.json.JSONObject().put("bank_matched", matched)) }
+    }
+
+    fun setEntryTags(entryId: String, tagsInput: String) {
+        val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        serverOrLocal("Tags saved",
+            local = {
+                updateSettings { it.copy(entryTags = it.entryTags + (entryId to tags)) }
+                _ui.update { cur -> cur.copy(ledgerEntries = cur.ledgerEntries.map {
+                    if (it.id == entryId) it.copy(tags = tags) else it }) }
+            }
+        ) { token -> PaynexApi.patchLedgerEntry(_ui.value.baseUrl, token, entryId,
+            org.json.JSONObject().put("tags", org.json.JSONArray(tags))) }
+    }
+
+    fun deleteLink(linkId: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                withValidToken { PaynexApi.deletePaymentLink(_ui.value.baseUrl, it, linkId) }
+                _ui.update { it.copy(loading = false, infoMessage = "Payment link deleted") }
+                refreshAllData()
+            } catch (e: Exception) {
+                // Fallback: disable on server + hide locally. Honest message.
+                runCatching { withValidToken { PaynexApi.disablePaymentLink(_ui.value.baseUrl, it, linkId) } }
+                updateSettings { it.copy(hiddenLinkIds = it.hiddenLinkIds + linkId) }
+                _ui.update { it.copy(loading = false,
+                    paymentLinks = it.paymentLinks.filter { l -> l.id != linkId },
+                    infoMessage = "Link disabled & hidden on device (delete endpoint: ${e.message})") }
+            }
+        }
+    }
+
+    fun upgradeLink(linkId: String, extendMinutes: Int?, maxUses: Int?) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                val body = org.json.JSONObject()
+                if (extendMinutes != null) body.put("extend_minutes", extendMinutes)
+                if (maxUses != null) body.put("max_uses", maxUses)
+                withValidToken { PaynexApi.patchPaymentLink(_ui.value.baseUrl, it, linkId, body) }
+                _ui.update { it.copy(loading = false, infoMessage = "Payment link upgraded") }
+                refreshAllData()
+            } catch (e: Exception) {
+                _ui.update { it.copy(loading = false, errorMessage = "Link upgrade failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun loadDevices() {
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getDevices(_ui.value.baseUrl, it) }
+                val arr = res.optJSONArray("devices") ?: res.optJSONArray("items")
+                val devices = arr?.let { a -> buildList { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
+                    add(DeviceUi(o.cleanString("id"),
+                        o.cleanString("label").ifBlank { o.cleanString("device") }.ifBlank { "Device" },
+                        o.cleanString("last_seen_at").ifBlank { o.cleanString("last_seen") },
+                        o.optBoolean("current", false))) } } } ?: emptyList()
+                _ui.update { it.copy(stage15 = it.stage15.copy(devices = devices, devicesLoaded = true)) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(stage15 = it.stage15.copy(devicesLoaded = true),
+                    infoMessage = "Device list unavailable: ${e.message}") }
+            }
+        }
+    }
+
+    fun revokeDevice(deviceId: String) {
+        viewModelScope.launch {
+            try {
+                withValidToken { PaynexApi.deleteDevice(_ui.value.baseUrl, it, deviceId) }
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    devices = it.stage15.devices.filter { d -> d.id != deviceId }),
+                    infoMessage = "Device session revoked") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(errorMessage = "Revoke failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun loadWebhookLogs() {
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getWebhookLogs(_ui.value.baseUrl, it) }
+                val arr = res.optJSONArray("logs") ?: res.optJSONArray("webhook_logs") ?: res.optJSONArray("items")
+                val logs = arr?.let { a -> buildList { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
+                    add(WebhookLogUi(o.cleanString("delivery_id").ifBlank { o.cleanString("id") },
+                        o.cleanString("event").ifBlank { o.cleanString("event_type") },
+                        o.cleanString("status"),
+                        if (o.has("attempt")) o.optInt("attempt") else o.optInt("attempts"),
+                        o.cleanString("created_at"),
+                        o.cleanString("error").ifBlank { o.cleanString("detail") })) } } } ?: emptyList()
+                _ui.update { it.copy(stage15 = it.stage15.copy(webhookLogs = logs, webhookLogsLoaded = true)) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(stage15 = it.stage15.copy(webhookLogsLoaded = true),
+                    infoMessage = "Webhook logs unavailable: ${e.message}") }
+            }
+        }
+    }
+
+    fun retryWebhookLog(logId: String) {
+        viewModelScope.launch {
+            try {
+                withValidToken { PaynexApi.postWebhookLogRetry(_ui.value.baseUrl, it, logId) }
+                showInfo("Webhook retry queued")
+                loadWebhookLogs()
+            } catch (e: Exception) {
+                _ui.update { it.copy(errorMessage = "Retry failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun healthPing() {
+        viewModelScope.launch {
+            _ui.update { it.copy(stage15 = it.stage15.copy(healthText = "Pinging…")) }
+            try {
+                val (latency, res) = PaynexApi.pingHealth(_ui.value.baseUrl)
+                val status = res.cleanString("status").ifBlank { "ok" }
+                val version = res.cleanString("version")
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    healthLatencyMs = latency,
+                    healthText = "Healthy • $status • ${latency}ms" + if (version.isNotBlank()) " • v$version" else "")) }
+                DiagnosticsLog.log(getApplication<Application>(), "Health ping ${latency}ms $status")
+            } catch (e: Exception) {
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    healthLatencyMs = -1, healthText = "Unreachable: ${e.message}")) }
+            }
+            refreshLocalStage15Counts()
+        }
+    }
+
+    fun apiPlayground(method: String, path: String, bodyJson: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(stage15 = it.stage15.copy(playgroundResult = "Running…")) }
+            try {
+                val body = if (bodyJson.isBlank()) null else org.json.JSONObject(bodyJson)
+                val res = withValidToken { PaynexApi.ownerCall(_ui.value.baseUrl, it, method, path.trim(), body) }
+                _ui.update { it.copy(stage15 = it.stage15.copy(playgroundResult = res.toString(2).take(6000))) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(stage15 = it.stage15.copy(playgroundResult = "Error: ${e.message}")) }
+            }
+        }
+    }
+
+    fun loadIdempotency() {
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getIdempotencyKeys(_ui.value.baseUrl, it) }
+                _ui.update { it.copy(stage15 = it.stage15.copy(idempotencyResult = res.toString(2).take(6000))) }
+            } catch (e: Exception) {
+                val local = DiagnosticsLog.read(getApplication<Application>())
+                    .filter { it.contains("idempot", ignoreCase = true) }
+                _ui.update { it.copy(stage15 = it.stage15.copy(idempotencyResult =
+                    "Server inspector unavailable (${e.message}).\nLocal log lines:\n" +
+                        if (local.isEmpty()) "(none yet — create an order/link first)" else local.joinToString("\n"))) }
+            }
+        }
+    }
+
+    fun syncLocalProof() {
+        viewModelScope.launch {
+            val result = LocalProofSender.flush(getApplication<Application>(), _ui.value.baseUrl)
+            refreshLocalStage15Counts()
+            val msg = buildString {
+                append("LocalProof sync: ${result.sent} sent")
+                if (result.autoConfirmed > 0) append(", ${result.autoConfirmed} auto-confirmed")
+                if (result.review > 0) append(", ${result.review} to review")
+                append(", ${result.remaining} queued")
+                if (result.error != null) append(" • ${result.error}")
+            }
+            showInfo(msg)
+            if (result.sent > 0) refreshAllData()
+        }
+    }
+
+    /** Test simulator: parse sample text; test-mode evidence is queued marked test. */
+    fun runSimulator(appPackage: String, sampleText: String, enqueueTest: Boolean) {
+        val settings = _ui.value.settings
+        val parsed = Stage15Core.parseCreditNotification(appPackage, "Simulator", sampleText, settings.parserRules)
+        if (parsed == null) {
+            _ui.update { it.copy(stage15 = it.stage15.copy(simulatorResult =
+                "No credit parsed. OTP/debit/non-credit text is rejected by design.")) }
+            return
+        }
+        var note = "Parsed ${OwnerCore.formatMinor(parsed.amountMinor)} • UTR ${Stage15Core.maskUtr(parsed.utr)} • ${appLabelForPackage(appPackage)}"
+        if (enqueueTest) {
+            LocalProofQueue.enqueue(getApplication<Application>(), org.json.JSONObject()
+                .put("amount_minor", parsed.amountMinor).put("utr", parsed.utr)
+                .put("app_package", appPackage).put("app_label", appLabelForPackage(appPackage))
+                .put("observed_at", java.time.Instant.now().toString())
+                .put("source", "test_simulator").put("auto_confirm", settings.autoConfirmEnabled)
+                .put("test", true).put("bank_verified", false))
+            note += " • queued as TEST evidence (sync to send)"
+            refreshLocalStage15Counts()
+        }
+        DiagnosticsLog.log(getApplication<Application>(), "Simulator: $note")
+        _ui.update { it.copy(stage15 = it.stage15.copy(simulatorResult = note)) }
+    }
+
+    fun loadLocalProofServerStatus() {
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getLocalProofStatus(_ui.value.baseUrl, it) }
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    localProofServerStatus = res.toString(2).take(2000))) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    localProofServerStatus = "Server status unavailable: ${e.message}")) }
+            }
+        }
+    }
+
+    fun clearDiagnostics() {
+        DiagnosticsLog.clear(getApplication<Application>())
+        refreshLocalStage15Counts()
+    }
+
+    fun clearOfflineQueue() {
+        LocalProofQueue.clear(getApplication<Application>())
+        refreshLocalStage15Counts()
+        showInfo("Offline evidence queue cleared")
+    }
+
+    /** Encrypted backup payload (settings minus PIN hash; no tokens ever). */
+    fun buildBackupJson(): String {
+        val settingsJson = _ui.value.settings.toJson().apply { remove("pin_hash") }
+        return org.json.JSONObject()
+            .put("app", "PAYNEX ONE owner")
+            .put("exported_at", java.time.Instant.now().toString())
+            .put("settings", settingsJson)
+            .toString()
+    }
+
+    fun restoreBackupJson(plainJson: String): Boolean {
+        return try {
+            val obj = org.json.JSONObject(plainJson)
+            val settingsObj = obj.optJSONObject("settings") ?: return false
+            val restored = OwnerSettings.fromJson(settingsObj)
+            // Keep this device's PIN/lock as-is; backup never carries it.
+            val merged = restored.copy(
+                pinHash = _ui.value.settings.pinHash,
+                appLockEnabled = _ui.value.settings.appLockEnabled
+            )
+            LocalSettingsStore.save(getApplication<Application>(), merged)
+            _ui.update { it.copy(settings = merged, infoMessage = "Backup restored") }
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun makeUpiPrimary(profile: UpiProfileLocal) {
+        // Server identity change resets collection_enabled until re-confirmed
+        // (existing backend rule), so this goes through profile PATCH and the
+        // owner re-confirms on FirstRun setup if the server asks.
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                withValidToken { PaynexApi.patchOwnerProfile(_ui.value.baseUrl, it, profile.upiId, profile.payeeName, true) }
+                updateSettings { it.copy(activeUpiProfileId = profile.id) }
+                _ui.update { it.copy(loading = false, infoMessage = "Primary UPI updated: ${profile.upiId}") }
+                loadProfileAndRoute()
+            } catch (e: Exception) {
+                _ui.update { it.copy(loading = false, errorMessage = "Could not set primary UPI: ${e.message}") }
+            }
+        }
+    }
+
+    fun saveCheckoutBranding() {
+        val s = _ui.value.settings
+        serverOrLocal("Checkout branding",
+            local = { }
+        ) { token ->
+            PaynexApi.patchProfileExtras(_ui.value.baseUrl, token, org.json.JSONObject()
+                .put("checkout_brand_name", s.checkoutBrandName)
+                .put("checkout_brand_color", "#%06X".format(s.checkoutBrandColorArgb and 0xFFFFFF))
+                .put("checkout_message", s.checkoutMessage))
+        }
+    }
+
+    fun saveCapPaiseRules() {
+        val s = _ui.value.settings
+        serverOrLocal("Cap & paise rules",
+            local = { }
+        ) { token ->
+            PaynexApi.patchProfileExtras(_ui.value.baseUrl, token, org.json.JSONObject().apply {
+                if (s.dailyCapMinor > 0) put("daily_cap_minor", s.dailyCapMinor)
+                if (s.monthlyCapMinor > 0) put("monthly_cap_minor", s.monthlyCapMinor)
+                put("paise_mode", s.paiseMode)
+            })
+        }
+    }
 
     fun clearGatewayError() {
         _ui.update { it.copy(gateway = it.gateway.copy(error = null)) }
@@ -936,11 +1723,19 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun parseOrder(o: org.json.JSONObject): OrderUi {
         val payable = o.optLong("payable_amount_minor")
+        val id = o.cleanString("id")
+        val settings = _ui.value.settings
+        val status = o.cleanString("status", "pending")
+        val confirmSource = o.cleanString("confirmation_source")
+            .ifBlank { o.cleanString("confirm_source") }
+            .ifBlank { o.cleanString("confirmed_via") }
+            .ifBlank { o.cleanString("confirmed_by") }
+        val confirmLabel = o.cleanString("confirmation_label")
         return OrderUi(
-            id = o.cleanString("id"),
+            id = id,
             reference = o.cleanString("reference").ifBlank { o.cleanString("order_number") },
             payableAmountMinor = if (payable != 0L) payable else o.optLong("amount_minor"),
-            status = o.cleanString("status", "pending"),
+            status = status,
             note = o.cleanString("note").ifBlank { o.cleanString("description") },
             upiIntent = o.cleanString("upi_intent"),
             utrMasked = o.cleanString("utr_masked"),
@@ -949,7 +1744,55 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             observedAt = o.cleanString("observed_at"),
             confirmedAt = o.cleanString("confirmed_at"),
             rejectionReason = o.cleanString("rejection_reason"),
-            customerName = o.cleanString("customer_name").ifBlank { o.cleanString("customerName") }
+            customerName = o.cleanString("customer_name").ifBlank { o.cleanString("customerName") },
+            baseAmountMinor = o.optLong("base_amount_minor"),
+            offsetPaise = o.optInt("offset_paise"),
+            screenshotUrl = o.cleanString("screenshot_url").ifBlank { o.cleanString("proof_url") },
+            duplicateFlag = o.optBoolean("duplicate_flag", false) ||
+                o.cleanString("review_reason").contains("duplicate", ignoreCase = true),
+            mismatchFlag = o.optBoolean("mismatch_flag", false) || o.optBoolean("amount_mismatch", false) ||
+                o.cleanString("review_reason").contains("mismatch", ignoreCase = true),
+            claimedAmountMinor = o.optLong("claimed_amount_minor"),
+            disputeNote = o.cleanString("dispute_note").ifBlank { settings.disputeNotes[id] ?: "" },
+            archived = o.optBoolean("archived", false) || id in settings.archivedOrderIds,
+            appSource = o.cleanString("app_source").ifBlank { o.cleanString("source_app") },
+            mode = o.cleanString("mode", "live"),
+            autoConfirmed = o.optBoolean("auto_confirmed", false) ||
+                confirmLabel.contains("auto-confirmed", ignoreCase = true) ||
+                confirmSource.contains("notification", ignoreCase = true) ||
+                confirmSource.contains("localproof", ignoreCase = true) ||
+                confirmSource.contains("local_proof", ignoreCase = true) ||
+                confirmSource.contains("auto", ignoreCase = true),
+            customerRef = o.cleanString("customer_ref")
+        )
+    }
+
+    private fun parseLedgerEntry(o: org.json.JSONObject): LedgerEntryUi {
+        val id = o.cleanString("id")
+        val settings = _ui.value.settings
+        val serverTags = o.optJSONArray("tags")?.let { arr ->
+            buildList { for (i in 0 until arr.length()) {
+                val v = OwnerCore.cleanNullableString(arr.optString(i, ""))
+                if (v.isNotBlank()) add(v)
+            } }
+        } ?: emptyList()
+        val auto = o.optBoolean("auto_confirmed", false) ||
+            o.cleanString("attested_by").contains("notification", ignoreCase = true) ||
+            o.cleanString("attested_by").contains("auto", ignoreCase = true)
+        return LedgerEntryUi(
+            id = id,
+            orderId = o.cleanString("order_id"),
+            amountMinor = o.optLong("amount_minor"),
+            direction = o.cleanString("direction", "credit"),
+            attestedBy = o.cleanString("attested_by"),
+            note = o.cleanString("note", ""),
+            createdAt = o.cleanString("created_at"),
+            kind = o.cleanString("kind", "collection"),
+            tags = serverTags.ifEmpty { settings.entryTags[id] ?: emptyList() },
+            appSource = o.cleanString("app_source").ifBlank { o.cleanString("source_app") },
+            // Bank-match auto-ticks for notification-matched auto-confirms.
+            bankMatched = o.optBoolean("bank_matched", false) || id in settings.entryBankMatched || auto,
+            autoConfirmed = auto
         )
     }
 }

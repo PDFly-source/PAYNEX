@@ -1,10 +1,11 @@
 // LocalProof server contract: signed device observations are reconciliation hints only.
 import { matchPendingObservations } from "./personal-lane.js";
+import { ingestEvidence } from "./owner-master.js";
 const MAX_EVENT_BYTES = 8192;
 const CLOCK_SKEW_MS = 300000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
-const PACKAGE_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){1,5}$/;
+const PACKAGE_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){1,10}$/;
 const sha256 = async value => {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2,"0")).join("");
@@ -70,7 +71,21 @@ export async function handleLocalProofRequest(request,env,origin,authenticate,js
     // A credit observation may satisfy a pending personal collection order. This only
     // produces observed_paid; owner attestation is still required to confirm.
     try { await matchPendingObservations(env, device.merchant_id); } catch { /* matching is best-effort */ }
-    return respond({accepted:true,observation_id:event,state:"OBSERVED_UNVERIFIED",bank_verified:false,payment_marked_paid:false,fulfilment_triggered:false},202);
+    // Master: trusted-package notification may auto-confirm a pending
+    // unexpired exact-amount order (owner correction; bank_verified
+    // stays false). Mismatch/duplicate/ambiguous -> observed review.
+    let masterOutcome = null;
+    try {
+      const result = await ingestEvidence(env, device.merchant_id, {
+        source: "localproof_notification", source_package: pkg, device_id: id,
+        amount_minor: amount, direction, utr_hash: utrHash,
+        utr_masked: utr ? "*".repeat(Math.max(0, utr.length - 4)) + utr.slice(-4) : null,
+        observed_at: observed
+      });
+      masterOutcome = result?.outcome || null;
+    } catch { /* master ingest is best-effort; observation is stored */ }
+    const autoConfirmed = masterOutcome === "auto_confirmed";
+    return respond({accepted:true,observation_id:event,state:autoConfirmed?"AUTO_CONFIRMED_NOTIFICATION_MATCHED":"OBSERVED_UNVERIFIED",master_outcome:masterOutcome,confirmation_label:autoConfirmed?"Auto-confirmed Notification matched":null,bank_verified:false,payment_marked_paid:autoConfirmed,fulfilment_triggered:autoConfirmed},202);
   }
   const merchantId=await authenticate(request,env);
   if(!merchantId) return respond({error:"Unauthorised"},401);

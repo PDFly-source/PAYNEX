@@ -36,6 +36,7 @@
  */
 import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
 import { buildUpiIntent } from "./providers/upi-intent.js";
+import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched } from "./owner-master.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
 const UTR_RE = /^[A-Za-z0-9]{8,30}$/;
@@ -407,6 +408,9 @@ function orderView(row) {
     expires_at: row.expires_at,
     created_at: row.created_at,
     confirmed_at: row.confirmed_at || null,
+    confirmation_label: row.confirmation_label || null,
+    base_amount_minor: Number(row.base_amount_minor),
+    offset_paise: Number(row.offset_paise || 0),
     bank_verified: false
   };
 }
@@ -782,6 +786,15 @@ async function handleCreateGatewayOrder(request, env, origin, json, auth) {
       (!profile.configured || !profile.collection_enabled || !profile.upi_id || !profile.payee_name)) {
     return json({ error: "Confirm your UPI setup before creating live gateway orders", code: "collection_not_confirmed" }, 409, origin);
   }
+  // Master: pause mode blocks new LIVE collection (test mode unaffected),
+  // blocked customers cannot create live orders.
+  const masterSettings = mode === "live" ? await getOwnerSettings(env, profile.merchant_id) : null;
+  if (mode === "live" && masterSettings.paused) {
+    return json({ error: "Collection is paused by the owner", code: "collection_paused", bank_verified: false }, 409, origin);
+  }
+  if (mode === "live" && customerRef && await isCustomerBlocked(env, profile.merchant_id, customerRef)) {
+    return json({ error: "Customer is blocked", code: "customer_blocked", bank_verified: false }, 403, origin);
+  }
   // Test mode deliberately bypasses collection setup and all caps so an app
   // can be integrated before live UPI collection is switched on. Test orders
   // can never be paid, confirmed into the ledger, or webhooked.
@@ -799,8 +812,19 @@ async function handleCreateGatewayOrder(request, env, origin, json, auth) {
 
   // Stateful checks run after reservation (replays already returned above)
   // and release the fence on failure so the key is not burned.
+  // Paise offset (optional, OFF by default) is server-calculated only;
+  // any client-supplied offset is ignored.
+  let offsetPaise = 0;
+  let payableMinor = amountMinor;
   if (mode === "live") {
-    const capError = await checkLiveCaps(env, profile, amountMinor);
+    const allocated = await allocatePaiseOffset(env, profile.merchant_id, amountMinor, masterSettings);
+    if (allocated.error) {
+      await releaseFence();
+      return json({ error: "All paise-offset slots for this amount are in use; retry shortly", code: allocated.error, bank_verified: false }, 409, origin);
+    }
+    offsetPaise = allocated.offset_paise;
+    payableMinor = allocated.payable_amount_minor;
+    const capError = await checkLiveCaps(env, profile, payableMinor);
     if (capError) {
       await releaseFence();
       return json(capError.body, capError.status, origin);
@@ -826,10 +850,10 @@ async function handleCreateGatewayOrder(request, env, origin, json, auth) {
          (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,
           currency,note,customer_ref,status,bank_verified,expires_at,app_id,mode,receipt,metadata_json,
           return_url,cancel_url,checkout_token_hash)
-       VALUES (?,?,?,?,?,?,0,?,'INR',?,?,'pending',0,?,?,?,?,?,?,?,?)`
+       VALUES (?,?,?,?,?,?,?,?,'INR',?,?,'pending',0,?,?,?,?,?,?,?,?)`
     ).bind(
       id, profile.merchant_id, reference, profile.upi_id || "", profile.payee_name || "",
-      amountMinor, amountMinor, note, customerRef, expiresAt,
+      amountMinor, offsetPaise, payableMinor, note, customerRef, expiresAt,
       auth.app.id, mode, receipt, metadataJson, returnUrl, cancelUrl,
       await sha256Hex(checkoutToken)
     ).run();
@@ -841,12 +865,19 @@ async function handleCreateGatewayOrder(request, env, origin, json, auth) {
     throw err;
   }
 
-  const row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
+  let row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
+  if (mode === "live" && row) {
+    const linked = await attemptAutoLinkUnmatched(env, row).catch(() => null);
+    if (linked) row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first() || row;
+  }
   const payload = {
     order: {
       id: row.id,
       reference: row.reference,
       amount_minor: Number(row.payable_amount_minor),
+      base_amount_minor: Number(row.base_amount_minor),
+      offset_paise: Number(row.offset_paise || 0),
+      confirmation_label: row.confirmation_label || null,
       currency: "INR",
       status: row.status,
       mode: row.mode,
@@ -1176,6 +1207,21 @@ export async function enqueueConfirmedWebhook(env, order) {
  * the owner via POST /api/v1/owner/gateway/webhooks/retry-due (no cron is
  * wired in index.js routing; see delivery notes).
  */
+/** Retry one delivery now (owner webhook-logs). Dead/failed rows are re-queued first. */
+export async function retryWebhookDelivery(env, deliveryId) {
+  const row = await env.DB.prepare(
+    "SELECT id,status FROM gateway_webhook_deliveries WHERE id=? LIMIT 1"
+  ).bind(deliveryId).first().catch(() => null);
+  if (!row) return { delivered: false, reason: "delivery_not_found" };
+  if (row.status === "delivered") return { delivered: true, already_delivered: true };
+  if (row.status === "dead" || row.status === "failed") {
+    await env.DB.prepare(
+      "UPDATE gateway_webhook_deliveries SET status='queued', attempt=0, next_retry_at=datetime('now'), updated_at=datetime('now') WHERE id=?"
+    ).bind(deliveryId).run();
+  }
+  return attemptWebhookDelivery(env, deliveryId);
+}
+
 export async function retryDueWebhooks(env, limit = 50) {
   const cappedLimit = Math.max(1, Math.min(200, Number(limit) || 50));
   await env.DB.prepare(
@@ -1295,9 +1341,11 @@ ${scriptHtml}
 
 async function renderCheckoutPage(env, token, order) {
   const isTest = (order.mode || "live") === "test";
+  const masterSettings = await getOwnerSettings(env, order.merchant_id).catch(() => null);
+  const pausedLive = !isTest && Boolean(masterSettings?.paused) && order.status === "pending";
   const amount = amountText(order.payable_amount_minor);
   const terminal = ["confirmed", "cancelled", "rejected", "expired"].includes(order.status);
-  const payable = !terminal;
+  const payable = !terminal && !pausedLive;
 
   let qrHtml = "";
   let intent = null;
@@ -1320,7 +1368,9 @@ async function renderCheckoutPage(env, token, order) {
     qrHtml = `<div class="qr-wrap">${qrSvg || `<div class="qr-fallback">QR unavailable right now.<br>Use the Open UPI App button, or copy the UPI ID and exact amount below.</div>`}</div>`;
   }
 
-  const statusLine = {
+  const statusLine = pausedLive
+    ? "Collection is temporarily paused by the owner. Please try again later."
+    : {
     pending: "Waiting for payment. After paying, enter your UTR below; the owner then confirms receipt.",
     observed_paid: "Payment observed. Awaiting owner confirmation — this is not bank verified.",
     confirmed: "Payment confirmed by the owner. Thank you!",
@@ -1334,7 +1384,7 @@ async function renderCheckoutPage(env, token, order) {
       <img src="/assets/paynex-logo.png" alt="PAYNEX">
       <div>
         <div style="font-weight:800;font-size:18px">PAYNEX Checkout</div>
-        <div class="muted">Pay • Manage • Grow</div>
+        <div class="muted">${esc(masterSettings?.branding?.headline || "Pay • Manage • Grow")}</div>
       </div>
     </div>
     ${isTest ? `<div class="test-banner">TEST MODE — NO REAL PAYMENT</div>` : ""}

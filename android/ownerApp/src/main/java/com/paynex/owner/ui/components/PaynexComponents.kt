@@ -524,11 +524,11 @@ fun PaynexGlassHeader(
  * flight — attention), terminal states stay still. Labels unchanged.
  */
 @Composable
-fun StatusPill(status: String) {
+fun StatusPill(status: String, autoConfirmed: Boolean = false) {
     val c = LocalPaynexColors.current
     val key = status.lowercase()
     val (label, tint) = when (key) {
-        "confirmed" -> "Confirmed by owner" to c.confirmed
+        "confirmed" -> (if (autoConfirmed) "Auto-confirmed • Notification matched" else "Confirmed by owner") to c.confirmed
         "observed_paid" -> "Observed paid" to c.observed
         "pending" -> "Pending" to c.pending
         "rejected" -> "Rejected" to c.error

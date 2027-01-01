@@ -23,6 +23,7 @@ import { adminSessionsTableExists, createAdminSession, getActiveAdminSession, to
 import { handleNativeOwnerAuthRequest, verifyNativeOwnerAccess } from "./native-owner-auth.js";
 import { handleOwnerStage1Request } from "./owner-stage1.js";
 import { handleGatewayRequest } from "./gateway.js";
+import { handleOwnerMasterRequest } from "./owner-master.js";
 const json = (data, status = 200, origin = "*") => new Response(JSON.stringify(data), {
   status,
   headers: {
@@ -635,9 +636,17 @@ export default {
       const nativeAuthResponse = await handleNativeOwnerAuthRequest(request, env, origin);
       if (nativeAuthResponse) return nativeAuthResponse;
     }
-    if (url.pathname.startsWith("/api/v1/owner/gateway/") || url.pathname.startsWith("/api/v1/gateway/") || /^\/c\/[A-Za-z0-9_-]{20,80}$/.test(url.pathname)) {
+    if ((url.pathname.startsWith("/api/v1/owner/gateway/") && !url.pathname.startsWith("/api/v1/owner/gateway/webhook-logs")) || url.pathname.startsWith("/api/v1/gateway/") || /^\/c\/[A-Za-z0-9_-]{20,80}$/.test(url.pathname)) {
       const gatewayResponse = await handleGatewayRequest(request, env, origin, json);
       if (gatewayResponse) return gatewayResponse;
+    }
+    if (url.pathname.startsWith("/api/v1/owner/")) {
+      // Master routes first (they return null for stage-1-owned paths);
+      // playground dispatch re-enters this router with the owner session.
+      const masterResponse = await handleOwnerMasterRequest(request, env, origin, json, {
+        dispatch: (subRequest) => this.handleFetch(subRequest, env)
+      });
+      if (masterResponse) return masterResponse;
     }
     if (url.pathname.startsWith("/api/v1/owner/") || url.pathname.startsWith("/api/v1/checkout/") || /^\/pay\/[A-Za-z0-9_-]{12,80}$/.test(url.pathname)) {
       const stage1Response = await handleOwnerStage1Request(request, env, origin, json);

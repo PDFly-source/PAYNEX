@@ -294,9 +294,14 @@ val PaynexShapes = Shapes(
 @Composable
 fun PaynexTheme(
     darkTheme: Boolean = true,
+    amoled: Boolean = false,
+    accentArgb: Long = 0xFF00CFFFL,
+    glassIntensity: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
-    val extended = if (darkTheme) {
+    val accent = Color(accentArgb.toInt())
+    val glassAlpha = (0.11f * glassIntensity).coerceIn(0.04f, 0.22f)
+    val baseExtended = if (darkTheme) {
         PaynexExtendedColors(
             isDark = true,
             bg = PaynexTokens.BgDark,
@@ -346,6 +351,22 @@ fun PaynexTheme(
             glassHighlight = Color.White.copy(alpha = 0.9f),
             glassGlow = PaynexTokens.CyanLight.copy(alpha = 0.16f)
         )
+    }
+
+    val extended = if (darkTheme) {
+        baseExtended.copy(
+            bg = if (amoled) Color.Black else baseExtended.bg,
+            surface = if (amoled) Color(0xFF050505) else baseExtended.surface,
+            glassFill = Color.White.copy(alpha = glassAlpha),
+            glassBorder = accent.copy(alpha = (0.18f * glassIntensity).coerceIn(0.06f, 0.34f)),
+            accentCyan = accent,
+            observed = accent,
+            bgBrush = if (amoled) Brush.verticalGradient(listOf(Color.Black, Color(0xFF020A14)))
+                else baseExtended.bgBrush,
+            glassGlow = accent.copy(alpha = (0.22f * glassIntensity).coerceIn(0.06f, 0.4f))
+        )
+    } else {
+        baseExtended.copy(accentCyan = accent, observed = accent)
     }
 
     val colorScheme = if (darkTheme) {

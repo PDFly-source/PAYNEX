@@ -1,0 +1,373 @@
+package com.paynex.owner
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * Owner-local settings + on-device data (presets, UPI profiles, parser rules,
+ * customer flags, local ledger extras, diagnostics, LocalProof queue).
+ *
+ * Storage note: this uses SharedPreferences + app-private files (the app's
+ * existing pattern) rather than adding DataStore/Room dependencies, so the
+ * build stays on already-resolved artifacts. The queue/diagnostics are
+ * file-backed JSON in filesDir; settings are one JSON document in prefs.
+ * Session tokens are NOT kept here (see NativeOwnerSessionStore/SecureStore).
+ */
+data class UpiProfileLocal(val id: String, val label: String, val upiId: String, val payeeName: String) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("label", label)
+        .put("upi_id", upiId).put("payee_name", payeeName)
+    companion object {
+        fun fromJson(o: JSONObject) = UpiProfileLocal(
+            OwnerCore.cleanNullableString(o.optString("id", "")),
+            OwnerCore.cleanNullableString(o.optString("label", "")),
+            OwnerCore.cleanNullableString(o.optString("upi_id", "")),
+            OwnerCore.cleanNullableString(o.optString("payee_name", ""))
+        )
+    }
+}
+
+data class PosPreset(val id: String, val label: String, val amountMinor: Long, val note: String) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("label", label)
+        .put("amount_minor", amountMinor).put("note", note)
+    companion object {
+        fun fromJson(o: JSONObject) = PosPreset(
+            OwnerCore.cleanNullableString(o.optString("id", "")),
+            OwnerCore.cleanNullableString(o.optString("label", "")),
+            o.optLong("amount_minor"),
+            OwnerCore.cleanNullableString(o.optString("note", ""))
+        )
+    }
+}
+
+data class CustomerLocal(
+    val key: String,
+    val name: String,
+    val vip: Boolean,
+    val blocked: Boolean,
+    val orderCount: Int,
+    val totalMinor: Long,
+    val lastAt: String
+)
+
+data class OwnerSettings(
+    val collectionPaused: Boolean = false,
+    val dailyTargetMinor: Long = 0L,
+    val paiseMode: String = "exact", // exact | unique_offset
+    val dailyCapMinor: Long = 0L, // 0 = use server profile cap
+    val monthlyCapMinor: Long = 0L,
+    val ttsEnabled: Boolean = false,
+    val ttsRate: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val ttsLanguage: String = "en-IN",
+    val amoled: Boolean = false,
+    val accentArgb: Long = 0xFF00CFFFL,
+    val glassIntensity: Float = 1.0f, // 0.4 .. 1.6
+    val homeLayoutOrder: List<String> = DEFAULT_HOME_SECTIONS,
+    val homeHiddenSections: Set<String> = emptySet(),
+    val checkoutBrandName: String = "",
+    val checkoutBrandColorArgb: Long = 0xFF00CFFFL,
+    val checkoutMessage: String = "",
+    val qrCardTitle: String = "Scan to pay",
+    val qrCardFooter: String = "PAYNEX ONE • Personal UPI",
+    val qrShowAmount: Boolean = true,
+    val receiptTemplate: String = "classic", // classic | minimal | detailed
+    val receiptFooter: String = "Confirmed by owner. Bank verified: No.",
+    val sandboxMode: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val appLockBiometric: Boolean = true,
+    val pinHash: String = "",
+    val localProofEnabled: Boolean = false,
+    val localProofApps: Set<String> = emptySet(),
+    val parserRules: List<ParserRule> = emptyList(),
+    val presets: List<PosPreset> = emptyList(),
+    val upiProfiles: List<UpiProfileLocal> = emptyList(),
+    val activeUpiProfileId: String = "",
+    val customerFlags: Map<String, Pair<Boolean, Boolean>> = emptyMap(), // key -> vip,blocked
+    val archivedOrderIds: Set<String> = emptySet(),
+    val disputeNotes: Map<String, String> = emptyMap(),
+    val acceptedFlags: Set<String> = emptySet(), // "orderId:duplicate" etc.
+    val entryTags: Map<String, List<String>> = emptyMap(),
+    val entryBankMatched: Set<String> = emptySet(),
+    val hiddenLinkIds: Set<String> = emptySet(),
+    val localLedgerJson: String = "[]", // owner-entered refund/expense entries
+    val tickerEnabled: Boolean = true,
+    // Owner correction: notification-matched payments auto-confirm by default.
+    val autoConfirmEnabled: Boolean = true,
+    val autoReceiptEnabled: Boolean = true,
+    val telegramNotifyEnabled: Boolean = false,
+    val telegramChatId: String = ""
+) {
+    fun activeUpi(serverUpi: String, serverPayee: String): UpiProfileLocal =
+        upiProfiles.firstOrNull { it.id == activeUpiProfileId }
+            ?: UpiProfileLocal("", "Server profile", serverUpi, serverPayee)
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("collection_paused", collectionPaused)
+        put("daily_target_minor", dailyTargetMinor)
+        put("paise_mode", paiseMode)
+        put("daily_cap_minor", dailyCapMinor)
+        put("monthly_cap_minor", monthlyCapMinor)
+        put("tts_enabled", ttsEnabled); put("tts_rate", ttsRate.toDouble())
+        put("tts_pitch", ttsPitch.toDouble()); put("tts_language", ttsLanguage)
+        put("amoled", amoled); put("accent_argb", accentArgb)
+        put("glass_intensity", glassIntensity.toDouble())
+        put("home_layout_order", JSONArray(homeLayoutOrder))
+        put("home_hidden", JSONArray(homeHiddenSections.toList()))
+        put("checkout_brand_name", checkoutBrandName)
+        put("checkout_brand_color", checkoutBrandColorArgb)
+        put("checkout_message", checkoutMessage)
+        put("qr_title", qrCardTitle); put("qr_footer", qrCardFooter); put("qr_show_amount", qrShowAmount)
+        put("receipt_template", receiptTemplate); put("receipt_footer", receiptFooter)
+        put("sandbox", sandboxMode)
+        put("app_lock", appLockEnabled); put("app_lock_biometric", appLockBiometric)
+        put("pin_hash", pinHash)
+        put("local_proof_enabled", localProofEnabled)
+        put("local_proof_apps", JSONArray(localProofApps.toList()))
+        put("parser_rules", JSONArray().apply { parserRules.forEach { put(it.toJson()) } })
+        put("presets", JSONArray().apply { presets.forEach { put(it.toJson()) } })
+        put("upi_profiles", JSONArray().apply { upiProfiles.forEach { put(it.toJson()) } })
+        put("active_upi_profile", activeUpiProfileId)
+        put("customer_flags", JSONObject().apply {
+            customerFlags.forEach { (k, v) -> put(k, JSONObject().put("vip", v.first).put("blocked", v.second)) }
+        })
+        put("archived_orders", JSONArray(archivedOrderIds.toList()))
+        put("dispute_notes", JSONObject(disputeNotes))
+        put("accepted_flags", JSONArray(acceptedFlags.toList()))
+        put("entry_tags", JSONObject().apply { entryTags.forEach { (k, v) -> put(k, JSONArray(v)) } })
+        put("entry_bank_matched", JSONArray(entryBankMatched.toList()))
+        put("hidden_links", JSONArray(hiddenLinkIds.toList()))
+        put("local_ledger", localLedgerJson)
+        put("ticker", tickerEnabled)
+        put("auto_confirm", autoConfirmEnabled)
+        put("auto_receipt", autoReceiptEnabled)
+        put("telegram_notify", telegramNotifyEnabled)
+        put("telegram_chat_id", telegramChatId)
+    }
+
+    companion object {
+        val DEFAULT_HOME_SECTIONS = listOf(
+            "hero", "health", "quick_actions", "cap_target", "pending_observed",
+            "graph", "ticker", "recent"
+        )
+
+        fun fromJson(o: JSONObject): OwnerSettings {
+            fun strList(key: String): List<String> {
+                val arr = o.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        val v = OwnerCore.cleanNullableString(arr.optString(i, ""))
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+            }
+            fun strMap(key: String): Map<String, String> {
+                val obj = o.optJSONObject(key) ?: return emptyMap()
+                return buildMap {
+                    obj.keys().forEach { k ->
+                        val v = OwnerCore.cleanNullableString(obj.optString(k, ""))
+                        if (v.isNotBlank()) put(k, v)
+                    }
+                }
+            }
+            val layout = strList("home_layout_order")
+                .filter { it in DEFAULT_HOME_SECTIONS }
+                .ifEmpty { DEFAULT_HOME_SECTIONS }
+            val fullLayout = layout + DEFAULT_HOME_SECTIONS.filter { it !in layout }
+            return OwnerSettings(
+                collectionPaused = o.optBoolean("collection_paused", false),
+                dailyTargetMinor = o.optLong("daily_target_minor"),
+                paiseMode = OwnerCore.cleanNullableString(o.optString("paise_mode", "exact")).ifBlank { "exact" },
+                dailyCapMinor = o.optLong("daily_cap_minor"),
+                monthlyCapMinor = o.optLong("monthly_cap_minor"),
+                ttsEnabled = o.optBoolean("tts_enabled", false),
+                ttsRate = o.optDouble("tts_rate", 1.0).toFloat().coerceIn(0.5f, 2.0f),
+                ttsPitch = o.optDouble("tts_pitch", 1.0).toFloat().coerceIn(0.5f, 2.0f),
+                ttsLanguage = OwnerCore.cleanNullableString(o.optString("tts_language", "en-IN")).ifBlank { "en-IN" },
+                amoled = o.optBoolean("amoled", false),
+                accentArgb = o.optLong("accent_argb", 0xFF00CFFFL),
+                glassIntensity = o.optDouble("glass_intensity", 1.0).toFloat().coerceIn(0.4f, 1.6f),
+                homeLayoutOrder = fullLayout,
+                homeHiddenSections = strList("home_hidden").toSet(),
+                checkoutBrandName = OwnerCore.cleanNullableString(o.optString("checkout_brand_name", "")),
+                checkoutBrandColorArgb = o.optLong("checkout_brand_color", 0xFF00CFFFL),
+                checkoutMessage = OwnerCore.cleanNullableString(o.optString("checkout_message", "")),
+                qrCardTitle = OwnerCore.cleanNullableString(o.optString("qr_title", "Scan to pay")).ifBlank { "Scan to pay" },
+                qrCardFooter = OwnerCore.cleanNullableString(o.optString("qr_footer", "")),
+                qrShowAmount = o.optBoolean("qr_show_amount", true),
+                receiptTemplate = OwnerCore.cleanNullableString(o.optString("receipt_template", "classic")).ifBlank { "classic" },
+                receiptFooter = OwnerCore.cleanNullableString(o.optString("receipt_footer", "")),
+                sandboxMode = o.optBoolean("sandbox", false),
+                appLockEnabled = o.optBoolean("app_lock", false),
+                appLockBiometric = o.optBoolean("app_lock_biometric", true),
+                pinHash = OwnerCore.cleanNullableString(o.optString("pin_hash", "")),
+                localProofEnabled = o.optBoolean("local_proof_enabled", false),
+                localProofApps = strList("local_proof_apps").toSet(),
+                parserRules = (o.optJSONArray("parser_rules")?.let { arr ->
+                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(ParserRule.fromJson(it)) } }
+                } ?: emptyList()),
+                presets = (o.optJSONArray("presets")?.let { arr ->
+                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(PosPreset.fromJson(it)) } }
+                } ?: emptyList()),
+                upiProfiles = (o.optJSONArray("upi_profiles")?.let { arr ->
+                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(UpiProfileLocal.fromJson(it)) } }
+                } ?: emptyList()),
+                activeUpiProfileId = OwnerCore.cleanNullableString(o.optString("active_upi_profile", "")),
+                customerFlags = (o.optJSONObject("customer_flags")?.let { obj ->
+                    buildMap {
+                        obj.keys().forEach { k ->
+                            val v = obj.optJSONObject(k)
+                            if (v != null) put(k, v.optBoolean("vip", false) to v.optBoolean("blocked", false))
+                        }
+                    }
+                } ?: emptyMap()),
+                archivedOrderIds = strList("archived_orders").toSet(),
+                disputeNotes = strMap("dispute_notes"),
+                acceptedFlags = strList("accepted_flags").toSet(),
+                entryTags = (o.optJSONObject("entry_tags")?.let { obj ->
+                    buildMap {
+                        obj.keys().forEach { k ->
+                            val arr = obj.optJSONArray(k)
+                            if (arr != null) put(k, buildList {
+                                for (i in 0 until arr.length()) {
+                                    val v = OwnerCore.cleanNullableString(arr.optString(i, ""))
+                                    if (v.isNotBlank()) add(v)
+                                }
+                            })
+                        }
+                    }
+                } ?: emptyMap()),
+                entryBankMatched = strList("entry_bank_matched").toSet(),
+                hiddenLinkIds = strList("hidden_links").toSet(),
+                localLedgerJson = OwnerCore.cleanNullableString(o.optString("local_ledger", "[]")).ifBlank { "[]" },
+                tickerEnabled = o.optBoolean("ticker", true),
+                autoConfirmEnabled = o.optBoolean("auto_confirm", true),
+                autoReceiptEnabled = o.optBoolean("auto_receipt", true),
+                telegramNotifyEnabled = o.optBoolean("telegram_notify", false),
+                telegramChatId = OwnerCore.cleanNullableString(o.optString("telegram_chat_id", ""))
+            )
+        }
+    }
+}
+
+object LocalSettingsStore {
+    private const val PREFS = "paynex_stage15_settings"
+    private const val KEY = "settings_json"
+
+    fun load(context: Context): OwnerSettings {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+        if (raw.isNullOrBlank()) return OwnerSettings()
+        return try { OwnerSettings.fromJson(JSONObject(raw)) } catch (_: Exception) { OwnerSettings() }
+    }
+
+    fun save(context: Context, settings: OwnerSettings) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY, settings.toJson().toString()).apply()
+    }
+}
+
+/** Known UPI apps the owner can toggle for LocalProof. Package names only. */
+val KNOWN_UPI_APPS: List<Pair<String, String>> = listOf(
+    "com.phonepe.app" to "PhonePe",
+    "com.google.android.apps.nbu.paisa.user" to "Google Pay",
+    "net.one97.paytm" to "Paytm",
+    "in.org.npci.upiapp" to "BHIM",
+    "com.amazon.mShop.android.shopping" to "Amazon Pay",
+    "com.mobikwik_new" to "MobiKwik",
+    "com.freecharge.android" to "Freecharge",
+    "com.whatsapp" to "WhatsApp Pay"
+)
+
+fun appLabelForPackage(pkg: String): String =
+    KNOWN_UPI_APPS.firstOrNull { it.first == pkg }?.second ?: pkg
+
+/** File-backed offline evidence queue for LocalProof. */
+object LocalProofQueue {
+    private fun file(context: Context) = File(context.filesDir, "localproof_queue.json")
+    private fun unmatchedFile(context: Context) = File(context.filesDir, "localproof_unmatched.json")
+
+    @Synchronized
+    fun readAll(context: Context): List<JSONObject> = readArray(file(context))
+
+    @Synchronized
+    fun enqueue(context: Context, evidence: JSONObject): JSONObject {
+        val item = JSONObject(evidence.toString())
+        if (OwnerCore.cleanNullableString(item.optString("id", "")).isBlank()) {
+            item.put("id", UUID.randomUUID().toString())
+        }
+        val all = readArray(file(context)).toMutableList()
+        all.add(item)
+        writeArray(file(context), all)
+        return item
+    }
+
+    @Synchronized
+    fun remove(context: Context, id: String) {
+        writeArray(file(context), readArray(file(context)).filter {
+            OwnerCore.cleanNullableString(it.optString("id", "")) != id
+        })
+    }
+
+    @Synchronized
+    fun clear(context: Context) = writeArray(file(context), emptyList())
+
+    @Synchronized
+    fun readUnmatched(context: Context): List<JSONObject> = readArray(unmatchedFile(context))
+
+    @Synchronized
+    fun addUnmatched(context: Context, evidence: JSONObject) {
+        val all = readArray(unmatchedFile(context)).toMutableList()
+        all.add(JSONObject(evidence.toString()))
+        writeArray(unmatchedFile(context), all)
+    }
+
+    @Synchronized
+    fun removeUnmatched(context: Context, id: String) {
+        writeArray(unmatchedFile(context), readArray(unmatchedFile(context)).filter {
+            OwnerCore.cleanNullableString(it.optString("id", "")) != id
+        })
+    }
+
+    private fun readArray(f: File): List<JSONObject> {
+        if (!f.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(f.readText())
+            buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(it) } }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun writeArray(f: File, items: List<JSONObject>) {
+        try {
+            f.writeText(JSONArray().apply { items.forEach { put(it) } }.toString())
+        } catch (_: Exception) { /* queue write failure surfaces via count mismatch in UI */ }
+    }
+}
+
+/** Append-only local diagnostics log (masked values only), capped. */
+object DiagnosticsLog {
+    private const val MAX_LINES = 300
+    private fun file(context: Context) = File(context.filesDir, "paynex_diagnostics.log")
+
+    @Synchronized
+    fun log(context: Context, message: String) {
+        try {
+            val line = "${Instant.now()}  ${message.replace("\n", " ").take(400)}\n"
+            val f = file(context)
+            f.appendText(line)
+            val lines = f.readLines()
+            if (lines.size > MAX_LINES) f.writeText(lines.takeLast(MAX_LINES).joinToString("\n") + "\n")
+        } catch (_: Exception) { }
+    }
+
+    fun read(context: Context): List<String> = try {
+        if (file(context).exists()) file(context).readLines().filter { it.isNotBlank() } else emptyList()
+    } catch (_: Exception) { emptyList() }
+
+    @Synchronized
+    fun clear(context: Context) {
+        try { file(context).writeText("") } catch (_: Exception) { }
+    }
+}

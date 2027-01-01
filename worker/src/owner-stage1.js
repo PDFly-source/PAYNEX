@@ -1,6 +1,7 @@
 import { buildUpiIntent } from "./providers/upi-intent.js";
 import { verifyNativeOwnerAccess, sha256Hex, getOwnerAllowlistEmail } from "./native-owner-auth.js";
 import { enqueueConfirmedWebhook, generateQrSvg } from "./gateway.js";
+import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched, notifyTelegram, applyProfileExtras } from "./owner-master.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
 const UPI_RE = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/;
@@ -149,13 +150,23 @@ async function liveOnlyFilter(env) {
   return (await hasOrderModeColumn(env)) ? " AND COALESCE(mode,'live')='live'" : "";
 }
 
+async function hasMasterOrderColumns(env) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT name FROM pragma_table_info('owner_orders') WHERE name='archived_at' LIMIT 1"
+    ).first();
+    return Boolean(row);
+  } catch { return false; }
+}
+
 async function expireStaleOrders(env, merchantId) {
   await env.DB.prepare(
     "UPDATE owner_orders SET status='expired', updated_at=datetime('now') WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')"
   ).bind(merchantId).run().catch(() => {});
 }
 
-async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null, customerRef = null, expiryMinutes = 30, upiSnapshot = null }) {
+async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null, customerRef = null, expiryMinutes = 30, upiSnapshot = null, collectionSource = 'direct', paymentLinkId = null, mode = 'live' }) {
+  const isTest = mode === 'test';
   const effectiveUpi = upiSnapshot?.upi_id || profile.upi_id;
   const effectivePayee = upiSnapshot?.payee_name || profile.payee_name;
   if (!profile.configured || !profile.collection_enabled || !effectiveUpi || !effectivePayee) {
@@ -166,13 +177,30 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   }
   const ttl = Math.max(5, Math.min(1440, Number.isFinite(Number(expiryMinutes)) ? Math.trunc(Number(expiryMinutes)) : 30));
   const merchantId = profile.merchant_id || OWNER_MERCHANT_ID;
+  // Master: pause mode + blocked customers + server-calculated paise
+  // offset (optional, OFF by default; client offset is never accepted).
+  const masterSettings = await getOwnerSettings(env, merchantId);
+  if (!isTest && masterSettings.paused) {
+    return { ok: false, status: 409, body: { error: "Collection is paused by the owner", code: "collection_paused", bank_verified: false } };
+  }
+  if (!isTest && customerRef && await isCustomerBlocked(env, merchantId, customerRef)) {
+    return { ok: false, status: 403, body: { error: "Customer is blocked", code: "customer_blocked", bank_verified: false } };
+  }
+  const allocated = isTest
+    ? { offset_paise: 0, payable_amount_minor: amountMinor }
+    : await allocatePaiseOffset(env, merchantId, amountMinor, masterSettings);
+  if (allocated.error) {
+    return { ok: false, status: 409, body: { error: "All paise-offset slots for this amount are in use; retry shortly", code: allocated.error, bank_verified: false } };
+  }
+  const offsetPaise = allocated.offset_paise;
+  const payableMinor = allocated.payable_amount_minor;
   await expireStaleOrders(env, merchantId);
 
   const liveOnly = await liveOnlyFilter(env);
   const openCountRow = await env.DB.prepare(
     "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid')" + liveOnly
   ).bind(merchantId).first();
-  if (Number(openCountRow?.cnt || 0) >= profile.max_open_orders) {
+  if (!isTest && Number(openCountRow?.cnt || 0) >= profile.max_open_orders) {
     return { ok: false, status: 429, body: { error: "Too many open orders", code: "too_many_open_orders" } };
   }
 
@@ -180,14 +208,14 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   const dailyRow = await env.DB.prepare(
     "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND date(datetime(created_at,'+330 minutes'))=date(datetime('now','+330 minutes'))" + liveOnly
   ).bind(merchantId).first();
-  if (Number(dailyRow?.minor || 0) + amountMinor > profile.daily_cap_minor) {
+  if (!isTest && Number(dailyRow?.minor || 0) + payableMinor > profile.daily_cap_minor) {
     return { ok: false, status: 429, body: { error: "Daily collection cap reached", code: "daily_cap_reached" } };
   }
 
   const monthlyRow = await env.DB.prepare(
     "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor FROM owner_orders WHERE merchant_id=? AND status IN ('pending','observed_paid','confirmed') AND strftime('%Y-%m',datetime(created_at,'+330 minutes'))=strftime('%Y-%m',datetime('now','+330 minutes'))" + liveOnly
   ).bind(merchantId).first();
-  if (Number(monthlyRow?.minor || 0) + amountMinor > profile.monthly_cap_minor) {
+  if (!isTest && Number(monthlyRow?.minor || 0) + payableMinor > profile.monthly_cap_minor) {
     return { ok: false, status: 429, body: { error: "Monthly collection cap reached", code: "monthly_cap_reached" } };
   }
 
@@ -197,7 +225,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
     intent = buildUpiIntent({
       upiId: effectiveUpi,
       payeeName: effectivePayee,
-      amountMinor,
+      amountMinor: payableMinor,
       currency: "INR",
       transactionId: ref,
       note: note || undefined
@@ -206,14 +234,32 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
     return { ok: false, status: 400, body: { error: err.message || "Invalid UPI parameters", code: "invalid_upi_params" } };
   }
 
+  if (isTest && !(await hasOrderModeColumn(env))) {
+    return { ok: false, status: 503, body: { error: "Test mode is not provisioned (migration 0044)", code: "sandbox_not_provisioned", bank_verified: false } };
+  }
   const id = crypto.randomUUID();
-  await env.DB.prepare(
-    `INSERT INTO owner_orders
-       (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at)
-     VALUES (?,?,?,?,?,?,0,?,'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'))`
-  ).bind(id, merchantId, ref, effectiveUpi, effectivePayee, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
+  if (await hasMasterOrderColumns(env)) {
+    await env.DB.prepare(
+      `INSERT INTO owner_orders
+         (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at,collection_source,payment_link_id)
+       VALUES (?,?,?,?,?,?,?,?,'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'),?,?)`
+    ).bind(id, merchantId, ref, effectiveUpi, effectivePayee, amountMinor, offsetPaise, payableMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl, collectionSource, paymentLinkId).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO owner_orders
+         (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at)
+       VALUES (?,?,?,?,?,?,0,?,'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'))`
+    ).bind(id, merchantId, ref, effectiveUpi, effectivePayee, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
+  }
 
-  const row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
+  if (isTest) {
+    await env.DB.prepare("UPDATE owner_orders SET mode='test' WHERE id=?").bind(id).run();
+  }
+  let row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
+  // Unmatched auto-link: an earlier exact-amount credit may link (and a
+  // trusted notification credit may auto-confirm) this new order.
+  const linked = row ? await attemptAutoLinkUnmatched(env, row).catch(() => null) : null;
+  if (linked) row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first() || row;
   return {
     ok: true,
     status: 201,
@@ -222,11 +268,13 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
         id: row.id,
         reference: row.reference,
         base_amount_minor: Number(row.base_amount_minor),
-        offset_paise: 0,
+        offset_paise: Number(row.offset_paise || 0),
+        confirmation_label: row.confirmation_label || null,
         payable_amount_minor: Number(row.payable_amount_minor),
         currency: "INR",
         note: row.note,
         status: row.status,
+        mode: row.mode || (isTest ? "test" : "live"),
         upi_id: row.upi_id || profile.upi_id,
         payee_name: row.payee_name || profile.payee_name,
         upi_intent: intent,
@@ -240,7 +288,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   };
 }
 
-function renderStage1LinkPage(origin, token, link, profile) {
+function renderStage1LinkPage(origin, token, link, profile, branding = null) {
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const amountText = "₹" + (Number(link.amount_minor) / 100).toFixed(2);
   const title = esc(link.label || "Pay " + profile.payee_name);
@@ -280,7 +328,7 @@ function renderStage1LinkPage(origin, token, link, profile) {
       <img src="/assets/paynex-logo.png" alt="PAYNEX">
       <div>
         <div style="font-weight:800;font-size:18px">PAYNEX</div>
-        <div class="muted">Pay • Manage • Grow</div>
+        <div class="muted">${esc(branding?.headline || "Pay • Manage • Grow")}</div>
       </div>
     </div>
     <div class="muted">${title}</div>
@@ -402,11 +450,18 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
       });
     }
+    const masterSettings = await getOwnerSettings(env, profile.merchant_id);
+    if (masterSettings.paused) {
+      return new Response("<html><body style='background:#04101E;color:#fff;font-family:sans-serif;padding:40px'><h2>Collection is temporarily paused</h2></body></html>", {
+        status: 410,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
+      });
+    }
     return new Response(renderStage1LinkPage(origin, token, link, {
       ...profile,
       upi_id: link.upi_id || profile.upi_id,
       payee_name: link.payee_name || profile.payee_name
-    }), {
+    }, masterSettings.branding), {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
     });
@@ -419,6 +474,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       const profile = await getProfile(env);
       if (!profile.collection_enabled) {
         return json({ available: false, reason: "collection_disabled", bank_verified: false }, 410, origin);
+      }
+      if ((await getOwnerSettings(env, profile.merchant_id)).paused) {
+        return json({ available: false, reason: "collection_paused", bank_verified: false }, 410, origin);
       }
       const link = await env.DB.prepare("SELECT * FROM owner_payment_links WHERE token=? LIMIT 1").bind(getLink[1]).first();
       if (!link) return json({ available: false, reason: "not_found", bank_verified: false }, 404, origin);
@@ -445,6 +503,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       if (!profile.collection_enabled) {
         return json({ error: "Collection is currently disabled", code: "collection_disabled", bank_verified: false }, 410, origin);
       }
+      if ((await getOwnerSettings(env, profile.merchant_id)).paused) {
+        return json({ error: "Collection is temporarily paused by the owner", code: "collection_paused", bank_verified: false }, 410, origin);
+      }
       const link = await env.DB.prepare("SELECT * FROM owner_payment_links WHERE token=? LIMIT 1").bind(claimLink[1]).first();
       if (!link) return json({ error: "Payment link not found", code: "not_found" }, 404, origin);
       if (!Number(link.enabled)) return json({ error: "Payment link disabled", code: "link_disabled" }, 410, origin);
@@ -462,7 +523,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       const created = await createTrackedOwnerOrder(env, profile, {
         amountMinor: Number(link.amount_minor),
         note: link.note || link.label || null,
-        upiSnapshot: (link.upi_id && link.payee_name) ? { upi_id: link.upi_id, payee_name: link.payee_name } : null
+        upiSnapshot: (link.upi_id && link.payee_name) ? { upi_id: link.upi_id, payee_name: link.payee_name } : null,
+        collectionSource: "payment_link",
+        paymentLinkId: link.id
       });
       if (!created.ok) {
         await env.DB.prepare("UPDATE owner_payment_links SET uses=max(uses-1,0), updated_at=datetime('now') WHERE id=?").bind(link.id).run();
@@ -620,6 +683,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       OWNER_MERCHANT_ID, session.email, upiId, payeeName, enabled ? 1 : 0, confirmedAt,
       current.daily_cap_minor, current.monthly_cap_minor, current.max_order_minor, current.max_open_orders
     ).run();
+    // Android profile extras: auto_confirm, checkout branding, caps, paise_mode.
+    await applyProfileExtras(env, current.merchant_id || OWNER_MERCHANT_ID, body).catch(() => {});
     return json(await getProfile(env, session.email), 200, origin);
   }
 
@@ -635,12 +700,16 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     const note = text(body.note, 200) || null;
     const customerRef = text(body.customer_ref, 120) || null;
     const expiryMinutes = body.expiry_minutes ?? 30;
-    const requestHash = await sha256Hex(JSON.stringify({ amountMinor, note, customerRef, expiryMinutes }));
+    const mode = body.mode === undefined ? "live" : text(body.mode, 10);
+    if (!["live", "test"].includes(mode)) {
+      return json({ error: "mode must be live or test", code: "invalid_mode", bank_verified: false }, 400, origin);
+    }
+    const requestHash = await sha256Hex(JSON.stringify({ amountMinor, note, customerRef, expiryMinutes, mode }));
 
     const reservation = await reserveIdempotency(env, "owner_order_create", idem.key, requestHash);
     if (!reservation.reserved) return json(reservation.body, reservation.status, origin);
 
-    const created = await createTrackedOwnerOrder(env, profile, { amountMinor, note, customerRef, expiryMinutes });
+    const created = await createTrackedOwnerOrder(env, profile, { amountMinor, note, customerRef, expiryMinutes, mode });
     if (!created.ok) {
       await env.DB.prepare("DELETE FROM owner_idempotency_keys WHERE scope='owner_order_create' AND key_hash=? AND resource_id=?").bind(reservation.keyHash, reservation.fence).run();
       return json(created.body, created.status, origin);
@@ -781,7 +850,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       }
 
       try {
-        const confirmUpdate = env.DB.prepare(
+        const masterCols = await hasMasterOrderColumns(env);
+        const confirmUpdate = masterCols ? env.DB.prepare(
+          `UPDATE owner_orders
+              SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?,
+                  confirmation_source='owner_manual', confirmation_label='Confirmed by owner',
+                  updated_at=datetime('now')
+            WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
+        ).bind(utrHash, utrMasked, session.email, orderId, merchantId) : env.DB.prepare(
           `UPDATE owner_orders
               SET status='confirmed', utr_hash=?, utr_masked=?, confirmed_at=datetime('now'), confirmed_by=?, updated_at=datetime('now')
             WHERE id=? AND merchant_id=? AND status IN ('pending','observed_paid')`
@@ -815,6 +891,10 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         return json({ error: "Could not confirm order", code: "confirm_failed" }, 500, origin);
       }
 
+      if (!isTestOrder) {
+        const confirmedRow = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(orderId).first().catch(() => null);
+        await notifyTelegram(env, "order.confirmed", confirmedRow || order).catch(() => {});
+      }
       let webhook = null;
       if (!isTestOrder && order.app_id) {
         // Live gateway order: enqueue order.confirmed once and attempt
@@ -836,6 +916,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
   // Payment links (M2 reserve-first idempotency + profile check)
   if (path === "/api/v1/owner/payment-links" && request.method === "POST") {
+    if ((await getOwnerSettings(env, merchantId)).paused) {
+      return json({ error: "Collection is paused by the owner", code: "collection_paused", bank_verified: false }, 409, origin);
+    }
     if (!profile.configured || !profile.collection_enabled || !profile.upi_id || !profile.payee_name) {
       return json({ error: "Confirm your UPI setup before creating payment links", code: "collection_not_confirmed" }, 409, origin);
     }
@@ -945,8 +1028,22 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     const observedRow = await env.DB.prepare(
       "SELECT COALESCE(SUM(payable_amount_minor),0) AS minor, COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='observed_paid'" + liveOnly
     ).bind(merchantId).first();
+    const expiredRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='expired'" + liveOnly
+    ).bind(merchantId).first();
+    const rejectedRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='rejected'" + liveOnly
+    ).bind(merchantId).first();
+    // confirmation_* columns arrive with 0046; guard for older schemas.
+    const masterCols = await hasMasterOrderColumns(env);
+    const autoTodayRow = masterCols ? await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=? AND status='confirmed' AND confirmation_source='localproof_notification' AND date(datetime(confirmed_at,'+330 minutes'))=date(datetime('now','+330 minutes'))" + liveOnly
+    ).bind(merchantId).first().catch(() => null) : null;
+    const recentCols = masterCols
+      ? "id,reference,payable_amount_minor,base_amount_minor,offset_paise,status,note,customer_ref,utr_masked,confirmation_source,confirmation_label,created_at,expires_at,confirmed_at"
+      : "id,reference,payable_amount_minor,status,note,created_at,confirmed_at";
     const recent = await env.DB.prepare(
-      "SELECT id,reference,payable_amount_minor,status,note,created_at,confirmed_at FROM owner_orders WHERE merchant_id=?" + liveOnly + " ORDER BY created_at DESC LIMIT 8"
+      "SELECT " + recentCols + " FROM owner_orders WHERE merchant_id=?" + liveOnly + " ORDER BY created_at DESC LIMIT 8"
     ).bind(merchantId).all();
     return json({
       confirmed_today_minor: Number(todayRow?.minor || 0),
@@ -957,6 +1054,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       pending_count: Number(pendingRow?.cnt || 0),
       observed_review_minor: Number(observedRow?.minor || 0),
       observed_review_count: Number(observedRow?.cnt || 0),
+      expired_count: Number(expiredRow?.cnt || 0),
+      rejected_count: Number(rejectedRow?.cnt || 0),
+      auto_confirmed_today_count: Number(autoTodayRow?.cnt || 0),
       recent_orders: recent.results || [],
       computed_at: new Date().toISOString(),
       bank_verified: false,

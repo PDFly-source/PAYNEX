@@ -1,7 +1,7 @@
 package com.paynex.owner
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,18 +30,34 @@ import com.paynex.owner.ui.theme.LocalPaynexColors
 import com.paynex.owner.ui.theme.PaynexTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val vm: OwnerViewModel by viewModels()
+    private var openCollectQr: Boolean = false
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(PaynexWidgetProvider.EXTRA_OPEN_COLLECT_QR, false)) {
+            openCollectQr = true
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        openCollectQr = intent?.getBooleanExtra(PaynexWidgetProvider.EXTRA_OPEN_COLLECT_QR, false) == true
         setContent {
             val state by vm.ui.collectAsState()
-            PaynexTheme(darkTheme = state.darkTheme) {
+            PaynexTheme(
+                darkTheme = state.darkTheme,
+                amoled = state.settings.amoled,
+                accentArgb = state.settings.accentArgb,
+                glassIntensity = state.settings.glassIntensity
+            ) {
                 PaynexOwnerApp(
                     state = state,
                     vm = vm,
+                    openCollectQr = openCollectQr,
                     onGoogleSignIn = { startGoogleSignIn(state.googleClientId) }
                 )
             }
@@ -121,6 +137,7 @@ class MainActivity : ComponentActivity() {
 private fun PaynexOwnerApp(
     state: OwnerUiState,
     vm: OwnerViewModel,
+    openCollectQr: Boolean = false,
     onGoogleSignIn: () -> Unit
 ) {
     when (state.route) {
@@ -137,18 +154,30 @@ private fun PaynexOwnerApp(
             onConfirm = vm::confirmFirstRunProfile,
             onSignOut = vm::signOut
         )
-        AppRoute.Main -> MainShell(state = state, vm = vm)
+        AppRoute.Main -> MainShell(state = state, vm = vm, openCollectQr = openCollectQr)
     }
 }
 
 @Composable
-private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
+private fun MainShell(state: OwnerUiState, vm: OwnerViewModel, openCollectQr: Boolean = false) {
     val c = LocalPaynexColors.current
-    var currentTab by remember { mutableStateOf(OwnerTab.Home) }
+    var currentTab by remember { mutableStateOf(if (openCollectQr) OwnerTab.Collect else OwnerTab.Home) }
     var showGateway by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf<MoreSection?>(null) }
+    var unlocked by remember { mutableStateOf(false) }
+    val lockRequired = state.settings.appLockEnabled && state.settings.pinHash.isNotBlank() && !unlocked
 
-    // System back from Gateway returns to More instead of leaving the app.
+    LaunchedEffect(openCollectQr) {
+        if (openCollectQr) currentTab = OwnerTab.Collect
+    }
+    // System back from Gateway / sections returns to More instead of leaving the app.
     BackHandler(enabled = showGateway) { showGateway = false }
+    BackHandler(enabled = section != null) { section = null }
+
+    if (lockRequired) {
+        AppLockGate(state = state, vm = vm, onUnlocked = { unlocked = true })
+        return
+    }
     val snackbarHost = remember { SnackbarHostState() }
 
     LaunchedEffect(state.errorMessage, state.infoMessage) {
@@ -166,7 +195,7 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
         topBar = {
             Box(modifier = Modifier.statusBarsPadding()) {
                 PaynexGlassHeader(
-                    title = if (showGateway) "Gateway" else when (currentTab) {
+                    title = if (showGateway) "Gateway" else if (section != null) section!!.title else when (currentTab) {
                         OwnerTab.Home -> "PAYNEX ONE"
                         OwnerTab.Collect -> "Collect"
                         OwnerTab.Orders -> "Orders"
@@ -182,6 +211,7 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
                 currentTab = currentTab,
                 onSelect = {
                     showGateway = false
+                    section = null
                     currentTab = it
                     vm.selectOrder(null)
                 }
@@ -209,35 +239,37 @@ private fun MainShell(state: OwnerUiState, vm: OwnerViewModel) {
                     onDismissSecret = vm::dismissGatewaySecret,
                     onClearError = vm::clearGatewayError
                 )
+            } else if (section != null) {
+                MoreSectionScreen(
+                    section = section!!,
+                    state = state,
+                    vm = vm,
+                    onBack = { section = null },
+                    onOpenGateway = { section = null; showGateway = true }
+                )
             } else when (currentTab) {
                 OwnerTab.Home -> DashboardScreen(
                     state = state,
-                    onRefresh = vm::refreshAllData,
+                    vm = vm,
                     onOpenOrder = { order ->
                         vm.selectOrder(order)
                         currentTab = OwnerTab.Orders
-                    }
+                    },
+                    onGoCollect = { currentTab = OwnerTab.Collect },
+                    onOpenSection = { section = it }
                 )
-                OwnerTab.Collect -> CollectScreen(
-                    state = state,
-                    onCreateOrder = vm::createCollectOrder,
-                    onCreateLink = vm::createShareableLink,
-                    onClearActive = vm::clearActiveCollect
-                )
+                OwnerTab.Collect -> CollectScreen(state = state, vm = vm)
                 OwnerTab.Orders -> OrdersScreen(
                     state = state,
-                    onFilterChange = vm::setOrderFilter,
-                    onSelectOrder = vm::selectOrder,
-                    onConfirmOrder = vm::confirmSelectedOrder,
-                    onRejectOrder = vm::rejectSelectedOrder
+                    vm = vm,
+                    onOpenSection = { section = it }
                 )
-                OwnerTab.Money -> LedgerScreen(state = state)
+                OwnerTab.Money -> LedgerScreen(state = state, vm = vm)
                 OwnerTab.More -> MoreScreen(
                     state = state,
-                    onToggleTheme = vm::toggleTheme,
-                    onDisableLink = vm::disableLink,
+                    vm = vm,
                     onOpenGateway = { showGateway = true },
-                    onSignOut = vm::signOut
+                    onOpenSection = { section = it }
                 )
             }
         }

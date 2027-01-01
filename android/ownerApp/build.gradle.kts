@@ -16,6 +16,25 @@ android {
         versionName = "1.0.0-stage1"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            // Stage-1.5: pin debug signing to the CI secret keystore when
+            // PAYNEX_DEBUG_KEYSTORE_PATH is set. Without an explicit config
+            // AGP resolves the debug keystore under the Android prefs root
+            // ($XDG_CONFIG_HOME/.android on Linux CI), NOT $HOME/.android
+            // where the workflow decoded the secret (keytool B2:FA... vs
+            // apksigner a2f121...). Local builds without the env var keep the
+            // AGP default behaviour.
+            val ciKeystore = System.getenv("PAYNEX_DEBUG_KEYSTORE_PATH")
+            if (!ciKeystore.isNullOrBlank()) {
+                storeFile = file(ciKeystore)
+                storePassword = System.getenv("PAYNEX_DEBUG_KEYSTORE_PASS") ?: "android"
+                keyAlias = System.getenv("PAYNEX_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("PAYNEX_DEBUG_KEY_PASS") ?: "android"
+            }
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

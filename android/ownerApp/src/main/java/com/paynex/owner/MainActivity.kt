@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startGoogleSignIn(clientId: String) {
+        if (!vm.beginGoogleSignIn()) return
         if (clientId.isBlank()) {
             vm.clearMessages()
             lifecycleScope.launch {

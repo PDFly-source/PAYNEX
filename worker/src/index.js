@@ -41,18 +41,21 @@ const sha256 = async (value) => {
 };
 async function enforceRateLimit(env, request, url) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const routeClass = (url.pathname === "/api/admin/key-login" || ["/api/native/owner/admin-key-login", "/api/native/owner/admin-key", "/api/native/owner/google-login", "/api/native/owner/google", "/api/native/owner/google-nonce", "/api/native/owner/nonce"].includes(url.pathname)) ? "admin-key-login" : url.pathname === "/api/native/owner/refresh" ? "native-owner-refresh" : url.pathname.startsWith("/api/native/owner/") ? "native-owner-session" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
-  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "native-owner-refresh" ? 30 : routeClass === "native-owner-session" ? 60 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
+  // Separate buckets: a Google attempt uses nonce + login, so sharing one
+  // 5/min bucket with admin-key exhausted after ~2 retries.
+  const routeClass = ["/api/native/owner/google-nonce", "/api/native/owner/nonce"].includes(url.pathname) ? "google-nonce" : ["/api/native/owner/google-login", "/api/native/owner/google"].includes(url.pathname) ? "google-login" : (url.pathname === "/api/admin/key-login" || ["/api/native/owner/admin-key-login", "/api/native/owner/admin-key"].includes(url.pathname)) ? "admin-key-login" : url.pathname === "/api/native/owner/refresh" ? "native-owner-refresh" : url.pathname.startsWith("/api/native/owner/") ? "native-owner-session" : url.pathname === "/api/checkout-sessions" ? "checkout-session" : url.pathname.startsWith("/api/checkout-sessions/") && url.pathname.endsWith("/events") ? "checkout-events" : url.pathname.startsWith("/api/pay/") && url.pathname.endsWith("/initiate") ? "payment-initiate" : "api";
+  const limit = routeClass === "admin-key-login" ? 5 : routeClass === "google-login" ? 10 : routeClass === "google-nonce" ? 20 : routeClass === "native-owner-refresh" ? 30 : routeClass === "native-owner-session" ? 60 : routeClass === "payment-initiate" ? 20 : routeClass === "checkout-session" ? 12 : routeClass === "checkout-events" ? 60 : 120;
   const windowSeconds = 60;
   const key = await sha256(routeClass + ":" + ip);
   try {
     const row = await env.DB.prepare(
-      "INSERT INTO rate_limits (key,window_started_at,request_count) VALUES (?,unixepoch(),1) ON CONFLICT(key) DO UPDATE SET request_count=CASE WHEN window_started_at <= unixepoch()-? THEN 1 ELSE request_count+1 END, window_started_at=CASE WHEN window_started_at <= unixepoch()-? THEN unixepoch() ELSE window_started_at END RETURNING request_count"
+      "INSERT INTO rate_limits (key,window_started_at,request_count) VALUES (?,unixepoch(),1) ON CONFLICT(key) DO UPDATE SET request_count=CASE WHEN window_started_at <= unixepoch()-? THEN 1 ELSE request_count+1 END, window_started_at=CASE WHEN window_started_at <= unixepoch()-? THEN unixepoch() ELSE window_started_at END RETURNING request_count, window_started_at"
     ).bind(key, windowSeconds, windowSeconds).first();
     const count = Number(row?.request_count || 0);
-    return count > limit ? { limited: true, retryAfter: windowSeconds } : { limited: false };
+    const retryAfter = Math.max(1, Number(row?.window_started_at || 0) + windowSeconds - Math.floor(Date.now() / 1000));
+    return count > limit ? { limited: true, retryAfter } : { limited: false };
   } catch {
-    return { limited: routeClass === "admin-key-login", unavailable: true };
+    return { limited: ["admin-key-login", "google-login", "google-nonce"].includes(routeClass), unavailable: true };
   }
 }
 const ADMIN_KEY_COOKIE = "__Host-paynex_admin_key";

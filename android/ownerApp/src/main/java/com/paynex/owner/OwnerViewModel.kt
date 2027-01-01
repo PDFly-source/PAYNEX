@@ -171,6 +171,13 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Guard against double-taps burning the auth rate limit. Returns false if a sign-in is already running. */
+    fun beginGoogleSignIn(): Boolean {
+        if (_ui.value.loading) return false
+        _ui.update { it.copy(loading = true, errorMessage = null) }
+        return true
+    }
+
     suspend fun requestGoogleNonce(): String = PaynexApi.postGoogleNonce(_ui.value.baseUrl).getString("nonce")
 
     fun completeGoogleSignIn(idToken: String, nonce: String) {

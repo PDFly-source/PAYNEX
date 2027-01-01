@@ -674,7 +674,20 @@ export default {
       url.pathname === "/api/v1/audit-logs" || url.pathname.startsWith("/api/v1/audit-logs/") ||
       url.pathname === "/api/v1/summary" || url.pathname.startsWith("/api/v1/summary/") ||
       url.pathname === "/api/v1/analytics" || url.pathname.startsWith("/api/v1/analytics/") ||
-      url.pathname === "/api/v1/foundation" || url.pathname.startsWith("/api/v1/foundation/")
+      url.pathname === "/api/v1/foundation" || url.pathname.startsWith("/api/v1/foundation/") ||
+      url.pathname === "/api/v1/provider-connections" || url.pathname.startsWith("/api/v1/provider-connections/") ||
+      url.pathname === "/api/v1/routing-rules" || url.pathname.startsWith("/api/v1/routing-rules/") ||
+      url.pathname === "/api/v1/reconciliation" || url.pathname.startsWith("/api/v1/reconciliation/") ||
+      url.pathname === "/api/v1/saas" || url.pathname.startsWith("/api/v1/saas/")
+    ) {
+      return json({ error: "Legacy merchant endpoint retired; use Stage 1 owner endpoints", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
+    }
+    if (
+      url.pathname === "/api/applications" ||
+      url.pathname === "/api/merchant/kyc-documents" ||
+      url.pathname === "/api/merchant/mode-onboarding" ||
+      url.pathname === "/api/merchant/applications" ||
+      (request.method === "POST" && /^\/api\/admin\/merchants\/[0-9a-f-]{36}\/(limited-access|approve|reactivate)$/i.test(url.pathname))
     ) {
       return json({ error: "Legacy merchant endpoint retired; use Stage 1 owner endpoints", code: "legacy_endpoint_retired", bank_verified: false }, 410, origin);
     }
@@ -696,8 +709,8 @@ export default {
       if (personalResponse) return personalResponse;
     }
     if (url.pathname.startsWith("/api/v1/localproof/")) {
-      const isObservationPost = url.pathname === "/api/v1/localproof/observations" && request.method === "POST";
-      if (!isObservationPost) {
+      const isDeviceSignedEventPost = url.pathname === "/api/v1/localproof/events" && request.method === "POST";
+      if (!isDeviceSignedEventPost) {
         const ownerSession = await verifyNativeOwnerAccess(request, env);
         if (!ownerSession && isMerchantApiKey) {
           return json({ error: "LocalProof management is owner-only", code: "owner_only" }, 403, origin);
@@ -1175,7 +1188,7 @@ export default {
           await env.DB.prepare("INSERT INTO merchants (id,business_name,email,upi_id,currency,status) VALUES (?,?,?,?,'INR','pending')").bind(merchantId,businessName,email,upiId).run();
            await env.DB.prepare("UPDATE merchant_mode_onboarding SET merchant_id=?,updated_at=datetime('now') WHERE lower(applicant_email)=lower(?) AND merchant_id IS NULL").bind(merchantId,email).run();
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id,metadata_json) VALUES (?,?,'admin','merchant.created','merchant',?,?)").bind(makeId(),merchantId,merchantId,JSON.stringify({source:"admin_dashboard"})).run();
-          return json({merchant_id:merchantId,business_name:businessName,email,status:"pending",next_step:"Admin approval is required before an API key is issued."},201,origin);
+          return json({merchant_id:merchantId,business_name:businessName,email,status:"pending",next_step:"Merchant API-key issuance is retired in Stage 1 owner-only mode; approval does not issue API keys or enable merchant collection."},201,origin);
         }
         if (request.method === "GET" && url.pathname === "/api/admin/merchants") {
           const status = url.searchParams.get("status") || "pending";
@@ -1244,7 +1257,7 @@ export default {
           if (!updated.meta?.changes) return json({ error: "Merchant not found or status has changed" }, 409, origin);
           await env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,actor,action,resource_type,resource_id) VALUES (?,?,'admin',?,'merchant',?)")
             .bind(makeId(), merchantId, "merchant." + action, merchantId).run();
-          return json({ merchant_id: merchantId, status: nextStatus, ...(action === "approve" ? { api_key_issuance_retired: true } : {}) }, 200, origin);
+          return json({ merchant_id: merchantId, status: nextStatus, ...(action === "approve" ? { api_key_issuance_retired: true, merchant_surface_retired: true, note: "Approval records merchant status only; Stage 1 merchant API surface is retired (410) and no API key is issued." } : {}) }, 200, origin);
         }
         if (request.method === "POST" && url.pathname === "/api/admin/legacy-applications/import") {
           const rawBody = await request.text();

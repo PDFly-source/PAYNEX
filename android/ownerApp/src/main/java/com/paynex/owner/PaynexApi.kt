@@ -1,52 +1,161 @@
 package com.paynex.owner
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+class PaynexHttpException(val statusCode: Int, val errorCode: String?, message: String) : IllegalStateException(message)
+
 object PaynexApi {
-    private fun call(
+    private suspend fun call(
         base: String,
         path: String,
         method: String,
-        credentialHeader: Pair<String, String>?,
-        body: JSONObject?
-    ): JSONObject {
-        require(base.startsWith("https://", true)) { "HTTPS Worker URL required" }
-        val connection = URL(base.trimEnd('/') + path).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = method
-            connection.connectTimeout = 15000
-            connection.readTimeout = 15000
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Cache-Control", "no-store")
-            credentialHeader?.let { connection.setRequestProperty(it.first, it.second) }
+        accessToken: String? = null,
+        idempotencyKey: String? = null,
+        body: JSONObject? = null
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val hostError = OwnerCore.validateHttpsBase(base)
+        require(hostError == null) { hostError ?: "Invalid Worker URL" }
+        val connection = (URL(base.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Cache-Control", "no-store")
+            setRequestProperty("X-Paynex-Device", "android-compose")
+            if (!accessToken.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $accessToken")
+            if (!idempotencyKey.isNullOrBlank()) setRequestProperty("Idempotency-Key", idempotencyKey)
             if (body != null) {
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
+        }
+        try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val raw = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            val parsed = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
             if (code !in 200..299) {
-                val safe = try { JSONObject(raw).optString("error", "Request failed") } catch (_: Exception) { "Request failed" }
-                throw PaynexHttpException(code, safe)
+                val errCode = parsed.optString("code", "").ifBlank { null }
+                val errMsg = parsed.optString("error", "Request failed")
+                throw PaynexHttpException(code, errCode, OwnerCore.friendlyApiError(code, errCode, errMsg))
             }
-            return JSONObject(raw)
+            parsed
         } finally {
             connection.disconnect()
         }
     }
 
-    fun request(base: String, path: String, method: String = "GET", key: String, body: JSONObject? = null) =
-        call(base, path, method, "x-api-key" to key, body)
+    suspend fun getPublicConfig(base: String) = call(base, "/api/config", "GET")
 
-    fun ownerRequest(base: String, path: String, method: String = "GET", token: String, body: JSONObject? = null) =
-        call(base, path, method, "Authorization" to "Bearer $token", body)
+    suspend fun postGoogleNonce(base: String) = call(base, "/api/native/owner/nonce", "POST")
 
-    fun publicRequest(base: String, path: String, method: String = "GET", body: JSONObject? = null) =
-        call(base, path, method, null, body)
+    suspend fun postGoogleLogin(base: String, idToken: String, nonce: String) = call(
+        base, "/api/native/owner/google", "POST",
+        body = JSONObject().put("id_token", idToken).put("nonce", nonce)
+    )
+
+    suspend fun postAdminKeyLogin(base: String, key: String) = call(
+        base, "/api/native/owner/admin-key", "POST",
+        body = JSONObject().put("key", key.trim())
+    )
+
+    suspend fun postRefresh(base: String, refreshToken: String) = call(
+        base, "/api/native/owner/refresh", "POST",
+        body = JSONObject().put("refresh_token", refreshToken)
+    )
+
+    suspend fun postLogout(base: String, refreshToken: String, accessToken: String?) = call(
+        base, "/api/native/owner/logout", "POST",
+        accessToken = accessToken,
+        body = if (refreshToken.isNotBlank()) JSONObject().put("refresh_token", refreshToken) else JSONObject()
+    )
+
+    suspend fun getMe(base: String, accessToken: String) =
+        call(base, "/api/native/owner/me", "GET", accessToken = accessToken)
+
+    suspend fun getOwnerProfile(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/profile", "GET", accessToken = accessToken)
+
+    suspend fun patchOwnerProfile(base: String, accessToken: String, upiId: String, payeeName: String, collectionEnabled: Boolean) = call(
+        base, "/api/v1/owner/profile", "PATCH", accessToken = accessToken,
+        body = JSONObject().put("upi_id", upiId.trim()).put("payee_name", payeeName.trim()).put("collection_enabled", collectionEnabled)
+    )
+
+    suspend fun getDashboardStats(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/dashboard/stats", "GET", accessToken = accessToken)
+
+    suspend fun getDashboardTimeseries(base: String, accessToken: String, days: Int = 7) =
+        call(base, "/api/v1/owner/dashboard/timeseries?days=$days", "GET", accessToken = accessToken)
+
+    suspend fun createOrder(
+        base: String,
+        accessToken: String,
+        idempotencyKey: String,
+        amountMinor: Long,
+        note: String?,
+        expiryMinutes: Int
+    ) = call(
+        base, "/api/v1/owner/orders", "POST",
+        accessToken = accessToken,
+        idempotencyKey = idempotencyKey,
+        body = JSONObject().put("amount_minor", amountMinor).put("note", note ?: "").put("expiry_minutes", expiryMinutes)
+    )
+
+    suspend fun listOrders(base: String, accessToken: String, status: String? = null): JSONObject {
+        val q = if (status.isNullOrBlank() || status == "all") "" else "?status=$status"
+        return call(base, "/api/v1/owner/orders$q", "GET", accessToken = accessToken)
+    }
+
+    suspend fun getOrder(base: String, accessToken: String, orderId: String) =
+        call(base, "/api/v1/owner/orders/$orderId", "GET", accessToken = accessToken)
+
+    suspend fun cancelOrder(base: String, accessToken: String, orderId: String) =
+        call(base, "/api/v1/owner/orders/$orderId/cancel", "POST", accessToken = accessToken, body = JSONObject())
+
+    suspend fun confirmOrder(base: String, accessToken: String, orderId: String, attestation: Boolean, utr: String?) = call(
+        base, "/api/v1/owner/orders/$orderId/confirm", "POST",
+        accessToken = accessToken,
+        body = JSONObject().put("attestation", attestation).apply { if (!utr.isNullOrBlank()) put("utr", utr.trim()) }
+    )
+
+    suspend fun rejectOrder(base: String, accessToken: String, orderId: String, reason: String) = call(
+        base, "/api/v1/owner/orders/$orderId/reject", "POST",
+        accessToken = accessToken,
+        body = JSONObject().put("reason", reason.ifBlank { "Rejected by owner" })
+    )
+
+    suspend fun createPaymentLink(
+        base: String,
+        accessToken: String,
+        idempotencyKey: String,
+        amountMinor: Long,
+        label: String?,
+        note: String?,
+        expiryMinutes: Int?
+    ) = call(
+        base, "/api/v1/owner/payment-links", "POST",
+        accessToken = accessToken,
+        idempotencyKey = idempotencyKey,
+        body = JSONObject().put("amount_minor", amountMinor)
+            .put("label", label ?: "")
+            .put("note", note ?: "")
+            .apply { if (expiryMinutes != null) put("expiry_minutes", expiryMinutes) }
+    )
+
+    suspend fun listPaymentLinks(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/payment-links", "GET", accessToken = accessToken)
+
+    suspend fun disablePaymentLink(base: String, accessToken: String, linkId: String) =
+        call(base, "/api/v1/owner/payment-links/$linkId/disable", "POST", accessToken = accessToken, body = JSONObject())
+
+    suspend fun getLedger(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/ledger", "GET", accessToken = accessToken)
+
+    suspend fun getLedgerSummary(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/ledger/summary", "GET", accessToken = accessToken)
 }
-
-class PaynexHttpException(val statusCode: Int, message: String) : IllegalStateException(message)

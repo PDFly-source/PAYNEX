@@ -105,6 +105,7 @@ fun CollectScreen(
 
     // Open-UPI chooser + return-without-payment fallback.
     var showUpiChooser by remember { mutableStateOf(false) }
+    var showQrSendSheet by remember { mutableStateOf(false) }
     var showUpiFallback by remember { mutableStateOf(false) }
     var awaitingUpiReturn by remember { mutableStateOf(false) }
     var leftAppForUpi by remember { mutableStateOf(false) }
@@ -163,7 +164,7 @@ fun CollectScreen(
             awaitingUpiReturn = false
             showUpiChooser = false
             showUpiFallback = true
-            vm.showInfo("No UPI app could open that request. Use QR scan or copy the UPI ID and exact amount.")
+            vm.showInfo("No UPI app could open that request — it may be blocked. Scan or save/share the QR, or copy the UPI ID and exact amount.")
         } else {
             showUpiChooser = false
         }
@@ -441,6 +442,16 @@ fun CollectScreen(
                         )
                     }
                     Spacer(Modifier.height(16.dp))
+                    if (activeOrder.status != "confirmed") {
+                        Eyebrow("1. Scan QR to pay (recommended)", c.confirmed)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Scan with any UPI app. On this phone, save or share the QR " +
+                                "image and open it from your UPI app's Scan \u2192 gallery option.",
+                            fontSize = 12.sp, color = c.textMuted
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
 
                     // QR stays solid white/black; only the frame outside it is glass.
                     val qrScale = remember(activeOrder.id) { Animatable(0.92f) }
@@ -471,7 +482,9 @@ fun CollectScreen(
                             c.observed
                         )
                         "confirmed" -> HonestBanner(
-                            if (activeOrder.autoConfirmed) {
+                            if (activeOrder.confirmationLabel.isNotBlank()) {
+                                activeOrder.confirmationLabel + ". Bank verified: No."
+                            } else if (activeOrder.autoConfirmed) {
                                 "Auto-confirmed • Notification matched. Bank verified: No."
                             } else {
                                 "Confirmed by owner. Bank verified: No."
@@ -479,8 +492,13 @@ fun CollectScreen(
                             c.confirmed
                         )
                         else -> HonestBanner(
-                            "Bank verified: No • Exact amount. Auto-confirms when the " +
-                                "Paytm/Slice credit notification matches.",
+                            if (activeOrder.isMerchantOrder)
+                                "Merchant payment • Bank verified: No • Exact amount. " +
+                                    "Open UPI App is the primary route; QR is fallback. " +
+                                    "Auto-confirms on notification or screenshot/UTR match."
+                            else
+                                "Bank verified: No • Exact amount. Auto-confirms when the " +
+                                    "Paytm/Slice credit notification matches.",
                             c.pending
                         )
                     }
@@ -498,58 +516,128 @@ fun CollectScreen(
                             }
                         )
                     } else {
-                        PaynexPrimaryButton(
-                            text = "Open UPI App",
-                            onClick = { showUpiChooser = true }
+                        // Primary: QR image actions (device-proven scan path).
+                        fun qrBitmap() = com.paynex.owner.ShareExport.qrCardBitmap(
+                            activeOrder.upiIntent, state.settings.qrCardTitle,
+                            activeOrder.payableAmountMinor, state.profile.payeeName,
+                            state.profile.upiId, state.settings.qrCardFooter,
+                            state.settings.qrShowAmount
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    val bmp = qrBitmap()
+                                    vm.showInfo(
+                                        if (bmp != null && com.paynex.owner.ShareExport
+                                                .saveBitmapToGallery(
+                                                    context, bmp,
+                                                    "paynex-qr-${activeOrder.reference}.png"
+                                                )
+                                        ) "QR saved to Pictures/PAYNEX — open it from your UPI app's Scan \u2192 gallery"
+                                        else "Could not save QR"
+                                    )
+                                },
+                                shape = PaynexTokens.RadiusButton,
+                                modifier = Modifier.weight(1f).height(52.dp)
+                            ) { Text("Save QR", fontWeight = FontWeight.Bold) }
+                            Button(
+                                onClick = {
+                                    val bmp = qrBitmap()
+                                    if (bmp == null || !com.paynex.owner.ShareExport.shareBitmap(
+                                            context, bmp,
+                                            "paynex-qr-${activeOrder.reference}.png", "Share QR"
+                                        )
+                                    ) vm.showInfo("Could not create QR image")
+                                },
+                                shape = PaynexTokens.RadiusButton,
+                                modifier = Modifier.weight(1f).height(52.dp)
+                            ) { Text("Share QR", fontWeight = FontWeight.Bold) }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showQrSendSheet = true },
+                            shape = PaynexTokens.RadiusButton,
+                            border = BorderStroke(1.dp, c.accentCyan.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.accentCyan),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                        ) { Text("Send QR to a UPI App", fontWeight = FontWeight.Bold) }
+                        Spacer(Modifier.height(16.dp))
+
+                        // Primary alternative: copy UPI ID + exact amount.
+                        Eyebrow("2. Or copy and pay manually", c.accentCyan)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    copyText(context, "UPI ID",
+                                        if (activeOrder.isMerchantOrder &&
+                                            state.settings.merchantVpa.isNotBlank())
+                                            state.settings.merchantVpa
+                                        else state.profile.upiId)
+                                    vm.showInfo("UPI ID copied")
+                                },
+                                shape = PaynexTokens.RadiusButton,
+                                border = BorderStroke(1.dp, c.glassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textPrimary),
+                                modifier = Modifier.weight(1f).height(52.dp)
+                            ) { Text("Copy UPI ID") }
+                            OutlinedButton(
+                                onClick = {
+                                    copyText(
+                                        context, "Amount",
+                                        "%.2f".format(
+                                            java.util.Locale.US,
+                                            activeOrder.payableAmountMinor / 100.0
+                                        )
+                                    )
+                                    vm.showInfo("Exact amount copied")
+                                },
+                                shape = PaynexTokens.RadiusButton,
+                                border = BorderStroke(1.dp, c.glassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textPrimary),
+                                modifier = Modifier.weight(1f).height(52.dp)
+                            ) {
+                                Text(
+                                    "Copy " + OwnerCore.formatMinor(activeOrder.payableAmountMinor)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Choose your UPI app. If it declines, that is your app/bank's " +
-                                "own security rule — PAYNEX cannot override it. QR scan and " +
-                                "copy UPI ID + exact amount always remain available.",
+                            OwnerCore.mobilePaymentGuidance(
+                                state.profile.upiId, state.profile.payeeName,
+                                activeOrder.payableAmountMinor
+                            ),
                             fontSize = 12.sp, color = c.textMuted
                         )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Spacer(Modifier.height(16.dp))
+
+                        // Secondary only: app-to-app intent may be blocked
+                        // (NPCI P2P-intent rule / Paytm UPI Risk Policy).
                         OutlinedButton(
-                            onClick = { copyText(context, "UPI ID", state.profile.upiId) },
+                            onClick = { showUpiChooser = true },
                             shape = PaynexTokens.RadiusButton,
                             border = BorderStroke(1.dp, c.glassBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textPrimary),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("Copy UPI") }
-                        OutlinedButton(
-                            onClick = {
-                                copyText(
-                                    context, "Amount",
-                                    "%.2f".format(java.util.Locale.US, activeOrder.payableAmountMinor / 100.0)
-                                )
-                                vm.showInfo("Exact amount copied")
-                            },
-                            shape = PaynexTokens.RadiusButton,
-                            border = BorderStroke(1.dp, c.glassBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textPrimary),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("Copy Amount") }
-                        OutlinedButton(
-                            onClick = {
-                                val bmp = com.paynex.owner.ShareExport.qrCardBitmap(
-                                    activeOrder.upiIntent, state.settings.qrCardTitle,
-                                    activeOrder.payableAmountMinor, state.profile.payeeName,
-                                    state.profile.upiId, state.settings.qrCardFooter,
-                                    state.settings.qrShowAmount
-                                )
-                                if (bmp == null || !com.paynex.owner.ShareExport.shareBitmap(
-                                        context, bmp, "paynex-qr-${activeOrder.reference}.png", "Share QR"
-                                    )
-                                ) vm.showInfo("Could not create QR image")
-                            },
-                            shape = PaynexTokens.RadiusButton,
-                            border = BorderStroke(1.dp, c.glassBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textPrimary),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("Share QR") }
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textSecondary),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                        ) {
+                            Text(
+                                if (activeOrder.isMerchantOrder)
+                                    "Open UPI App (merchant payment)"
+                                else
+                                    "3. " + OwnerCore.UPI_INTENT_MAY_BE_BLOCKED_LABEL,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (activeOrder.isMerchantOrder)
+                                "Merchant intent (pa/pn/mc/tr/tn/am/cu/mode) to your " +
+                                    "verified merchant VPA — the no-block route. Payer " +
+                                    "app/bank can still decline for limits/risk/self-pay."
+                            else OwnerCore.UPI_INTENT_NOTICE,
+                            fontSize = 12.sp, color = c.textMuted
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     TextButton(
@@ -575,6 +663,30 @@ fun CollectScreen(
             autoConfirmed = activeOrder.autoConfirmed,
             reference = activeOrder.reference,
             onDismiss = { showSuccess = false }
+        )
+    }
+    if (activeOrder != null && showQrSendSheet && activeOrder.status != "confirmed") {
+        QrSendToAppSheet(
+            intentUri = activeOrder.upiIntent,
+            onDismiss = { showQrSendSheet = false },
+            onSend = { app ->
+                showQrSendSheet = false
+                val bmp = com.paynex.owner.ShareExport.qrCardBitmap(
+                    activeOrder.upiIntent, state.settings.qrCardTitle,
+                    activeOrder.payableAmountMinor, state.profile.payeeName,
+                    state.profile.upiId, state.settings.qrCardFooter,
+                    state.settings.qrShowAmount
+                )
+                val sent = bmp != null && com.paynex.owner.ShareExport.shareBitmapToPackage(
+                    context, bmp, "paynex-qr-${activeOrder.reference}.png", app.packageName
+                )
+                if (!sent) {
+                    vm.showInfo(
+                        "${app.label} could not receive the QR image. " +
+                            "Use Save QR, then open it from the app's Scan \u2192 gallery."
+                    )
+                }
+            }
         )
     }
     if (activeOrder != null && showUpiChooser) {
@@ -707,9 +819,22 @@ private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel)
     var kiosk by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val active = state.settings.activeUpi(state.profile.upiId, state.profile.payeeName)
     val minor = OwnerCore.parseAmountToMinor(posAmount)
-    val payload = if (minor != null && OwnerCore.isValidUpiId(active.upiId)) {
+    val merchantPos = state.settings.merchantModeActive
+    val posPayeeName = if (merchantPos) state.settings.merchantName else active.payeeName
+    val posUpiId = if (merchantPos) state.settings.merchantVpa else active.upiId
+    val payload = if (minor != null && OwnerCore.isValidUpiId(posUpiId)) {
         runCatching {
-            OwnerCore.buildUpiIntent(active.upiId, active.payeeName, minor, "PAYNEX-POS")
+            if (merchantPos) {
+                com.paynex.owner.VerifyIntentCore.buildMerchantUpiIntent(
+                    posUpiId, posPayeeName, minor,
+                    "PNXPOS" + System.currentTimeMillis().toString().takeLast(10),
+                    state.settings.merchantMcc,
+                    state.settings.merchantOrgid.ifBlank { null },
+                    "PAYNEX POS"
+                )
+            } else {
+                OwnerCore.buildUpiIntent(active.upiId, active.payeeName, minor, "PAYNEX-POS")
+            }
         }.getOrNull()
     } else null
 
@@ -717,7 +842,8 @@ private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel)
         Eyebrow("POS • Dynamic QR", c.accentCyan)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Instant counter QR for ${active.payeeName} (${active.upiId}). " +
+            "Instant counter QR for $posPayeeName ($posUpiId)" +
+                (if (merchantPos) " • Merchant Intent Mode. " else ". ") +
                 "Dynamic QR is untracked — use Create Tracked Order above for auto-confirm matching.",
             fontSize = 12.sp, color = c.textMuted
         )
@@ -760,7 +886,7 @@ private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "${state.settings.qrCardTitle} • ${OwnerCore.formatMinor(minor)} • ${active.payeeName}",
+                "${state.settings.qrCardTitle} • ${OwnerCore.formatMinor(minor)} • $posPayeeName",
                 fontSize = 13.sp, color = c.textSecondary,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
@@ -785,6 +911,41 @@ private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel)
                             "QR saved to Pictures/PAYNEX" else "Could not save QR"
                     )
                 }, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            var showPosSend by remember(payload) { mutableStateOf(false) }
+            GhostSmallButton("Send QR to a UPI App", { showPosSend = true }, Modifier.fillMaxWidth())
+            Text(
+                if (merchantPos)
+                    "Merchant QR/intent to your verified merchant VPA — the no-block route."
+                else
+                    "Scan QR is the reliable way to pay. App-to-app requests to a personal " +
+                        "UPI ID may be blocked (NPCI rule since 1 April 2024).",
+                fontSize = 11.sp, color = c.textMuted
+            )
+            if (showPosSend) {
+                QrSendToAppSheet(
+                    intentUri = payload,
+                    onDismiss = { showPosSend = false },
+                    onSend = { app ->
+                        showPosSend = false
+                        val bmp = com.paynex.owner.ShareExport.qrCardBitmap(
+                            payload, state.settings.qrCardTitle, minor,
+                            active.payeeName, active.upiId,
+                            state.settings.qrCardFooter, state.settings.qrShowAmount
+                        )
+                        val sent = bmp != null &&
+                            com.paynex.owner.ShareExport.shareBitmapToPackage(
+                                context, bmp, "paynex-pos-qr.png", app.packageName
+                            )
+                        if (!sent) {
+                            vm.showInfo(
+                                "${app.label} could not receive the QR image. " +
+                                    "Use Save QR, then open it from the app's Scan \u2192 gallery."
+                            )
+                        }
+                    }
+                )
             }
         } else {
             Text("Enter an amount to generate the dynamic QR instantly.",
@@ -908,6 +1069,89 @@ private fun KioskDialog(
     }
 }
 
+
+/**
+ * Send the QR image straight to one chosen UPI app. Apps that support
+ * it open the image in their QR scanner (gallery-scan); others may
+ * only show the image — the copy says so and points at Save QR +
+ * Scan \u2192 gallery instead of promising it works everywhere.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QrSendToAppSheet(
+    intentUri: String,
+    onDismiss: () -> Unit,
+    onSend: (DiscoveredUpiApp) -> Unit
+) {
+    val c = LocalPaynexColors.current
+    val context = LocalContext.current
+    val apps = remember(intentUri) {
+        runCatching { UpiApps.discover(context, intentUri) }.getOrElse { emptyList() }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        contentColor = c.textPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "Send QR to a UPI app",
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                "Choose your UPI app. Where the app supports it, the QR image opens " +
+                    "in its scanner. If it only shows the image, use Save QR and open " +
+                    "it from the app's Scan \u2192 gallery option instead.",
+                fontSize = 13.sp, color = c.textSecondary
+            )
+            if (apps.isEmpty()) {
+                HonestBanner(
+                    "PAYNEX could not list a UPI app here. Use Save QR, then open the " +
+                        "saved image from your UPI app's Scan \u2192 gallery option, or " +
+                        "share the QR and pick your app in the share sheet.",
+                    c.pending
+                )
+            } else {
+                apps.forEach { app ->
+                    Surface(
+                        shape = PaynexTokens.RadiusButton,
+                        color = c.glassFill,
+                        border = BorderStroke(1.dp, c.glassBorder),
+                        modifier = Modifier.fillMaxWidth().clickable { onSend(app) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (app.icon != null) {
+                                Image(
+                                    bitmap = app.icon.asImageBitmap(),
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(36.dp).clip(PaynexTokens.RadiusButton)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            Text(
+                                app.label,
+                                fontWeight = FontWeight.Bold, color = c.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("\u203a", color = c.accentCyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
 // ================= Open UPI App chooser + fallback =================
 
 /**
@@ -916,9 +1160,9 @@ private fun KioskDialog(
  * listed even when an intent query misses them) × intent variants
  * (no-name first/recommended, then with-name, then minimal; never
  * tr/tn). The system chooser button is always offered — Android's
- * chooser is authoritative. A payer app/bank may still decline for
- * its own security or self-payment rules — the copy says so plainly;
- * no variant is presented as guaranteed.
+ * chooser is authoritative. This whole path is secondary and may be
+ * blocked (NPCI P2P-intent rule since 1 Apr 2024; Paytm UPI Risk
+ * Policy) — the copy says so plainly; no variant is guaranteed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -960,9 +1204,10 @@ private fun UpiAppChooserSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                "Pay ${OwnerCore.formatMinor(order.payableAmountMinor)} with",
+                "Pay ${OwnerCore.formatMinor(order.payableAmountMinor)} with (may be blocked)",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold
             )
+            HonestBanner(OwnerCore.UPI_INTENT_NOTICE, c.pending)
             Text(
                 "To $payeeName • $upiId. Exact amount — do not change it.",
                 fontSize = 13.sp, color = c.textSecondary
@@ -1022,7 +1267,7 @@ private fun UpiAppChooserSheet(
                                 Text(
                                     app.label +
                                         if (com.paynex.owner.UpiApps.isRecommended(app.packageName)) {
-                                            "  •  Recommended"
+                                            "  •  Bank UPI app"
                                         } else "",
                                     fontWeight = FontWeight.Bold, color = c.textPrimary
                                 )
@@ -1030,7 +1275,7 @@ private fun UpiAppChooserSheet(
                                     Text(
                                         "Wallet app — may decline paying a personal UPI ID " +
                                             "(its own security rule; PAYNEX cannot override it). " +
-                                            "Bank UPI apps above are recommended.",
+                                            "QR scan above is the reliable way.",
                                         fontSize = 11.sp, color = c.pending
                                     )
                                 } else if (!app.canHandleIntent) {
@@ -1051,10 +1296,10 @@ private fun UpiAppChooserSheet(
                 )
             }
             Text(
-                "If your app declines (for example a wallet account that does not permit " +
-                    "paying a personal UPI ID, or a self-payment block), that is your app/bank's " +
-                    "own security rule and PAYNEX cannot override it. Try another app, a simpler " +
-                    "request type above, QR scan, or copy UPI ID + exact amount.",
+                "If your app declines, scan or save/share the QR instead, or copy the " +
+                    "UPI ID and exact amount. " + OwnerCore.mobilePaymentGuidance(
+                        upiId, payeeName, order.payableAmountMinor
+                    ),
                 fontSize = 12.sp, color = c.textMuted
             )
             Spacer(Modifier.height(12.dp))
@@ -1100,14 +1345,16 @@ private fun UpiFallbackSheet(
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold
             )
             HonestBanner(
-                "If your UPI app declined, that is your app/bank's own security rule " +
-                    "(some wallet accounts do not permit paying a personal UPI ID from an " +
-                    "app request; paying your own UPI ID may be blocked as self-payment). " +
-                    "PAYNEX cannot override your app or bank. The ways below still work.",
+                "App-to-app requests to a personal UPI ID may be blocked: since " +
+                    "1 April 2024 NPCI does not allow them, and Paytm and other apps " +
+                    "decline under their UPI Risk Policy. PAYNEX cannot override your " +
+                    "app or bank, and no app request is guaranteed. The ways below work.",
                 c.pending
             )
             Text(
-                "Fastest reliable way: scan this QR with any UPI app (another phone works too).",
+                "1. Scan QR to pay (recommended) — with any UPI app, another phone works too. " +
+                    "On this phone, save or share the QR image and open it from your UPI " +
+                    "app's Scan \u2192 gallery option.",
                 fontSize = 13.sp, color = c.textSecondary
             )
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1134,23 +1381,46 @@ private fun UpiFallbackSheet(
                     modifier = Modifier.weight(1f).height(50.dp)
                 ) { Text("Copy ₹$amountText") }
             }
+            fun fallbackQrBitmap() = com.paynex.owner.ShareExport.qrCardBitmap(
+                order.upiIntent, qrCardTitle, order.payableAmountMinor,
+                payeeName, upiId, qrCardFooter, qrShowAmount
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
+                Button(
                     onClick = {
-                        val bmp = com.paynex.owner.ShareExport.qrCardBitmap(
-                            order.upiIntent, qrCardTitle, order.payableAmountMinor,
-                            payeeName, upiId, qrCardFooter, qrShowAmount
+                        val bmp = fallbackQrBitmap()
+                        onInfo(
+                            if (bmp != null && com.paynex.owner.ShareExport.saveBitmapToGallery(
+                                    context, bmp, "paynex-qr-${order.reference}.png"
+                                )
+                            ) "QR saved to Pictures/PAYNEX — open it from your UPI app's Scan \u2192 gallery"
+                            else "Could not save QR"
                         )
+                    },
+                    shape = PaynexTokens.RadiusButton,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) { Text("Save QR", fontWeight = FontWeight.Bold) }
+                Button(
+                    onClick = {
+                        val bmp = fallbackQrBitmap()
                         if (bmp == null || !com.paynex.owner.ShareExport.shareBitmap(
                                 context, bmp, "paynex-qr-${order.reference}.png", "Share QR"
                             )
                         ) onInfo("Could not create QR image")
                     },
                     shape = PaynexTokens.RadiusButton,
-                    border = BorderStroke(1.dp, c.glassBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textPrimary),
                     modifier = Modifier.weight(1f).height(50.dp)
-                ) { Text("Share QR") }
+                ) { Text("Share QR", fontWeight = FontWeight.Bold) }
+            }
+            var showFallbackSend by remember(order.id) { mutableStateOf(false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { showFallbackSend = true },
+                    shape = PaynexTokens.RadiusButton,
+                    border = BorderStroke(1.dp, c.accentCyan.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = c.accentCyan),
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) { Text("Send QR to a UPI App") }
                 OutlinedButton(
                     onClick = {
                         copyText(context, "PAYNEX payment", "$upiId\n$amountText")
@@ -1162,7 +1432,43 @@ private fun UpiFallbackSheet(
                     modifier = Modifier.weight(1f).height(50.dp)
                 ) { Text("Copy Both") }
             }
-            PaynexPrimaryButton(text = "Try Another UPI App", onClick = onTryAnotherApp)
+            if (showFallbackSend) {
+                QrSendToAppSheet(
+                    intentUri = order.upiIntent,
+                    onDismiss = { showFallbackSend = false },
+                    onSend = { app ->
+                        showFallbackSend = false
+                        val bmp = fallbackQrBitmap()
+                        val sent = bmp != null &&
+                            com.paynex.owner.ShareExport.shareBitmapToPackage(
+                                context, bmp, "paynex-qr-${order.reference}.png",
+                                app.packageName
+                            )
+                        if (!sent) {
+                            onInfo(
+                                "${app.label} could not receive the QR image. " +
+                                    "Use Save QR, then open it from the app's Scan \u2192 gallery."
+                            )
+                        }
+                    }
+                )
+            }
+            Text(
+                OwnerCore.mobilePaymentGuidance(upiId, payeeName, order.payableAmountMinor),
+                fontSize = 12.sp, color = c.textMuted
+            )
+            OutlinedButton(
+                onClick = onTryAnotherApp,
+                shape = PaynexTokens.RadiusButton,
+                border = BorderStroke(1.dp, c.glassBorder),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.textSecondary),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Text(
+                    "3. " + OwnerCore.UPI_INTENT_MAY_BE_BLOCKED_LABEL,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.align(Alignment.CenterHorizontally).defaultMinSize(minHeight = 48.dp)

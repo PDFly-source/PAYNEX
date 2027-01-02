@@ -49,7 +49,7 @@ class OwnerCoreTest {
     fun `upi intent uses exact amount, URL-encoded payee name, and order reference`() {
         val intent = OwnerCore.buildUpiIntent("owner@upi", "Example Owner", 500L, "PNX123456", "Coffee")
         assertEquals(
-            "upi://pay?pa=owner%40upi&pn=Example%20Owner&am=5.00&cu=INR&tr=PNX123456&tn=Coffee",
+            "upi://pay?pa=owner@upi&pn=Example%20Owner&am=5.00&cu=INR&tr=PNX123456&tn=Coffee",
             intent
         )
     }
@@ -57,9 +57,10 @@ class OwnerCoreTest {
     @Test
     fun `open upi app intent defaults to no-name pa am cu only, qr keeps tr tn`() {
         // Default is no_name: pn is a risk trigger (Paytm/FamX evidence).
+        // pa is verbatim "@" (never %40), pn is %20.
         val simple = OwnerCore.buildSimpleUpiIntent("kr69@ptyes", "prasanta kr das", 100L)
         assertEquals(
-            "upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR",
+            "upi://pay?pa=kr69@ptyes&am=1.00&cu=INR",
             simple
         )
         assertFalse(simple.contains("pn="))
@@ -72,7 +73,7 @@ class OwnerCoreTest {
         assertTrue(full.contains("tn="))
         assertEquals(simple, OwnerCore.simplifyUpiIntent(full))
         assertEquals(
-            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
             OwnerCore.simplifyUpiIntent(full, "universal")
         )
     }
@@ -82,14 +83,14 @@ class OwnerCoreTest {
         val variants = OwnerCore.buildUpiOpenVariants("kr69@ptyes", "prasanta kr das", 100L)
         assertEquals(listOf("no_name", "universal", "minimal"), variants.map { it.id })
         assertEquals("Without payee name", variants[0].label)
-        assertTrue(variants[0].hint.contains("Recommended"))
+        assertTrue(variants[0].hint.contains("May be blocked"))
         assertEquals("With payee name", variants[1].label)
-        assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR", variants[0].intent)
+        assertEquals("upi://pay?pa=kr69@ptyes&am=1.00&cu=INR", variants[0].intent)
         assertEquals(
-            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
             variants[1].intent
         )
-        assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00", variants[2].intent)
+        assertEquals("upi://pay?pa=kr69@ptyes&am=1.00", variants[2].intent)
         variants.forEach {
             assertFalse(it.intent.contains("tr="))
             assertFalse(it.intent.contains("tn="))
@@ -100,12 +101,12 @@ class OwnerCoreTest {
         )
         val derived = OwnerCore.upiOpenVariantsFromIntent(full)
         assertEquals(listOf("no_name", "universal", "minimal"), derived.map { it.id })
-        assertEquals("upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR", derived[0].intent)
+        assertEquals("upi://pay?pa=kr69@ptyes&am=5.00&cu=INR", derived[0].intent)
         assertEquals(
-            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR",
+            "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR",
             derived[1].intent
         )
-        assertEquals("upi://pay?pa=kr69%40ptyes&am=5.00", derived[2].intent)
+        assertEquals("upi://pay?pa=kr69@ptyes&am=5.00", derived[2].intent)
     }
 
     @Test
@@ -171,5 +172,49 @@ class OwnerCoreTest {
         assertTrue(OwnerCore.friendlyApiError(403, "not_owner", "").contains("allowlist"))
         assertTrue(OwnerCore.friendlyApiError(409, "duplicate_utr", "").contains("Duplicate UTR"))
         assertTrue(OwnerCore.friendlyApiError(401, "refresh_token_reused", "").contains("sign in again"))
+    }
+
+    @Test
+    fun `pa verbatim at sign in qr and intent, legacy percent40 normalises`() {
+        val full = OwnerCore.buildUpiIntent(
+            "kr69@ptyes", "prasanta kr das", 100L, "PNX12345678", "PAYNEX PNX12345678"
+        )
+        assertEquals(
+            "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR" +
+                "&tr=PNX12345678&tn=PAYNEX%20PNX12345678",
+            full
+        )
+        assertFalse(full.contains("%40"))
+        OwnerCore.buildUpiOpenVariants("kr69@ptyes", "prasanta kr das", 100L).forEach {
+            assertTrue(it.intent.startsWith("upi://pay?pa=kr69@ptyes"))
+            assertFalse(it.intent.contains("%40"))
+        }
+        // Orders minted before this change carry %40 pa.
+        assertEquals(
+            "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            OwnerCore.simplifyUpiIntent(
+                "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR&tr=PNX12345678",
+                "universal"
+            )
+        )
+    }
+
+    @Test
+    fun `intent copy is honest and mobile guidance never invents a number`() {
+        assertTrue(OwnerCore.UPI_INTENT_MAY_BE_BLOCKED_LABEL.contains("may be blocked"))
+        assertTrue(OwnerCore.UPI_INTENT_NOTICE.contains("NPCI"))
+        assertTrue(OwnerCore.UPI_INTENT_NOTICE.contains("1 April 2024"))
+        assertTrue(OwnerCore.UPI_INTENT_NOTICE.contains("not guaranteed"))
+        assertTrue(OwnerCore.UPI_INTENT_NOTICE.contains("Scanning the QR code is the reliable way"))
+        assertEquals("9876543210", OwnerCore.mobileFromUpiId("9876543210@paytm"))
+        assertNull(OwnerCore.mobileFromUpiId("kr69@ptyes"))
+        assertNull(OwnerCore.mobileFromUpiId("1234567890@paytm"))
+        val generic = OwnerCore.mobilePaymentGuidance("kr69@ptyes", "prasanta kr das", 100L)
+        assertTrue(generic.contains("Pay to mobile number"))
+        assertTrue(generic.contains("\u20B91.00"))
+        assertFalse(generic.contains(Regex("\\d{10}")))
+        val withNumber = OwnerCore.mobilePaymentGuidance("9876543210@paytm", "A B", 500L)
+        assertTrue(withNumber.contains("mobile number 9876543210"))
+        assertTrue(withNumber.contains("\u20B95.00"))
     }
 }

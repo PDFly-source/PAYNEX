@@ -295,7 +295,8 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
                 val active = state.settings.activeUpi(state.profile.upiId, state.profile.payeeName)
                 val payload = if (OwnerCore.isValidUpiId(active.upiId)) {
                     val enc = { v: String -> java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20") }
-                    "upi://pay?pa=" + enc(active.upiId) + "&pn=" + enc(active.payeeName) + "&cu=INR"
+                    // pa verbatim "@" (never %40), pn %20.
+                    "upi://pay?pa=" + active.upiId.trim() + "&pn=" + enc(active.payeeName) + "&cu=INR"
                 } else null
                 val bmp = if (payload != null) ShareExport.qrCardBitmap(
                     payload, state.settings.qrCardTitle, null, active.payeeName, active.upiId,

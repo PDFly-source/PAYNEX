@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -306,6 +308,8 @@ fun LedgerScreen(state: OwnerUiState, vm: OwnerViewModel) {
                                         style = MaterialTheme.typography.titleMedium, color = c.textPrimary, maxLines = 1)
                                     Text(
                                         when {
+                                            entry.attestedBy.contains("screenshot_utr") ->
+                                                "Auto-confirmed • Screenshot/UTR matched"
                                             entry.autoConfirmed -> "Auto-confirmed • Notification matched"
                                             entry.kind != "collection" -> entry.kind.replaceFirstChar { it.uppercase() } + " by owner"
                                             else -> "Confirmed by owner (${entry.attestedBy.ifBlank { "owner" }})"
@@ -473,6 +477,11 @@ fun MoreScreen(
                 }
                 HubRow(Icons.Rounded.AccountBalanceWallet, "Multi-UPI Switcher",
                     "Saved UPI profiles for POS & QR") { onOpenSection(MoreSection.MultiUpi) }
+                HubRow(Icons.Rounded.Storefront, "Merchant Intent Mode",
+                    "Merchant VPA no-block UPI intent",
+                    badge = if (settings.merchantModeActive) "ON" else "") {
+                    onOpenSection(MoreSection.MerchantIntent)
+                }
                 HubRow(Icons.Rounded.People, "Customers", "VIP / block",
                     badge = state.stage15.customers.size.toString()) { onOpenSection(MoreSection.Customers) }
                 HubRow(Icons.Rounded.Inbox, "Unmatched Inbox", "Payments needing a match",
@@ -488,6 +497,11 @@ fun MoreScreen(
                     "Notification-matched auto-confirm",
                     badge = if (settings.autoConfirmEnabled) "AUTO ON" else "MANUAL") {
                     onOpenSection(MoreSection.LocalProof)
+                }
+                HubRow(Icons.Rounded.PhotoCamera, "Screenshot / UTR Verify",
+                    "OCR screenshot or paste 12-digit UTR",
+                    badge = if (settings.autoConfirmScreenshotUtrEnabled) "AUTO ON" else "REVIEW") {
+                    onOpenSection(MoreSection.VerifyUtr)
                 }
                 HubRow(Icons.Rounded.Tune, "Parser Rules", "Custom notification parsing") {
                     onOpenSection(MoreSection.ParserRules)

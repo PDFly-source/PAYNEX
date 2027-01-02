@@ -9,9 +9,14 @@
  *    the label says exactly how it confirmed (auto-confirmed on a
  *    notification match, or confirmed by the owner) and Bank
  *    verified: No. The animation never invents a confirmation.
- *  - Fallback copy states the payer's own app/bank may decline for
- *    its security or self-payment rules and PAYNEX cannot override
- *    that. No intent variant is presented as guaranteed.
+ *  - Payment paths are ordered by what actually succeeds: QR scan
+ *    first (device-proven), then copy UPI ID + exact amount and
+ *    pay-to-mobile-number guidance. "Open UPI App" (app-to-app
+ *    intent) is secondary and labelled may-be-blocked: NPCI has
+ *    disallowed P2P intent transactions to personal VPAs since
+ *    1 Apr 2024, so Paytm (UPI Risk Policy) and other apps may block
+ *    it and no intent can be guaranteed in any app. PAYNEX cannot
+ *    override the payer app/bank.
  *  - Sound respects autoplay policy: the chime plays when the
  *    browser allows it (the payer already tapped Proceed/Open UPI,
  *    which unlocks WebAudio on most browsers); if the AudioContext
@@ -19,14 +24,43 @@
  *    animation always plays.
  */
 
+import { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_LABEL } from "./verify-intent.js";
+export { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_LABEL };
+
+export const CHECKOUT_INTENT_NOTICE =
+  "Open UPI App may be blocked: since 1 April 2024 NPCI does not allow " +
+  "app-to-app (intent) payments to a personal UPI ID, so Paytm and other " +
+  "apps can decline it under their UPI Risk Policy. It is not guaranteed " +
+  "to work in any app, and PAYNEX cannot override your app or bank. " +
+  "Scanning the QR code is the reliable way to pay.";
+
 export const CHECKOUT_FALLBACK_GUIDANCE =
-  "If your UPI app declines or blocks this payment request, that is your " +
-  "app or bank's own security rule (some apps, e.g. wallet accounts, do " +
-  "not permit paying a personal UPI ID from an app-to-app request, and " +
-  "paying your own UPI ID may be blocked as a self-payment). PAYNEX " +
-  "cannot override your app or bank. These ways still work: scan the QR " +
-  "code with any UPI app, try a simpler payment request below, or copy " +
-  "the UPI ID and the exact amount and pay manually. Do not change the amount.";
+  "If your UPI app declined or blocked the app-to-app request, that is " +
+  "expected for some apps: since 1 April 2024 NPCI does not allow " +
+  "app-to-app (intent) payments to a personal UPI ID, and apps such as " +
+  "Paytm decline them under their UPI Risk Policy (wallet accounts and " +
+  "self-payments can also be blocked). PAYNEX cannot override your app " +
+  "or bank, and no app-to-app request is guaranteed. These ways work: " +
+  "scan the QR code with any UPI app, save or share the QR image and " +
+  "open it from your UPI app's Scan \u2192 gallery option, or copy the " +
+  "UPI ID and the exact amount and pay manually. Do not change the amount.";
+
+/** Pay-to-mobile-number guidance. Shows the number only when the VPA
+ *  itself is a mobile number; otherwise stays generic — PAYNEX does
+ *  not invent or expose a number it was not given. */
+export function checkoutMobileGuidance({ upiId, payeeName, amountText }) {
+  const local = String(upiId || "").trim().split("@")[0] || "";
+  const mobile = /^[6-9]\d{9}$/.test(local) ? local : null;
+  const name = String(payeeName || "").trim();
+  const verify = name ? ` and check the name shows ${name}` : " and check the payee name";
+  return mobile
+    ? `Or pay to mobile number ${mobile}: in your UPI app choose ` +
+      `\u201cPay to mobile number\u201d / \u201cPay to contact\u201d, enter ${mobile}${verify}, ` +
+      `then pay exactly \u20B9${amountText}.`
+    : `Or pay to the owner's UPI-registered mobile number: in your UPI app ` +
+      `choose \u201cPay to mobile number\u201d / \u201cPay to contact\u201d, enter the owner's ` +
+      `number${verify}, then pay exactly \u20B9${amountText}.`;
+}
 
 export const CHECKOUT_SUCCESS_CSS = `
   .px-success{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;
@@ -75,6 +109,10 @@ export const CHECKOUT_SUCCESS_CSS = `
   .px-confetti b{position:absolute;width:7px;height:7px;opacity:0;pointer-events:none;
     transform:rotate(45deg);animation:px-twinkle 1.1s ease-in-out infinite}
   @keyframes px-twinkle{0%,100%{opacity:0;transform:rotate(45deg) scale(.5)}50%{opacity:.95;transform:rotate(45deg) scale(1.25)}}
+  .px-primary{margin-top:14px;text-align:left}
+  .px-primary h3{margin:0 0 4px;font-size:16px;color:#D8F7A8}
+  .px-primary p{margin:0 0 10px;font-size:13px;line-height:1.55;color:#A9C1D1}
+  .px-primary .px-note{margin-top:10px;font-size:12.5px;color:#F3E3BC}
   .px-fallback{display:none;margin-top:14px;padding:14px;border-radius:16px;text-align:left;
     background:linear-gradient(160deg,rgba(242,184,75,.13),rgba(255,255,255,.04));
     border:1px solid rgba(242,184,75,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
@@ -86,6 +124,17 @@ export const CHECKOUT_SUCCESS_CSS = `
     background:rgba(0,208,255,.09);border:1px solid rgba(0,208,255,.4);font-size:14px;font-weight:700}
   .px-fallback .px-var small{display:block;font-weight:500;color:#A9C1D1;font-size:12px;margin-top:2px}
   .px-fallback .px-var span:last-child{color:#5EDBFF;font-size:18px}
+  .px-verify{margin-top:16px;text-align:left;padding:14px;border-radius:16px;
+    background:linear-gradient(160deg,rgba(0,208,255,.10),rgba(255,255,255,.04));
+    border:1px solid rgba(0,208,255,.4)}
+  .px-verify h3{margin:0 0 4px;font-size:16px;color:#D8F7A8}
+  .px-verify p{margin:0 0 10px;font-size:13px;line-height:1.55;color:#A9C1D1}
+  .px-verify .px-warn{color:#F3E3BC;font-size:12.5px}
+  .px-verify label{display:block;font-size:12.5px;color:#A9C1D1;margin-top:10px}
+  .px-verify input[type=text],.px-verify input[type=number]{width:100%;box-sizing:border-box;
+    padding:12px 14px;border-radius:14px;border:1px solid rgba(0,208,255,.3);
+    background:rgba(3,11,22,.65);color:#fff;font-size:15px;margin-top:6px}
+  .px-verify input[type=file]{width:100%;box-sizing:border-box;margin-top:6px;color:#A9C1D1;font-size:13px}
   @media (prefers-reduced-motion:reduce){
     .px-success-card,.px-fallback.show{animation:none}
     .px-ring,.px-confetti{display:none}
@@ -117,33 +166,111 @@ export function checkoutSuccessHtml() {
       <div class="px-success-title">Payment successful</div>
       <div class="px-success-amount" id="pxSuccessAmount"></div>
       <div><span class="px-success-label" id="pxSuccessLabel"></span></div>
-      <div class="px-success-sub">Bank verified: No. Money went directly to the owner's personal UPI; PAYNEX never held it.</div>
+      <div class="px-success-sub">Bank verified: No. Money went directly to the owner's UPI account; PAYNEX never held it.</div>
       <button class="px-success-btn" id="pxSuccessDone" type="button">Done</button>
     </div>
   </div>`;
 }
 
 /**
+ * Primary payment block shown under the big QR on every checkout:
+ * Scan QR (recommended) with one-tap Save QR image / Share QR (the
+ * share sheet lets the payer pick their UPI app; where the app
+ * supports it, it opens the image in its QR scanner — otherwise the
+ * saved image opens via Scan \u2192 gallery), Copy UPI ID + exact
+ * amount, and pay-to-mobile-number guidance. Uses the host page's
+ * .row/.btn classes; buttons are wired by CHECKOUT_SUCCESS_JS
+ * delegation (data-px-save-qr / data-px-share-qr / data-px-copy),
+ * so this works in server-rendered and client-injected markup.
+ */
+export function checkoutPrimaryHtml({ upiId, payeeName, amountText, merchantIntent = false, openIntent = null }) {
+  if (merchantIntent) {
+    // Merchant Intent Mode: app-to-app is the supported route for a
+    // verified merchant VPA, so Open UPI App is primary; QR/copy are
+    // the fallback. Still honest: the payer app/bank can decline.
+    return `<div class="px-primary">
+    <h3>1. Pay with your UPI app (merchant payment)</h3>
+    <p>This is a verified merchant UPI ID, so opening your UPI app is the supported way to pay. Check the merchant name and exact amount in your app before entering your PIN.</p>
+    ${openIntent ? `<a class="btn" id="openUpiBtn" data-px-open href="${escHtml(openIntent)}" style="display:flex;align-items:center;justify-content:center;text-decoration:none">Open UPI App \u2014 pay \u20B9${escHtml(amountText)}</a>` : ""}
+    <h3 style="margin-top:16px">2. Or scan / save the QR</h3>
+    <div class="row">
+      <button class="btn secondary" type="button" data-px-save-qr>Save QR image</button>
+      <button class="btn secondary" type="button" data-px-share-qr>Share QR</button>
+    </div>
+    <div class="row">
+      <button class="btn secondary" type="button" data-px-copy="${escHtml(upiId)}" data-px-copy-label="UPI ID">Copy UPI ID</button>
+      <button class="btn secondary" type="button" data-px-copy="${escHtml(amountText)}" data-px-copy-label="Amount">Copy amount \u20B9${escHtml(amountText)}</button>
+    </div>
+    <p class="px-note">${escHtml(MERCHANT_INTENT_NOTICE)}</p>
+  </div>`;
+  }
+  return `<div class="px-primary">
+    <h3>1. Scan QR to pay (recommended)</h3>
+    <p>Scan the QR code above with any UPI app. On this phone, save or share the QR image, then open it from your UPI app\u2019s Scan \u2192 gallery option \u2014 or share it straight to your UPI app where it supports opening QR images.</p>
+    <div class="row">
+      <button class="btn" type="button" data-px-save-qr>Save QR image</button>
+      <button class="btn" type="button" data-px-share-qr>Share QR</button>
+    </div>
+    <h3 style="margin-top:16px">2. Or copy and pay manually</h3>
+    <div class="row">
+      <button class="btn secondary" type="button" data-px-copy="${escHtml(upiId)}" data-px-copy-label="UPI ID">Copy UPI ID</button>
+      <button class="btn secondary" type="button" data-px-copy="${escHtml(amountText)}" data-px-copy-label="Amount">Copy amount \u20B9${escHtml(amountText)}</button>
+    </div>
+    <p class="px-note">${escHtml(checkoutMobileGuidance({ upiId, payeeName, amountText }))}</p>
+  </div>`;
+}
+
+/**
  * Return-without-payment fallback panel (hidden until shown).
  * variants: [{id,label,hint,intent}] from buildUpiOpenVariants /
- * upiOpenVariantsFromIntent. Copy buttons carry data-px-copy values.
+ * upiOpenVariantsFromIntent. QR save/share + copy come first; the
+ * intent variants are last and labelled may-be-blocked.
  */
-export function checkoutFallbackHtml({ upiId, amountText, variants }) {
+export function checkoutFallbackHtml({ upiId, payeeName, amountText, variants, merchantIntent = false }) {
   const variantLinks = (variants || [])
     .filter((v) => v && v.intent)
-    .map((v) => `<a class="px-var" data-px-open href="${escHtml(v.intent)}">
-        <span>Open UPI App — ${escHtml(v.label)}<small>${escHtml(v.hint)}</small></span><span aria-hidden="true">›</span>
+    .map((v) => merchantIntent
+      ? `<a class="px-var" data-px-open href="${escHtml(v.intent)}">
+        <span>Open UPI App \u2014 merchant payment<small>${escHtml(v.hint)}</small></span><span aria-hidden="true">\u203a</span>
+      </a>`
+      : `<a class="px-var" data-px-open href="${escHtml(v.intent)}">
+        <span>Open UPI App \u2014 ${escHtml(v.label)} (may be blocked)<small>${escHtml(v.hint)}</small></span><span aria-hidden="true">\u203a</span>
       </a>`)
     .join("");
   return `<div class="px-fallback" id="pxFallback" role="alert">
     <h3>Payment not completed yet?</h3>
-    <p>${escHtml(CHECKOUT_FALLBACK_GUIDANCE)}</p>
+    <p>${escHtml(merchantIntent ? MERCHANT_INTENT_NOTICE : CHECKOUT_FALLBACK_GUIDANCE)}</p>
+    <div class="row">
+      <button class="btn" type="button" data-px-save-qr>Save QR image</button>
+      <button class="btn" type="button" data-px-share-qr>Share QR</button>
+    </div>
     <div class="row">
       <button class="btn secondary" type="button" data-px-copy="${escHtml(upiId)}" data-px-copy-label="UPI ID">Copy UPI ID</button>
-      <button class="btn secondary" type="button" data-px-copy="${escHtml(amountText)}" data-px-copy-label="Amount">Copy amount ₹${escHtml(amountText)}</button>
+      <button class="btn secondary" type="button" data-px-copy="${escHtml(amountText)}" data-px-copy-label="Amount">Copy amount \u20B9${escHtml(amountText)}</button>
     </div>
+    <p style="margin-top:10px">${escHtml(checkoutMobileGuidance({ upiId, payeeName, amountText }))}</p>
     ${variantLinks}
-    <p style="margin-top:10px">Fastest reliable way: scan the QR code above with any UPI app (another phone works too), then submit your UTR if asked.</p>
+  </div>`;
+}
+
+/**
+ * Screenshot/UTR verification block: payer pastes the 12-digit UTR +
+ * exact paid amount (auto-confirms on exact amount + unique UTR +
+ * payee match when the owner toggle is ON), or uploads the payment
+ * screenshot (stored; owner app OCRs and verifies it — this page does
+ * no OCR and the server does none either). Wired by
+ * window.wirePaynexVerify in CHECKOUT_SUCCESS_JS.
+ */
+export function checkoutVerifyHtml({ amountText }) {
+  return `<div class="px-verify" id="pxVerify">
+    <h3>Already paid? Verify with UTR / screenshot</h3>
+    <p>Enter the 12-digit UTR (reference number) from your UPI app success screen and the exact amount you paid. On an exact match this confirms automatically as \u201c${escHtml(SCREENSHOT_UTR_LABEL)}\u201d. Bank verified: No.</p>
+    <label>12-digit UTR<input type="text" id="pxUtrInput" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="e.g. 412345678901"></label>
+    <label>Exact amount paid (\u20B9)<input type="number" id="pxUtrAmount" inputmode="decimal" step="0.01" min="0" value="${escHtml(amountText)}"></label>
+    <button class="btn" type="button" id="pxUtrBtn">Verify UTR</button>
+    <label>Or upload payment screenshot<input type="file" id="pxShotInput" accept="image/png,image/jpeg,image/webp"></label>
+    <button class="btn secondary" type="button" id="pxShotBtn">Upload screenshot</button>
+    <p class="px-warn">Use only your real payment screenshot/UTR. A fake screenshot or invented UTR may be rejected on owner review and can get this checkout blocked.</p>
   </div>`;
 }
 
@@ -155,8 +282,11 @@ export function checkoutFallbackHtml({ upiId, amountText, variants }) {
  *    is tapped; onReturn fires once when the payer comes back to this
  *    page (visibilitychange/pageshow/focus) so the page can poll and
  *    show the fallback instantly if still unpaid.
- *  - window.wirePaynexFallback(onOpenTap): copy buttons + variant
- *    links inside #pxFallback.
+ *  - window.wirePaynexFallback(onOpenTap): variant links inside
+ *    #pxFallback. Copy / Save QR / Share QR buttons anywhere on the
+ *    page (data-px-copy / data-px-save-qr / data-px-share-qr) are
+ *    wired by click delegation; Save/Share render the on-page QR
+ *    SVG to a white-backed PNG.
  *  - window.playPaynexChime()
  */
 export const CHECKOUT_SUCCESS_JS = `
@@ -328,26 +458,108 @@ export const CHECKOUT_SUCCESS_JS = `
   });
   window.addEventListener("pageshow", maybeReturned);
   window.addEventListener("focus", maybeReturned);
+  // --- Primary QR actions (delegation: works for server-rendered and
+  // client-injected markup, primary block and fallback panel alike) ---
+  function flashBtn(btn, text) {
+    if (!btn || btn.dataset.pxBusy) return;
+    btn.dataset.pxBusy = "1";
+    var old = btn.textContent;
+    btn.textContent = text;
+    setTimeout(function () { btn.textContent = old; delete btn.dataset.pxBusy; }, 1800);
+  }
+  async function copyValue(value) {
+    try { await navigator.clipboard.writeText(value); return true; }
+    catch (e) {
+      var ta = document.createElement("textarea");
+      ta.value = value;
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e2) {}
+      ta.remove();
+      return ok;
+    }
+  }
+  // Render the on-page QR SVG to a PNG blob on solid white with a
+  // quiet zone, so the saved/shared image scans from any gallery.
+  function qrPngBlob() {
+    return new Promise(function (resolve) {
+      var svg = document.querySelector("[data-px-qr] svg") ||
+        document.querySelector(".qr-wrap svg");
+      if (!svg) { resolve(null); return; }
+      try {
+        var clone = svg.cloneNode(true);
+        clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        clone.setAttribute("width", "880");
+        clone.setAttribute("height", "880");
+        var xml = new XMLSerializer().serializeToString(clone);
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var canvas = document.createElement("canvas");
+            canvas.width = 1040; canvas.height = 1040;
+            var ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, 1040, 1040);
+            ctx.drawImage(img, 80, 80, 880, 880);
+            canvas.toBlob(function (blob) { resolve(blob); }, "image/png");
+          } catch (e) { resolve(null); }
+        };
+        img.onerror = function () { resolve(null); };
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+      } catch (e) { resolve(null); }
+    });
+  }
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+  document.addEventListener("click", async function (event) {
+    var copyBtn = event.target.closest ? event.target.closest("[data-px-copy]") : null;
+    if (copyBtn) {
+      var ok = await copyValue(copyBtn.getAttribute("data-px-copy") || "");
+      flashBtn(copyBtn, ok
+        ? (copyBtn.getAttribute("data-px-copy-label") || "Value") + " copied"
+        : "Copy failed");
+      return;
+    }
+    var saveBtn = event.target.closest ? event.target.closest("[data-px-save-qr]") : null;
+    if (saveBtn) {
+      var blob = await qrPngBlob();
+      if (blob) { downloadBlob(blob, "paynex-qr.png"); flashBtn(saveBtn, "QR saved"); }
+      else flashBtn(saveBtn, "QR unavailable");
+      return;
+    }
+    var shareBtn = event.target.closest ? event.target.closest("[data-px-share-qr]") : null;
+    if (shareBtn) {
+      var qrBlob = await qrPngBlob();
+      if (!qrBlob) { flashBtn(shareBtn, "QR unavailable"); return; }
+      var file = null;
+      try { file = new File([qrBlob], "paynex-qr.png", { type: "image/png" }); } catch (e) {}
+      // Share sheet lets the payer pick their UPI app; apps that
+      // support it open the image in their QR scanner. Where file
+      // sharing is unavailable, save the image for Scan > gallery.
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: "PAYNEX QR" });
+          return;
+        } catch (e) {
+          if (e && e.name === "AbortError") return;
+        }
+      }
+      downloadBlob(qrBlob, "paynex-qr.png");
+      flashBtn(shareBtn, "QR saved - open in UPI app");
+    }
+  });
   window.wirePaynexFallback = function (onOpenTap) {
     var panel = document.getElementById("pxFallback");
     if (!panel) return;
-    panel.querySelectorAll("[data-px-copy]").forEach(function (btn) {
-      btn.onclick = async function () {
-        var value = btn.getAttribute("data-px-copy") || "";
-        try { await navigator.clipboard.writeText(value); }
-        catch (e) {
-          var ta = document.createElement("textarea");
-          ta.value = value;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand("copy");
-          ta.remove();
-        }
-        var old = btn.textContent;
-        btn.textContent = (btn.getAttribute("data-px-copy-label") || "Value") + " copied";
-        setTimeout(function () { btn.textContent = old; }, 1600);
-      };
-    });
     if (onOpenTap) {
       panel.querySelectorAll("[data-px-open]").forEach(function (link) {
         link.addEventListener("click", onOpenTap);
@@ -357,6 +569,99 @@ export const CHECKOUT_SUCCESS_JS = `
   window.showPaynexFallback = function () {
     var panel = document.getElementById("pxFallback");
     if (panel) panel.classList.add("show");
+  };
+  // --- Screenshot/UTR verification wiring. The page does NO OCR:
+  // UTR+amount are typed by the payer; a screenshot is downscaled in
+  // the browser (fits the 512KB server cap), stored, and OCR-verified
+  // later in the owner app. onResult(data, ok) reports every outcome.
+  function readScreenshot(file) {
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+          resolve({ content_type: "image/jpeg", data_base64: dataUrl.split(",")[1] || "" });
+        } catch (e) { URL.revokeObjectURL(url); resolve(null); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(null); };
+      img.src = url;
+    });
+  }
+  window.wirePaynexVerify = function (opts) {
+    opts = opts || {};
+    var utrBtn = document.getElementById("pxUtrBtn");
+    var shotBtn = document.getElementById("pxShotBtn");
+    function report(data, ok) { if (opts.onResult) opts.onResult(data || {}, ok); }
+    if (utrBtn && opts.utrUrl) utrBtn.onclick = async function () {
+      var utr = (document.getElementById("pxUtrInput").value || "").replace(/[\s-]/g, "");
+      var amountEl = document.getElementById("pxUtrAmount");
+      var rupees = amountEl ? parseFloat(amountEl.value) : NaN;
+      if (!/^\d{12}$/.test(utr)) {
+        report({ error: "Enter the exact 12-digit UTR from your UPI app." }, false);
+        return;
+      }
+      utrBtn.disabled = true;
+      try {
+        var res = await fetch(opts.utrUrl, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            utr: utr,
+            amount_minor: isFinite(rupees) && rupees > 0 ? Math.round(rupees * 100) : undefined,
+            payee_vpa: opts.payeeVpa || undefined,
+            payee_name: opts.payeeName || undefined
+          })
+        });
+        var data = await res.json().catch(function () { return {}; });
+        report(data, res.ok);
+      } catch (e) {
+        report({ error: "Network error. Please try again." }, false);
+      }
+      utrBtn.disabled = false;
+    };
+    if (shotBtn && opts.screenshotUrl) shotBtn.onclick = async function () {
+      var input = document.getElementById("pxShotInput");
+      var file = input && input.files && input.files[0];
+      if (!file) {
+        report({ error: "Choose your payment screenshot first." }, false);
+        return;
+      }
+      shotBtn.disabled = true;
+      try {
+        var shot = await readScreenshot(file);
+        if (!shot || !shot.data_base64) {
+          report({ error: "Could not read that image. Try a PNG/JPEG screenshot." }, false);
+          shotBtn.disabled = false;
+          return;
+        }
+        var utrEl = document.getElementById("pxUtrInput");
+        var amountEl2 = document.getElementById("pxUtrAmount");
+        var rupees2 = amountEl2 ? parseFloat(amountEl2.value) : NaN;
+        var res = await fetch(opts.screenshotUrl, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            filename: file.name || "payment-screenshot.jpg",
+            content_type: shot.content_type,
+            data_base64: shot.data_base64,
+            utr: utrEl ? utrEl.value.replace(/[\s-]/g, "") || undefined : undefined,
+            amount_minor: isFinite(rupees2) && rupees2 > 0 ? Math.round(rupees2 * 100) : undefined,
+            payee_vpa: opts.payeeVpa || undefined,
+            payee_name: opts.payeeName || undefined
+          })
+        });
+        var data = await res.json().catch(function () { return {}; });
+        report(data, res.ok);
+      } catch (e) {
+        report({ error: "Network error. Please try again." }, false);
+      }
+      shotBtn.disabled = false;
+    };
   };
 })();
 `;

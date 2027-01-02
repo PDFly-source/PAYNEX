@@ -53,7 +53,7 @@ class Stage15CoreTest {
             "You've got \u20B91 from MRINMOY KUMAR DAS in your slice bank " +
                 "a/c xx8753. Avl. Bal \u20B923.70"
         )
-        assertNotNull(slice.parsed, slice.ignoreReason ?: "")
+        assertNotNull(slice.ignoreReason ?: "", slice.parsed)
         assertEquals(100L, slice.parsed!!.amountMinor)
         assertEquals("", slice.parsed.utr)
         val paytm = Stage15Core.parseCreditNotificationWithReason(
@@ -61,7 +61,7 @@ class Stage15CoreTest {
             "Received \u20B91 from Mrinmoy Kuma. Deposited in your Slice " +
                 "Small Finance Bank Ltd - 8753"
         )
-        assertNotNull(paytm.parsed, paytm.ignoreReason ?: "")
+        assertNotNull(paytm.ignoreReason ?: "", paytm.parsed)
         assertEquals(100L, paytm.parsed!!.amountMinor)
         assertEquals("", paytm.parsed.utr)
         // Truncated lock-screen variants still parse the credit amount.

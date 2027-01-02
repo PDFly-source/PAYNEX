@@ -62,6 +62,7 @@ object ReceiptModelBuilder {
         // always used; auto-confirmed is never dressed up as owner/bank
         // confirmation.
         val statusLabel = when {
+            order.confirmationLabel.isNotBlank() -> order.confirmationLabel
             order.autoConfirmed -> "Auto-confirmed • Notification matched"
             order.status == "confirmed" -> "Confirmed by owner"
             order.status == "observed_paid" -> "Observed paid — review needed"
@@ -110,7 +111,9 @@ object ReceiptModelBuilder {
         val rawFooter = settings.receiptFooter.ifBlank { "Bank verified: No." }
         val guardedFooter =
             if (order.autoConfirmed && rawFooter.startsWith("Confirmed by owner")) {
-                "Auto-confirmed • Notification matched. Bank verified: No."
+                (order.confirmationLabel.ifBlank {
+                    "Auto-confirmed • Notification matched"
+                }) + ". Bank verified: No."
             } else {
                 rawFooter
             }

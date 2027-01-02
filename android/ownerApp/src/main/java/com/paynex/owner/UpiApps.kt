@@ -66,8 +66,10 @@ object UpiApps {
      * label (the installed app's real label wins when available).
      * Keep in sync with the <package> entries in AndroidManifest.xml.
      */
-    // Bank-account UPI apps first (recommended: GPay/PhonePe/Paytm/
-    // slice), wallet-account apps LAST. Device evidence 2027-01-02:
+    // Bank-account UPI apps first (GPay/PhonePe/Paytm/slice),
+    // wallet-account apps LAST. Ordering only: since 1 Apr 2024 NPCI
+    // disallows P2P intent payments to personal VPAs, so any of
+    // these may block an app-to-app request — QR scan is primary. Device evidence 2027-01-02:
     // FamX declines paying a personal UPI ID from its wallet account
     // ("security: sending money from FamX account not permitted") —
     // that is FamX's own rule and PAYNEX cannot override it, so the
@@ -105,7 +107,7 @@ object UpiApps {
             label.contains("famx", ignoreCase = true) ||
             label.contains("wallet", ignoreCase = true)
 
-    /** Recommended bank UPI apps shown first with a badge. */
+    /** Bank UPI apps shown first with a badge (ordering only). */
     val RECOMMENDED_PACKAGES: Set<String> = setOf(
         "com.google.android.apps.nbu.paisa.user",
         "com.phonepe.app",

@@ -121,8 +121,25 @@ data class OwnerSettings(
     val autoConfirmEnabled: Boolean = true,
     val autoReceiptEnabled: Boolean = true,
     val telegramNotifyEnabled: Boolean = false,
-    val telegramChatId: String = ""
+    val telegramChatId: String = "",
+    // Screenshot/UTR auto-confirm: ON by default (owner decision),
+    // fake-screenshot risk note shown wherever the toggle lives.
+    val autoConfirmScreenshotUtrEnabled: Boolean = true,
+    // Merchant Intent Mode (verified merchant/business VPA).
+    val merchantIntentEnabled: Boolean = false,
+    val merchantVpa: String = "",
+    val merchantName: String = "",
+    val merchantMcc: String = "",
+    val merchantOrgid: String = "",
+    val merchantProvider: String = "",
+    val merchantVerifiedAttested: Boolean = false,
+    val merchantLastTestStatus: String = ""
 ) {
+    val merchantConfigured: Boolean
+        get() = merchantVpa.isNotBlank() && merchantName.isNotBlank() &&
+            merchantMcc.matches(Regex("^\\d{4}$"))
+    val merchantModeActive: Boolean
+        get() = merchantIntentEnabled && merchantConfigured
     fun activeUpi(serverUpi: String, serverPayee: String): UpiProfileLocal =
         upiProfiles.firstOrNull { it.id == activeUpiProfileId }
             ?: UpiProfileLocal("", "Server profile", serverUpi, serverPayee)
@@ -171,6 +188,13 @@ data class OwnerSettings(
         put("auto_receipt", autoReceiptEnabled)
         put("telegram_notify", telegramNotifyEnabled)
         put("telegram_chat_id", telegramChatId)
+        put("auto_confirm_screenshot_utr", autoConfirmScreenshotUtrEnabled)
+        put("merchant_intent_enabled", merchantIntentEnabled)
+        put("merchant_vpa", merchantVpa); put("merchant_name", merchantName)
+        put("merchant_mcc", merchantMcc); put("merchant_orgid", merchantOrgid)
+        put("merchant_provider", merchantProvider)
+        put("merchant_verified_attested", merchantVerifiedAttested)
+        put("merchant_last_test_status", merchantLastTestStatus)
     }
 
     companion object {
@@ -298,7 +322,18 @@ data class OwnerSettings(
                 autoConfirmEnabled = o.optBoolean("auto_confirm", true),
                 autoReceiptEnabled = o.optBoolean("auto_receipt", true),
                 telegramNotifyEnabled = o.optBoolean("telegram_notify", false),
-                telegramChatId = OwnerCore.cleanNullableString(o.optString("telegram_chat_id", ""))
+                telegramChatId = OwnerCore.cleanNullableString(o.optString("telegram_chat_id", "")),
+                autoConfirmScreenshotUtrEnabled =
+                    o.optBoolean("auto_confirm_screenshot_utr", true),
+                merchantIntentEnabled = o.optBoolean("merchant_intent_enabled", false),
+                merchantVpa = OwnerCore.cleanNullableString(o.optString("merchant_vpa", "")),
+                merchantName = OwnerCore.cleanNullableString(o.optString("merchant_name", "")),
+                merchantMcc = OwnerCore.cleanNullableString(o.optString("merchant_mcc", "")),
+                merchantOrgid = OwnerCore.cleanNullableString(o.optString("merchant_orgid", "")),
+                merchantProvider = OwnerCore.cleanNullableString(o.optString("merchant_provider", "")),
+                merchantVerifiedAttested = o.optBoolean("merchant_verified_attested", false),
+                merchantLastTestStatus =
+                    OwnerCore.cleanNullableString(o.optString("merchant_last_test_status", ""))
             )
         }
     }

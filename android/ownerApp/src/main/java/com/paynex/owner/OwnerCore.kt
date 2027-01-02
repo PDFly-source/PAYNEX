@@ -77,7 +77,11 @@ object OwnerCore {
         require(amountMinor > 0) { "Amount must be positive" }
         val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
         val am = String.format(Locale.US, "%.2f", amountMinor / 100.0)
-        val sb = StringBuilder("upi://pay?pa=").append(enc(upiId.trim()))
+        // pa verbatim with literal "@" (never %40): naive payer-app
+        // parsers split pa on "@" and fail on the encoded form. The
+        // VPA is regex-validated above, so it needs no encoding.
+        // pn stays %20-encoded (never "+").
+        val sb = StringBuilder("upi://pay?pa=").append(upiId.trim())
             .append("&pn=").append(enc(payeeName.trim()))
             .append("&am=").append(am)
             .append("&cu=INR")
@@ -89,7 +93,11 @@ object OwnerCore {
     }
 
     /**
-     * "Open UPI App" intents: NO tr/tn, ever. Device evidence
+     * "Open UPI App" intents are SECONDARY and may be blocked: NPCI
+     * has disallowed P2P intent transactions to personal VPAs since
+     * 1 Apr 2024, so Paytm (UPI Risk Policy) and other apps can block
+     * them and no intent is guaranteed in any app. QR scan is the
+     * device-proven primary path. NO tr/tn, ever. Device evidence
      * (2027-01-02): Paytm rejected the full intent under UPI Risk
      * Policy and FamX declined the simple intent ("security: sending
      * money from FamX account not permitted") while QR scan paid and
@@ -98,10 +106,10 @@ object OwnerCore {
      * them and no variant is guaranteed. Evidence points at pn as a
      * risk trigger (Paytm risk policy + FamX decline with pn present;
      * QR scan paid), so the ladder is:
-     *  - no_name (FIRST, recommended default): pa/am/cu. The app
+     *  - no_name (first variant): pa/am/cu. The app
      *    resolves the registered name from the VPA itself; a pn that
      *    differs from the bank-registered name can trip risk engines.
-     *  - universal: pa/pn/am/cu, am 2-decimal, pa %40-encoded, pn %20.
+     *  - universal: pa/pn/am/cu, am 2-decimal, pa verbatim "@", pn %20.
      *  - minimal:   pa/am only.
      */
     data class UpiOpenVariant(val id: String, val label: String, val hint: String, val intent: String)
@@ -112,7 +120,8 @@ object OwnerCore {
         require(variant in setOf("universal", "no_name", "minimal")) { "Unknown UPI open variant" }
         val enc = { value: String -> URLEncoder.encode(value, "UTF-8").replace("+", "%20") }
         val am = String.format(Locale.US, "%.2f", amountMinor / 100.0)
-        val sb = StringBuilder("upi://pay?pa=").append(enc(upiId.trim()))
+        // pa verbatim "@" (never %40), pn %20 — see buildUpiIntent.
+        val sb = StringBuilder("upi://pay?pa=").append(upiId.trim())
         if (variant == "universal") sb.append("&pn=").append(enc(payeeName.trim()))
         sb.append("&am=").append(am)
         if (variant != "minimal") sb.append("&cu=INR")
@@ -130,7 +139,7 @@ object OwnerCore {
 
     fun upiVariantLabelHint(id: String): Pair<String, String> = when (id) {
         "no_name" -> "Without payee name" to
-            "Recommended — your app shows the name registered to the UPI ID"
+            "May be blocked by your app — it shows the name registered to the UPI ID"
         "universal" -> "With payee name" to "Standard request including the payee name"
         else -> "Simplest request" to "Only UPI ID and exact amount"
     }
@@ -141,7 +150,8 @@ object OwnerCore {
 
     /**
      * Strip a full QR intent down to an Open-UPI-App variant, rebuilding
-     * it in canonical order/encoding (pa %40, pn %20, am 2-decimal).
+     * it in canonical order/encoding (pa verbatim "@", pn %20, am
+     * 2-decimal). Legacy %40 pa input is accepted and normalised.
      * Unusable input is returned unchanged.
      */
     fun simplifyUpiIntent(intent: String, variant: String = "no_name"): String {
@@ -165,6 +175,46 @@ object OwnerCore {
             val (label, hint) = upiVariantLabelHint(id)
             UpiOpenVariant(id, label, hint, simplifyUpiIntent(intent, id))
         }
+
+    /** Honest label/copy for the secondary Open-UPI-App path. */
+    const val UPI_INTENT_MAY_BE_BLOCKED_LABEL = "Open UPI App (may be blocked)"
+
+    const val UPI_INTENT_NOTICE =
+        "Open UPI App may be blocked: since 1 April 2024 NPCI does not allow " +
+            "app-to-app (intent) payments to a personal UPI ID, so Paytm and other " +
+            "apps can decline it under their UPI Risk Policy. It is not guaranteed " +
+            "to work in any app, and PAYNEX cannot override your app or bank. " +
+            "Scanning the QR code is the reliable way to pay."
+
+    /** Indian mobile number embedded in a VPA local part, else null. */
+    fun mobileFromUpiId(upiId: String): String? {
+        val local = upiId.trim().substringBefore('@')
+        return if (Regex("^[6-9]\\d{9}$").matches(local)) local else null
+    }
+
+    /**
+     * Pay-to-mobile-number guidance. Shows the number only when the
+     * VPA itself is a mobile number; otherwise generic — PAYNEX does
+     * not invent or expose a number it was not given.
+     */
+    fun mobilePaymentGuidance(upiId: String, payeeName: String, amountMinor: Long): String {
+        val amount = String.format(Locale.US, "%.2f", amountMinor / 100.0)
+        val verify = if (payeeName.isNotBlank()) {
+            " and check the name shows ${payeeName.trim()}"
+        } else {
+            " and check the payee name"
+        }
+        val mobile = mobileFromUpiId(upiId)
+        return if (mobile != null) {
+            "Or pay to mobile number $mobile: in your UPI app choose " +
+                "\u201cPay to mobile number\u201d / \u201cPay to contact\u201d, enter $mobile$verify, " +
+                "then pay exactly \u20B9$amount."
+        } else {
+            "Or pay to the owner's UPI-registered mobile number: in your UPI app " +
+                "choose \u201cPay to mobile number\u201d / \u201cPay to contact\u201d, enter the owner's " +
+                "number$verify, then pay exactly \u20B9$amount."
+        }
+    }
 
     /**
      * Short status-pill label. The full honest label

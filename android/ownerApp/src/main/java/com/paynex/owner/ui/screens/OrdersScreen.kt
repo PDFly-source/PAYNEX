@@ -357,6 +357,7 @@ private fun OrderDetailView(state: OwnerUiState, order: OrderUi, vm: OwnerViewMo
                 order.observedAt.isNotBlank() || order.status == "confirmed", isLast = false)
             TimelineStep(
                 when {
+                    order.confirmationLabel.isNotBlank() -> order.confirmationLabel
                     order.autoConfirmed -> "Auto-confirmed • Notification matched"
                     order.status == "rejected" -> "Rejected by owner"
                     order.status == "expired" -> "Expired"

@@ -41,9 +41,11 @@ Amounts are always **integer paise** (`amount_minor`). Every response carries
 - **Cross-app duplicate:** the same no-UTR credit reported by a second app
   within 3 minutes (Slice + Paytm both notify one credit) returns
   `outcome:"duplicate_notification"` and never confirms a second order.
-- **SMS, screenshot, UTR claim and statement CSV never auto-confirm.**
-  They produce `observed_paid` at most. CSV import auto-matches and ticks
-  bank-match; it does not confirm.
+- **SMS and statement CSV never auto-confirm.** They produce
+  `observed_paid` at most. CSV import auto-matches and ticks bank-match;
+  it does not confirm. Screenshot/UTR verification (below) is the one
+  exception, behind its own default-ON toggle with a fake-screenshot
+  risk warning; LocalProof screenshot *evidence* still only observes.
 - Bank-match **auto-ticks on notification credit**. An open unmatched credit
   **auto-links to a later exact-amount order**; if it was a trusted
   notification (unique UTR, or no-UTR observed recently) that order
@@ -360,6 +362,12 @@ The Android client also calls these; all are served with the same semantics:
   evidence without touching orders. Response includes
   `{outcome,status,matched,auto_confirmed,confirmation_label,bank_verified:false}`
   where `status` is the order status/outcome (e.g. `"confirmed"`).
+- `POST /api/v1/owner/local-proof/reconcile` — self-heal: open unmatched
+  credits + observed trusted evidence re-match newest live exact-amount
+  order and auto-confirm; returns `{confirmed[], linked_observed[],
+  still_open[{reason}], bank_verified:false}`. Android calls it on app
+  open, after every queue flush, and from a 15-min WorkManager job.
+  `GET /api/v1/owner/unmatched` also reconciles before listing.
 - `GET /api/v1/owner/local-proof/status` → observer status + auto-confirm config
 - `POST /api/v1/owner/telegram/notify {"chat_id":"…","event":"auto_confirmed","order_id":"…","amount_minor":15000,"message":"…"}`
   Sends via the configured bot (token from Telegram config); `409 not_configured`
@@ -370,3 +378,88 @@ The Android client also calls these; all are served with the same semantics:
   `auto_confirm` (bool), `checkout_brand_name`, `checkout_brand_color`,
   `checkout_message`, `daily_cap_minor`, `monthly_cap_minor`,
   `paise_mode:"exact|unique_offset"`.
+
+
+## Screenshot/UTR verification + Merchant Intent Mode (migration 0047)
+
+### Screenshot/UTR auto-confirm
+
+Toggle `auto_confirm_screenshot_utr_enabled` in master settings,
+**default ON** (owner decision). Settings responses include
+`screenshot_utr_risk_note` and `screenshot_utr_label`. A fake/edited
+screenshot or invented UTR from anyone with the checkout link can
+confirm an unpaid order — that risk is shown wherever the toggle
+lives. OFF sends every submission to observed review.
+
+Auto-confirm requires ALL of: toggle ON; pending/observed **live**
+unexpired order; UTR exactly 12 digits; UTR unique (not confirmed,
+auto-confirmed or claimed on another open order — duplicate UTR is
+blocked to review); exact amount; payee VPA/name match when
+supplied/extracted (screenshot sources require readable payee);
+extracted paid-at inside the order window (±5 min) when readable;
+OCR does not say payment failed. Confirmation goes through the same
+exactly-once path as notification auto-confirm (one ledger entry, one
+gateway webhook, receipt from the order) with label
+**`Auto-confirmed • Screenshot/UTR matched`**,
+`confirmation_source:"screenshot_utr"`, `bank_verified:false`.
+Same order + same UTR replay is idempotent `already_confirmed`.
+
+OCR: **server does no OCR** and checkout does no OCR (no Tesseract).
+Owner app runs ML Kit on-device text recognition and sends extracted
+fields (`extracted_amount_minor`, `extracted_payee_vpa/name`,
+`extracted_paid_at`, `ocr_engine:"mlkit_on_device"`) or `ocr_text`
+for server-side field extraction. Checkout payers type the 12-digit
+UTR + exact amount, or upload a screenshot: with a typed UTR it
+verifies immediately; screenshot-only is stored and queued for
+owner-app OCR review (`screenshot_stored_review`, order observed).
+
+- `POST /api/v1/owner/verify-payment`
+  `{order_id?,utr,amount_minor?,extracted_*,ocr_text?,screenshot_id?,source?}`
+  → `200 auto_confirmed|already_confirmed`, `201/202/409/422` review
+  outcomes (`review|duplicate_utr|amount_mismatch|payee_mismatch|
+  time_mismatch|invalid`) with `bank_verified:false`. Without
+  `order_id`, resolves by exact amount among open live orders;
+  zero/multiple candidates never auto-confirm.
+- `GET /api/v1/owner/verifications[?status=]` → verification history,
+  `pending_screenshots` OCR-review queue, toggle/risk/label.
+- `POST /api/v1/owner/master/orders/:id/screenshot` — upload; with
+  UTR/OCR fields it verifies (may auto-confirm), without it stores
+  for OCR review. `…/verify-screenshot` and `…/verify-payment` are
+  the same verification bound to the order.
+- Checkout: `POST /api/v1/checkout/orders/:publicToken/utr-claim` and
+  `POST …/screenshot`; gateway: `POST /api/v1/gateway/checkout/:token/
+  utr-claim` and `POST …/screenshot`. Both may auto-confirm.
+
+### Merchant Intent Mode (no-block route)
+
+Personal-VPA app-to-app intent is NPCI-blocked (since 1 Apr 2024) and
+PAYNEX cannot override payer apps/banks. The real route is the
+owner's verified merchant/business UPI (free from Paytm/PhonePe/
+Google Pay Business; owner obtains it, PAYNEX never asks its
+password) with merchant intent parameters
+`pa/pn/mc/tr/tn/am/cu/mode=02[/orgid]`. No PSP fee in PAYNEX;
+provider terms are between owner and provider. Payer app/bank can
+still decline for limits/risk/self-payment; QR + copy stay fallback.
+
+Settings `merchant_intent:{enabled,vpa,name,mcc,orgid,provider,
+verified_at,last_test_at,last_test_status,configured,status}`.
+Enabling requires VPA + merchant name + 4-digit MCC; orgid is
+recommended/optional. `verified_at` is **owner-attested** — PAYNEX
+cannot verify a VPA with NPCI/provider. Changing merchant identity
+clears attestation/test status unless re-attested in the same save.
+Settings also return `merchant_intent_notice` and the 5-step
+`merchant_intent_setup_guide`.
+
+New **live** orders snapshot `collection_mode:"merchant_intent"` +
+merchant VPA/name/MCC/orgid when enabled (test orders never collect
+to the real merchant VPA); issued orders keep their snapshot.
+Checkout/Collect then make Open UPI App primary with merchant copy;
+otherwise personal QR-first with may-be-blocked copy.
+
+- `GET /api/v1/owner/merchant-intent` → config, status, notice, guide.
+- `POST /api/v1/owner/merchant-intent/test {amount_minor?}` (₹1–₹100,
+  default ₹1) → merchant test intent; records `intent_created`.
+  Pay from a different account/app — self-pay proves nothing.
+- `POST /api/v1/owner/merchant-intent/test-result
+  {status:"success|failed|blocked"}` → stored
+  `owner_reported_<status>`, explicitly not PAYNEX-verified.

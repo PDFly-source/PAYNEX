@@ -1,8 +1,9 @@
-import { buildUpiIntent, simplifyUpiIntent, upiOpenVariantsFromIntent } from "./providers/upi-intent.js";
-import { CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_FALLBACK_GUIDANCE, checkoutSuccessHtml, checkoutFallbackHtml } from "./checkout-ui.js";
+import { buildUpiIntent, buildIntentForOrder, simplifyUpiIntent, upiOpenVariantsFromIntent } from "./providers/upi-intent.js";
+import { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_RISK_NOTE } from "./verify-intent.js";
+import { CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_INTENT_NOTICE, checkoutSuccessHtml, checkoutPrimaryHtml, checkoutFallbackHtml, checkoutVerifyHtml } from "./checkout-ui.js";
 import { verifyNativeOwnerAccess, sha256Hex, getOwnerAllowlistEmail } from "./native-owner-auth.js";
 import { enqueueConfirmedWebhook, generateQrSvg } from "./gateway.js";
-import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched, notifyTelegram, applyProfileExtras } from "./owner-master.js";
+import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched, notifyTelegram, applyProfileExtras, submitPaymentVerification, storeScreenshotProof } from "./owner-master.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
 const UPI_RE = /^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/;
@@ -160,6 +161,15 @@ async function hasMasterOrderColumns(env) {
   } catch { return false; }
 }
 
+async function hasVerifyIntentColumns(env) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT name FROM pragma_table_info('owner_orders') WHERE name='collection_mode' LIMIT 1"
+    ).first();
+    return Boolean(row);
+  } catch { return false; }
+}
+
 async function expireStaleOrders(env, merchantId) {
   await env.DB.prepare(
     "UPDATE owner_orders SET status='expired', updated_at=datetime('now') WHERE merchant_id=? AND status='pending' AND datetime(expires_at)<=datetime('now')"
@@ -168,8 +178,19 @@ async function expireStaleOrders(env, merchantId) {
 
 async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null, customerRef = null, expiryMinutes = 30, upiSnapshot = null, collectionSource = 'direct', paymentLinkId = null, mode = 'live' }) {
   const isTest = mode === 'test';
-  const effectiveUpi = upiSnapshot?.upi_id || profile.upi_id;
-  const effectivePayee = upiSnapshot?.payee_name || profile.payee_name;
+  const merchantIdEarly = profile.merchant_id || OWNER_MERCHANT_ID;
+  const settingsEarly = isTest ? null : await getOwnerSettings(env, merchantIdEarly);
+  // Merchant Intent Mode: verified merchant VPA wins over the personal
+  // profile/link snapshot for NEW live orders (issued orders keep their
+  // snapshot). Personal QR-first remains the default when OFF.
+  const merchantCfg = settingsEarly?.merchant_intent;
+  const merchantMode = Boolean(!isTest && merchantCfg?.enabled &&
+    merchantCfg.vpa && merchantCfg.name && merchantCfg.mcc);
+  const collectionMode = merchantMode ? "merchant_intent" : "personal_qr";
+  const effectiveUpi = merchantMode ? merchantCfg.vpa
+    : upiSnapshot?.upi_id || profile.upi_id;
+  const effectivePayee = merchantMode ? merchantCfg.name
+    : upiSnapshot?.payee_name || profile.payee_name;
   if (!profile.configured || !profile.collection_enabled || !effectiveUpi || !effectivePayee) {
     return { ok: false, status: 409, body: { error: "Confirm your UPI setup before creating collection orders", code: "collection_not_confirmed" } };
   }
@@ -180,7 +201,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   const merchantId = profile.merchant_id || OWNER_MERCHANT_ID;
   // Master: pause mode + blocked customers + server-calculated paise
   // offset (optional, OFF by default; client offset is never accepted).
-  const masterSettings = await getOwnerSettings(env, merchantId);
+  const masterSettings = settingsEarly || await getOwnerSettings(env, merchantId);
   if (!isTest && masterSettings.paused) {
     return { ok: false, status: 409, body: { error: "Collection is paused by the owner", code: "collection_paused", bank_verified: false } };
   }
@@ -223,20 +244,23 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   const ref = orderReference();
   let intent;
   try {
-    intent = buildUpiIntent({
+    intent = buildIntentForOrder({
       upiId: effectiveUpi,
       payeeName: effectivePayee,
       amountMinor: payableMinor,
       currency: "INR",
-      transactionId: ref,
-      note: note || undefined
+      reference: ref,
+      note: note || undefined,
+      collectionMode,
+      mcc: merchantMode ? merchantCfg.mcc : null,
+      orgid: merchantMode ? merchantCfg.orgid : null
     });
   } catch (err) {
     return { ok: false, status: 400, body: { error: err.message || "Invalid UPI parameters", code: "invalid_upi_params" } };
   }
-  // Open-UPI-App intent is the recommended no-pn pa/am/cu variant only
-  // (Paytm/FamX risk rules reject tr/tn app-to-app intents); QR keeps
-  // the full intent above. Simpler variants ship for fallback UI.
+  // Personal: Open-UPI-App is the no-pn pa/am/cu variant only (NPCI
+  // P2P-intent block); QR keeps the full intent. Merchant: the merchant
+  // intent itself is the supported app-to-app shape and is primary.
   const openIntent = simplifyUpiIntent(intent);
   const openVariants = upiOpenVariantsFromIntent(intent);
 
@@ -244,7 +268,13 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
     return { ok: false, status: 503, body: { error: "Test mode is not provisioned (migration 0044)", code: "sandbox_not_provisioned", bank_verified: false } };
   }
   const id = crypto.randomUUID();
-  if (await hasMasterOrderColumns(env)) {
+  if (await hasVerifyIntentColumns(env)) {
+    await env.DB.prepare(
+      `INSERT INTO owner_orders
+         (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at,collection_source,payment_link_id,collection_mode,merchant_mcc,merchant_orgid)
+       VALUES (?,?,?,?,?,?,?,?,'INR',?,?,'pending',0,datetime('now','+' || ? || ' minutes'),?,?,?,?,?)`
+    ).bind(id, merchantId, ref, effectiveUpi, effectivePayee, amountMinor, offsetPaise, payableMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl, collectionSource, paymentLinkId, collectionMode, merchantMode ? merchantCfg.mcc : null, merchantMode ? merchantCfg.orgid : null).run();
+  } else if (await hasMasterOrderColumns(env)) {
     await env.DB.prepare(
       `INSERT INTO owner_orders
          (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,offset_paise,payable_amount_minor,currency,note,customer_ref,status,bank_verified,expires_at,collection_source,payment_link_id)
@@ -283,6 +313,10 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
         mode: row.mode || (isTest ? "test" : "live"),
         upi_id: row.upi_id || profile.upi_id,
         payee_name: row.payee_name || profile.payee_name,
+        collection_mode: row.collection_mode || collectionMode,
+        merchant_mcc: row.merchant_mcc || (merchantMode ? merchantCfg.mcc : null),
+        merchant_orgid: row.merchant_orgid || (merchantMode ? merchantCfg.orgid : null),
+        intent_notice: merchantMode ? MERCHANT_INTENT_NOTICE : CHECKOUT_INTENT_NOTICE,
         upi_intent: intent,
         upi_open_intent: openIntent,
         upi_open_variants: openVariants,
@@ -296,7 +330,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   };
 }
 
-function renderStage1LinkPage(origin, token, link, profile, branding = null) {
+function renderStage1LinkPage(origin, token, link, profile, branding = null, merchantIntent = false) {
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const amountText = "₹" + (Number(link.amount_minor) / 100).toFixed(2);
   const title = esc(link.label || "Pay " + profile.payee_name);
@@ -342,7 +376,7 @@ ${CHECKOUT_SUCCESS_CSS}
     </div>
     <div class="muted">${title}</div>
     <div class="amount">${amountText}</div>
-    <div class="badge">Bank verified: No • Personal UPI</div>
+    <div class="badge">Bank verified: No • ${merchantIntent ? "Merchant UPI" : "Personal UPI"}</div>
     <div class="info">
       <div>Payee: <strong>${payee}</strong></div>
       <div>UPI ID: <strong>${upi}</strong></div>
@@ -351,7 +385,7 @@ ${CHECKOUT_SUCCESS_CSS}
     <div id="stage">
       <button class="btn" id="claimBtn">Proceed to Pay ${amountText}</button>
     </div>
-    <div id="msg" class="muted" style="margin-top:12px">Money goes directly to the owner's personal UPI. PAYNEX never holds funds.</div>
+    <div id="msg" class="muted" style="margin-top:12px">Money goes directly to the owner's UPI account. PAYNEX never holds funds.</div>
     ${checkoutSuccessHtml()}
   </div>
 <script>
@@ -380,70 +414,57 @@ document.getElementById("claimBtn").onclick = async () => {
   if (typeof data.qr_svg === "string" && data.qr_svg.startsWith("<svg")) {
     const qrWrap = document.createElement("div");
     qrWrap.className = "qr-wrap";
+    qrWrap.setAttribute("data-px-qr", "");
     // Server-generated QR SVG for this order's UPI intent only.
     qrWrap.innerHTML = data.qr_svg;
     stage.appendChild(qrWrap);
   }
-  const copyRow = document.createElement("div");
-  copyRow.className = "row";
-  const mkCopy = (label, value) => {
-    const b = document.createElement("button");
-    b.className = "btn secondary";
-    b.type = "button";
-    b.textContent = label;
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(value); }
-      catch (e) {
-        const ta = document.createElement("textarea");
-        ta.value = value;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-      }
-      const old = b.textContent;
-      b.textContent = "Copied";
-      setTimeout(() => { b.textContent = old; }, 1600);
-    };
-    return b;
-  };
-  if (data.upi_id) copyRow.appendChild(mkCopy("Copy UPI ID", data.upi_id));
-  copyRow.appendChild(mkCopy("Copy amount \u20B9" + amountText, amountText));
-  stage.appendChild(copyRow);
-  const guidance = document.createElement("div");
-  guidance.className = "guidance";
-  guidance.textContent = ${JSON.stringify(CHECKOUT_FALLBACK_GUIDANCE)};
-  stage.appendChild(guidance);
+  // Primary paths first: Scan QR (save/share QR image), copy UPI ID +
+  // exact amount, pay-to-mobile guidance. Server-rendered markup;
+  // buttons wired by CHECKOUT_SUCCESS_JS delegation.
+  const primaryWrap = document.createElement("div");
+  primaryWrap.innerHTML = data.primary_html || "";
+  if (primaryWrap.firstElementChild) stage.appendChild(primaryWrap.firstElementChild);
   const a = document.createElement("a");
-  a.className = "btn";
-  a.style.cssText = "display:flex;align-items:center;justify-content:center;text-decoration:none";
-  // Open UPI App uses the simple pa/pn/am/cu intent only; the QR above
-  // keeps the full intent. Strip tr/tn client-side as a fallback.
+  a.className = "btn secondary";
+  a.style.cssText = "display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:12px";
+  // Open UPI App is secondary and may be blocked: NPCI disallows P2P
+  // intent payments to personal VPAs since 1 Apr 2024 (Paytm declines
+  // under UPI Risk Policy). It uses the simple no-pn pa/am/cu intent
+  // only; the QR above keeps the full intent. Strip tr/tn as fallback.
+  const merchantIntent = data.collection_mode === "merchant_intent";
   const openIntent = (typeof data.upi_open_intent === "string" && data.upi_open_intent.startsWith("upi://"))
     ? data.upi_open_intent
-    : (typeof data.upi_intent === "string" ? data.upi_intent.replace(/&tr=[^&]*/g, "").replace(/&tn=[^&]*/g, "") : "");
+    : (typeof data.upi_intent === "string" && !merchantIntent ? data.upi_intent.replace(/&tr=[^&]*/g, "").replace(/&tn=[^&]*/g, "") : "");
   if (openIntent.startsWith("upi://")) a.href = openIntent;
-  a.textContent = "Open UPI App";
+  a.textContent = "3. Open UPI App (may be blocked)";
   a.id = "openUpiBtn";
-  const inp = document.createElement("input");
-  inp.className = "input";
-  inp.id = "utrInput";
-  inp.placeholder = "Enter 12-digit UTR after paying";
-  inp.maxLength = 30;
-  const btn = document.createElement("button");
-  btn.className = "btn";
-  btn.style.cssText = "background:#071A2E;color:#00D0FF;border:1px solid #00D0FF";
-  btn.textContent = "Submit UTR Claim";
-  btn.onclick = async () => {
-    const utr = inp.value.trim();
-    const r = await fetch("/api/v1/checkout/orders/" + encodeURIComponent(publicToken) + "/utr-claim", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ utr })
-    });
-    const d = await r.json();
-    if (r.ok) setMsg("UTR recorded. Payment auto-confirms when the owner\u2019s UPI app notification matches (Bank verified: No).", "ok");
-    else setMsg(d.error || "Failed", "err");
-  };
-  stage.append(a, inp, btn);
+  const guidance = document.createElement("div");
+  guidance.className = "guidance";
+  guidance.textContent = merchantIntent
+    ? ${JSON.stringify(MERCHANT_INTENT_NOTICE)}
+    : ${JSON.stringify(CHECKOUT_INTENT_NOTICE)};
+  // Merchant mode: primary block already carries the Open UPI button.
+  if (merchantIntent) stage.append(guidance);
+  else stage.append(a, guidance);
+  const verifyWrap = document.createElement("div");
+  verifyWrap.innerHTML = data.verify_html || "";
+  if (verifyWrap.firstElementChild) stage.appendChild(verifyWrap.firstElementChild);
+  window.wirePaynexVerify({
+    utrUrl: "/api/v1/checkout/orders/" + encodeURIComponent(publicToken) + "/utr-claim",
+    screenshotUrl: "/api/v1/checkout/orders/" + encodeURIComponent(publicToken) + "/screenshot",
+    payeeVpa: data.upi_id,
+    onResult: async (d, ok) => {
+      if (d.auto_confirmed || d.status === "confirmed" || d.order_status === "confirmed") {
+        const label = d.confirmation_label || "Auto-confirmed \u2022 Screenshot/UTR matched";
+        setMsg(label + ". Thank you! Bank verified: No.", "ok");
+        window.showPaynexSuccess("\u20B9" + amountText, label);
+        return;
+      }
+      if (ok) setMsg(d.note || "Recorded. Waiting for confirmation (Bank verified: No).", "ok");
+      else setMsg(d.error || "Failed", "err");
+    }
+  });
   // Return-without-payment fallback: variant requests + copy, shown
   // instantly when the payer comes back from their UPI app unpaid.
   const fbWrap = document.createElement("div");
@@ -458,9 +479,9 @@ document.getElementById("claimBtn").onclick = async () => {
       if (r.ok && d.status) {
         currentStatus = d.status;
         if (d.status === "confirmed") {
-          const label = d.auto_confirmed
+          const label = d.confirmation_label || (d.auto_confirmed
             ? "Auto-confirmed \u2022 Notification matched"
-            : "Confirmed by owner";
+            : "Confirmed by owner");
           setMsg(label + ". Thank you! Bank verified: No.", "ok");
           window.showPaynexSuccess("\u20B9" + amountText, label);
           return;
@@ -483,11 +504,15 @@ document.getElementById("claimBtn").onclick = async () => {
       await pollStatus();
       if (!["confirmed", "cancelled", "rejected", "expired"].includes(currentStatus)) {
         window.showPaynexFallback();
-        setMsg("Still waiting for payment. If your UPI app declined, scan the QR, try a simpler request, or copy the UPI ID and exact amount above. Your app/bank security rule cannot be overridden by PAYNEX.", "err");
+        setMsg(merchantIntent
+          ? "Still waiting for payment. If your app declined, scan the QR or copy the merchant UPI ID and exact amount above."
+          : "Still waiting for payment. App-to-app requests to a personal UPI ID may be blocked (NPCI rule) \u2014 scan or save/share the QR, or copy the UPI ID and exact amount above.", "err");
       }
     });
   }
   a.addEventListener("click", armReturnFallback);
+  const primaryOpen = document.getElementById("openUpiBtn");
+  if (primaryOpen && primaryOpen !== a) primaryOpen.addEventListener("click", armReturnFallback);
   window.wirePaynexFallback(armReturnFallback);
 };
 </script>
@@ -519,11 +544,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
       });
     }
+    const merchantCfg = masterSettings.merchant_intent;
+    const merchantIntent = Boolean(merchantCfg?.enabled && merchantCfg.vpa &&
+      merchantCfg.name && merchantCfg.mcc);
     return new Response(renderStage1LinkPage(origin, token, link, {
       ...profile,
-      upi_id: link.upi_id || profile.upi_id,
-      payee_name: link.payee_name || profile.payee_name
-    }, masterSettings.branding), {
+      upi_id: merchantIntent ? merchantCfg.vpa : link.upi_id || profile.upi_id,
+      payee_name: merchantIntent ? merchantCfg.name : link.payee_name || profile.payee_name
+    }, masterSettings.branding, merchantIntent), {
       status: 200,
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
     });
@@ -602,7 +630,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       try {
         qrSvg = await generateQrSvg(created.body.order.upi_intent);
       } catch {
-        qrSvg = null; // QR is an aid; intent + copy buttons still work.
+        qrSvg = null; // Copy UPI ID + exact amount still work without the QR.
       }
       return json({
         public_token: publicToken,
@@ -616,10 +644,23 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         upi_intent: created.body.order.upi_intent,
         upi_open_intent: created.body.order.upi_open_intent || simplifyUpiIntent(created.body.order.upi_intent),
         upi_open_variants: created.body.order.upi_open_variants || upiOpenVariantsFromIntent(created.body.order.upi_intent),
+        collection_mode: created.body.order.collection_mode || "personal_qr",
+        primary_html: checkoutPrimaryHtml({
+          upiId: created.body.order.upi_id,
+          payeeName: created.body.order.payee_name,
+          amountText: (Number(created.body.order.payable_amount_minor) / 100).toFixed(2),
+          merchantIntent: created.body.order.collection_mode === "merchant_intent",
+          openIntent: created.body.order.upi_open_intent
+        }),
         fallback_html: checkoutFallbackHtml({
           upiId: created.body.order.upi_id,
+          payeeName: created.body.order.payee_name,
           amountText: (Number(created.body.order.payable_amount_minor) / 100).toFixed(2),
-          variants: created.body.order.upi_open_variants || upiOpenVariantsFromIntent(created.body.order.upi_intent)
+          variants: created.body.order.upi_open_variants || upiOpenVariantsFromIntent(created.body.order.upi_intent),
+          merchantIntent: created.body.order.collection_mode === "merchant_intent"
+        }),
+        verify_html: checkoutVerifyHtml({
+          amountText: (Number(created.body.order.payable_amount_minor) / 100).toFixed(2)
         }),
         qr_svg: qrSvg,
         status: "pending",
@@ -643,6 +684,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         status: order.status,
         confirmation_label: order.confirmation_label || null,
         confirmation_source: order.confirmation_source || null,
+        collection_mode: order.collection_mode || "personal_qr",
         auto_confirmed: Boolean(order.confirmation_label &&
           /auto-confirmed/i.test(order.confirmation_label)),
         expires_at: order.expires_at,
@@ -653,65 +695,56 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       }, 200, origin);
     }
 
-    const utrRoute = path.match(/^\/api\/v1\/checkout\/orders\/([A-Za-z0-9_-]{12,80})\/utr-claim$/);
+    const utrRoute = path.match(/^\/api\/v1\/checkout\/orders\/([A-Za-z0-9_-]{12,80})\/(utr-claim|screenshot)$/);
     if (utrRoute && request.method === "POST") {
       const mapping = await env.DB.prepare("SELECT order_id,merchant_id FROM owner_public_orders WHERE public_token=?").bind(utrRoute[1]).first();
       if (!mapping) return json({ error: "Order not found", code: "not_found" }, 404, origin);
       await expireStaleOrders(env, mapping.merchant_id);
       const order = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=? AND merchant_id=?").bind(mapping.order_id, mapping.merchant_id).first();
       if (!order) return json({ error: "Order not found", code: "not_found" }, 404, origin);
-      if (order.status === "expired" || (order.expires_at && Date.parse(order.expires_at) <= Date.now())) {
-        return json({ error: "Order has expired; UTR claim refused", code: "order_expired", bank_verified: false }, 410, origin);
+      const raw = await request.text().catch(() => "");
+      if (raw.length > 1024 * 1024) {
+        return json({ error: "Invalid or oversized JSON body", code: "invalid_body", bank_verified: false }, 413, origin);
       }
-      if (!["pending", "observed_paid"].includes(order.status)) {
-        return json({ error: "Order cannot accept UTR in status " + order.status, code: "invalid_state", bank_verified: false }, 409, origin);
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch { body = null; }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "Invalid JSON body", code: "invalid_body", bank_verified: false }, 400, origin);
       }
-
-      const body = await request.json().catch(() => ({}));
-      const utr = text(body?.utr, 30);
-      if (!UTR_RE.test(utr)) return json({ error: "Valid UTR reference is required", code: "invalid_utr" }, 400, origin);
-      const utrHash = await sha256Hex(utr.toUpperCase());
-
-      // M4: Accept optional paid amount_minor; if mismatched, flag and do NOT match.
-      if (body?.amount_minor !== undefined && body?.amount_minor !== null) {
-        const paidMinor = Number(body.amount_minor);
-        if (!Number.isSafeInteger(paidMinor) || paidMinor !== Number(order.payable_amount_minor)) {
-          await env.DB.prepare(
-            "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'amount_mismatch',?)"
-          ).bind(crypto.randomUUID(), mapping.merchant_id, mapping.order_id, utrHash, JSON.stringify({ expected_minor: Number(order.payable_amount_minor), claimed_minor: body.amount_minor, utr_masked: maskUtr(utr) })).run();
-          return json({
-            recorded: false,
-            amount_mismatch: true,
-            error: "Claimed paid amount does not match order amount",
-            code: "amount_mismatch",
-            bank_verified: false
-          }, 422, origin);
+      if (utrRoute[2] === "screenshot") {
+        const stored = await storeScreenshotProof(env, mapping.merchant_id, order.id, body, "checkout");
+        if (!stored.ok) {
+          return json({ error: stored.error, code: stored.code, bank_verified: false },
+            stored.status, origin);
         }
+        // Checkout does no OCR: typed UTR verifies now; screenshot-only
+        // is stored for owner-app ML Kit OCR review.
+        const verification = await submitPaymentVerification(env, mapping.merchant_id, {
+          order, source: "checkout_screenshot", screenshot_id: stored.screenshot.id,
+          utr: body.utr, amount_minor: body.amount_minor,
+          extracted_amount_minor: body.extracted_amount_minor,
+          payee_vpa: body.payee_vpa || (body.utr ? order.upi_id : null),
+          payee_name: body.payee_name,
+          paid_at: body.paid_at, ocr_text: body.ocr_text,
+          ocr_engine: body.ocr_engine
+        });
+        const { http_status, webhook, ...view } = verification;
+        void webhook; void http_status;
+        return json({ screenshot: stored.screenshot, ...view, bank_verified: false },
+          verification.auto_confirmed ? 200 : 201, origin);
       }
-
-      const dupOrder = await env.DB.prepare(
-        "SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND id<>? AND status='confirmed' LIMIT 1"
-      ).bind(mapping.merchant_id, utrHash, mapping.order_id).first();
-      const dupObs = await env.DB.prepare(
-        "SELECT id FROM localproof_observations WHERE merchant_id=? AND utr_hash=? LIMIT 1"
-      ).bind(mapping.merchant_id, utrHash).first().catch(() => null);
-      if (dupOrder || dupObs) {
-        await env.DB.prepare(
-          "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'duplicate_utr',?)"
-        ).bind(crypto.randomUUID(), mapping.merchant_id, mapping.order_id, utrHash, JSON.stringify({ source: "utr_claim", utr_masked: maskUtr(utr) })).run();
-        return json({ error: "This UTR has already been used", code: "duplicate_utr" }, 409, origin);
-      }
-
-      await env.DB.prepare(
-        "UPDATE owner_orders SET utr_hash=?, utr_masked=?, updated_at=datetime('now') WHERE id=? AND status IN ('pending','observed_paid')"
-      ).bind(utrHash, maskUtr(utr), mapping.order_id).run();
-      return json({
-        recorded: true,
-        status: order.status,
-        utr_masked: maskUtr(utr),
-        bank_verified: false,
-        note: "UTR recorded. Payment remains pending until auto-confirmed by notification match or confirmed by owner."
-      }, 200, origin);
+      const verification = await submitPaymentVerification(env, mapping.merchant_id, {
+        order, source: "checkout_utr", utr: body.utr,
+        amount_minor: body.amount_minor,
+        extracted_amount_minor: body.extracted_amount_minor,
+        payee_vpa: body.payee_vpa || order.upi_id,
+        payee_name: body.payee_name,
+        paid_at: body.paid_at, ocr_text: body.ocr_text,
+        ocr_engine: body.ocr_engine
+      });
+      const { http_status, webhook, ...view } = verification;
+      void webhook;
+      return json({ ...view, bank_verified: false }, http_status || 200, origin);
     }
 
     return json({ error: "Checkout route not found", code: "not_found" }, 404, origin);
@@ -832,13 +865,16 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       let upiIntent = null;
       if (order.status === "pending" && (order.upi_id || profile.upi_id)) {
         try {
-          upiIntent = buildUpiIntent({
+          upiIntent = buildIntentForOrder({
             upiId: order.upi_id || profile.upi_id,
             payeeName: order.payee_name || profile.payee_name,
             amountMinor: Number(order.payable_amount_minor),
             currency: "INR",
-            transactionId: order.reference,
-            note: order.note || undefined
+            reference: order.reference,
+            note: order.note || undefined,
+            collectionMode: order.collection_mode || "personal_qr",
+            mcc: order.merchant_mcc || null,
+            orgid: order.merchant_orgid || null
           });
         } catch { upiIntent = null; }
       }

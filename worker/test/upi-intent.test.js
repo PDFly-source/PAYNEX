@@ -50,7 +50,7 @@ test("open-UPI-app intent defaults to no-name pa/am/cu only, QR intent keeps tr/
   assert.match(full, /tn=/);
   assert.equal(simplifyUpiIntent(full), simple);
   assert.equal(simplifyUpiIntent(full, "universal"),
-    "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
+    "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
   assert.equal(simplifyUpiIntent("https://example.test/pay"), null);
   assert.equal(simplifyUpiIntent("upi://pay?pa=kr69@ptyes"), null);
 });
@@ -59,18 +59,18 @@ import {
   buildUpiOpenVariant, buildUpiOpenVariants, upiOpenVariantsFromIntent
 } from "../src/providers/upi-intent.js";
 
-test("open variants ladder: no_name first/recommended, universal, minimal; never tr/tn", () => {
+test("open variants ladder: no_name first, universal, minimal; never tr/tn; pa verbatim @", () => {
   const variants = buildUpiOpenVariants({
     upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100
   });
   assert.deepEqual(variants.map((v) => v.id), ["no_name", "universal", "minimal"]);
   assert.equal(variants[0].label, "Without payee name");
-  assert.match(variants[0].hint, /Recommended/);
+  assert.match(variants[0].hint, /May be blocked/);
   assert.equal(variants[1].label, "With payee name");
-  assert.equal(variants[0].intent, "upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR");
+  assert.equal(variants[0].intent, "upi://pay?pa=kr69@ptyes&am=1.00&cu=INR");
   assert.equal(variants[1].intent,
-    "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
-  assert.equal(variants[2].intent, "upi://pay?pa=kr69%40ptyes&am=1.00");
+    "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
+  assert.equal(variants[2].intent, "upi://pay?pa=kr69@ptyes&am=1.00");
   for (const v of variants) {
     assert.doesNotMatch(v.intent, /[?&](tr|tn)=/);
     assert.doesNotMatch(v.intent, /\+/); // space is %20, never literal +
@@ -94,16 +94,42 @@ test("variants derived from a full QR intent strip tr/tn and normalise encoding"
   });
   const variants = upiOpenVariantsFromIntent(full);
   assert.deepEqual(variants.map((v) => v.id), ["no_name", "universal", "minimal"]);
-  assert.equal(variants[0].intent, "upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR");
+  assert.equal(variants[0].intent, "upi://pay?pa=kr69@ptyes&am=5.00&cu=INR");
   assert.equal(variants[1].intent,
-    "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR");
+    "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR");
   assert.equal(simplifyUpiIntent(full, "no_name"),
-    "upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR");
+    "upi://pay?pa=kr69@ptyes&am=5.00&cu=INR");
   assert.equal(simplifyUpiIntent(full, "minimal"),
-    "upi://pay?pa=kr69%40ptyes&am=5.00");
+    "upi://pay?pa=kr69@ptyes&am=5.00");
   assert.equal(simplifyUpiIntent(full, "bogus"), null);
   assert.equal(upiOpenVariantsFromIntent("https://example.test"), null);
   // QR intent itself keeps tr/tn and %20 (device-proven scan path).
   assert.match(full, /pn=prasanta%20kr%20das/);
   assert.match(full, /tr=PNX209E759056E04B27A7/);
+});
+
+import { mobileFromUpiId } from "../src/providers/upi-intent.js";
+
+test("pa is verbatim @ (never %40) in QR + intent, pn %20; legacy %40 input normalises", () => {
+  const full = buildUpiIntent({
+    upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100,
+    transactionId: "PNX12345678"
+  });
+  assert.equal(full,
+    "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR&tr=PNX12345678&tn=PAYNEX%20PNX12345678");
+  assert.doesNotMatch(full, /%40/);
+  for (const v of buildUpiOpenVariants({
+    upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100
+  })) {
+    assert.match(v.intent, /^upi:\/\/pay\?pa=kr69@ptyes(&|$)/);
+    assert.doesNotMatch(v.intent, /%40/);
+  }
+  // Orders minted before this change carry %40; simplifying must
+  // still work and emit verbatim @.
+  assert.equal(
+    simplifyUpiIntent("upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR&tr=PNX12345678", "universal"),
+    "upi://pay?pa=kr69@ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
+  assert.equal(mobileFromUpiId("9876543210@paytm"), "9876543210");
+  assert.equal(mobileFromUpiId("kr69@ptyes"), null);
+  assert.equal(mobileFromUpiId("1234567890@paytm"), null);
 });

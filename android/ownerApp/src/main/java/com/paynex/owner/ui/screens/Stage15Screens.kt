@@ -68,7 +68,9 @@ enum class MoreSection(val title: String, val subtitle: String) {
     Developer("Developer", "Gateway, health, HMAC, playground"),
     Customize("Customize", "AMOLED, accent, glass, layout, branding"),
     Customers("Customers", "VIP / block"),
-    Unmatched("Unmatched Inbox", "Payments needing a match")
+    Unmatched("Unmatched Inbox", "Payments needing a match"),
+    VerifyUtr("Screenshot / UTR Verify", "OCR + 12-digit UTR auto-confirm"),
+    MerchantIntent("Merchant Intent Mode", "Merchant VPA no-block UPI intent")
 }
 
 @Composable
@@ -98,6 +100,8 @@ fun MoreSectionScreen(
             MoreSection.Customize -> CustomizeSection(state, vm)
             MoreSection.Customers -> CustomersSection(state, vm)
             MoreSection.Unmatched -> UnmatchedSection(state, vm)
+            MoreSection.VerifyUtr -> VerifyUtrSection(state, vm)
+            MoreSection.MerchantIntent -> MerchantIntentSection(state, vm)
         }
         Spacer(Modifier.height(24.dp))
     }

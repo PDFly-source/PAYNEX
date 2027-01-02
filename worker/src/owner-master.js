@@ -10,8 +10,10 @@
  *
  * Honesty invariants:
  *  - bank_verified is ALWAYS false. There is no bank/provider verification.
- *  - SMS / screenshot / UTR claim / statement CSV never auto-confirm.
- *    They produce observed_paid (owner review) at most.
+ *  - SMS / statement CSV never auto-confirm; they produce
+ *    observed_paid (owner review) at most. LocalProof screenshot
+ *    EVIDENCE ingest also only observes — screenshot/UTR auto-confirm
+ *    happens only through the dedicated verification path below.
  *  - OWNER CORRECTION (auto-confirm): a LocalProof notification from an
  *    owner-enabled trusted UPI/bank package that matches a pending,
  *    unexpired, live order by exact amount + unique UTR — or, with no
@@ -34,6 +36,14 @@
  * Stage-1/gateway-owned paths return null so existing handlers keep them.
  */
 import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
+import {
+  SCREENSHOT_UTR_LABEL, SCREENSHOT_UTR_RISK_NOTE, MERCHANT_INTENT_NOTICE,
+  MERCHANT_INTENT_SETUP_GUIDE, normalizeUtr, isValidUtr12, extractOcrFields,
+  payeeMatches, merchantConfigStatus
+} from "./verify-intent.js";
+import { buildMerchantUpiIntent, MCC_RE, ORGID_RE } from "./providers/upi-intent.js";
+
+export { SCREENSHOT_UTR_LABEL, SCREENSHOT_UTR_RISK_NOTE };
 
 export const AUTO_CONFIRM_LABEL = "Auto-confirmed Notification matched";
 export const AUTO_CONFIRM_RISK_NOTE =
@@ -54,6 +64,13 @@ export const DEFAULT_TRUSTED_PACKAGES = [
 export const MASTER_ANDROID_ALIAS_ROUTES = [
   "/api/v1/owner/collection/pause",
   "/api/v1/owner/verify-utr",
+  "/api/v1/owner/settings",
+  "/api/v1/owner/screenshots",
+  "/api/v1/owner/verify-payment",
+  "/api/v1/owner/verifications",
+  "/api/v1/owner/merchant-intent",
+  "/api/v1/owner/merchant-intent/test",
+  "/api/v1/owner/merchant-intent/test-result",
   "/api/v1/owner/unmatched",
   "/api/v1/owner/customers",
   "/api/v1/owner/ledger/entries",
@@ -94,7 +111,7 @@ function parseDbTime(value) {
   return Date.parse(hasTz ? iso : iso + "Z");
 }
 function isSchemaMissing(err) {
-  return /no such (table|column)/i.test(String(err?.message || err || ""));
+  return /no such (table|column)|has no column/i.test(String(err?.message || err || ""));
 }
 async function readJsonBody(request, maxBytes = 65536) {
   const raw = await request.text().catch(() => "");
@@ -161,6 +178,18 @@ export function defaultSettings(merchantId = OWNER_MERCHANT_ID) {
     auto_confirm_notification_enabled: true,
     trusted_notification_packages: [...DEFAULT_TRUSTED_PACKAGES],
     auto_confirm_risk_note: AUTO_CONFIRM_RISK_NOTE,
+    // Owner decision: screenshot/UTR auto-confirm ON by default, with
+    // the fake-screenshot risk note always attached.
+    auto_confirm_screenshot_utr_enabled: true,
+    screenshot_utr_risk_note: SCREENSHOT_UTR_RISK_NOTE,
+    screenshot_utr_label: SCREENSHOT_UTR_LABEL,
+    merchant_intent: {
+      enabled: false, vpa: null, name: null, mcc: null, orgid: null,
+      provider: null, verified_at: null,
+      last_test_at: null, last_test_status: null
+    },
+    merchant_intent_notice: MERCHANT_INTENT_NOTICE,
+    merchant_intent_setup_guide: MERCHANT_INTENT_SETUP_GUIDE,
     theme: "cosmic_cyan_violet", layout: "standard",
     tts_enabled: false, tts_language: "en", tts_rate: 1.0,
     qr_card_style: "premium_glass",
@@ -215,6 +244,25 @@ function settingsView(row) {
       ? true : Boolean(row.auto_confirm_notification_enabled),
     trusted_notification_packages: trusted,
     auto_confirm_risk_note: AUTO_CONFIRM_RISK_NOTE,
+    // Pre-0047 rows have no column: default ON (owner decision).
+    auto_confirm_screenshot_utr_enabled:
+      row.auto_confirm_screenshot_utr_enabled === undefined
+        ? true : Boolean(row.auto_confirm_screenshot_utr_enabled),
+    screenshot_utr_risk_note: SCREENSHOT_UTR_RISK_NOTE,
+    screenshot_utr_label: SCREENSHOT_UTR_LABEL,
+    merchant_intent: {
+      enabled: Boolean(row.merchant_intent_enabled),
+      vpa: row.merchant_vpa || null,
+      name: row.merchant_name || null,
+      mcc: row.merchant_mcc || null,
+      orgid: row.merchant_orgid || null,
+      provider: row.merchant_provider || null,
+      verified_at: row.merchant_verified_at || null,
+      last_test_at: row.merchant_last_test_at || null,
+      last_test_status: row.merchant_last_test_status || null
+    },
+    merchant_intent_notice: MERCHANT_INTENT_NOTICE,
+    merchant_intent_setup_guide: MERCHANT_INTENT_SETUP_GUIDE,
     theme: row.theme || "cosmic_cyan_violet", layout: row.layout || "standard",
     tts_enabled: Boolean(row.tts_enabled), tts_language: row.tts_language || "en",
     tts_rate: Number(row.tts_rate || 1.0), qr_card_style: row.qr_card_style || "premium_glass",
@@ -543,6 +591,349 @@ async function duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId = nul
   void observation;
   return null;
 }
+
+// ------------------------------------------- Screenshot/UTR verification
+/**
+ * Dedicated Screenshot/UTR verification (owner decision 2027-01-02:
+ * automatic). Auto-confirms ONLY when ALL hold:
+ *  - toggle auto_confirm_screenshot_utr_enabled ON (default ON, risk
+ *    note in settings/checkout/app; OFF sends everything to review)
+ *  - order is live, pending/observed_paid, unexpired, unarchived
+ *  - UTR is exactly 12 digits and unique (never used on another order,
+ *    never already auto-confirmed; same order+UTR replay is idempotent)
+ *  - claimed/extracted amount == payable amount exactly
+ *  - payee VPA/name, when supplied/extracted, matches the order;
+ *    screenshot sources must carry payee evidence (OCR), manual UTR
+ *    paste is bound to the checkout/order context
+ *  - extracted paid-at, when readable, is within the order window
+ *  - OCR text, when supplied, does not say failed/declined
+ * Confirmation goes through autoConfirmOrder, so ledger entry
+ * (order_id UNIQUE), gateway webhook event (order+type UNIQUE),
+ * telegram and the receipt label happen exactly once on the single
+ * status transition. bank_verified stays false; label is
+ * SCREENSHOT_UTR_LABEL. Every attempt is recorded in
+ * owner_payment_verifications (when migration 0047 is applied) and
+ * mismatch/duplicate attempts also land in owner_utr_reviews +
+ * observed review. A screenshot with no readable UTR is stored for
+ * owner-app OCR review and never confirms by itself.
+ */
+export async function submitPaymentVerification(env, merchantId, input = {}) {
+  const source = ["checkout_utr", "checkout_screenshot", "owner_utr", "owner_screenshot"]
+    .includes(input.source) ? input.source : "owner_utr";
+  const isScreenshot = source.endsWith("_screenshot");
+  const settings = input.settings || await getOwnerSettings(env, merchantId);
+  const ocr = input.ocr_text ? extractOcrFields(input.ocr_text) : null;
+  const utr = normalizeUtr(input.utr || ocr?.utr || "");
+  const utrHash = utr ? await sha256Hex(utr) : null;
+  const extractedAmount = Number.isSafeInteger(Number(input.extracted_amount_minor))
+    && Number(input.extracted_amount_minor) > 0
+    ? Number(input.extracted_amount_minor) : (ocr?.amount_minor ?? null);
+  const claimedAmount = Number.isSafeInteger(Number(input.amount_minor))
+    && Number(input.amount_minor) > 0 ? Number(input.amount_minor) : null;
+  const payeeVpa = text(input.payee_vpa || input.extracted_payee_vpa || ocr?.payee_vpa || "", 128) || null;
+  const payeeName = text(input.payee_name || input.extracted_payee_name || ocr?.payee_name || "", 100) || null;
+  const paidAt = text(input.paid_at || input.extracted_paid_at || ocr?.paid_at || "", 40) || null;
+  const screenshotId = text(input.screenshot_id || "", 64) || null;
+  const ocrEngine = text(input.ocr_engine || (ocr ? "client_text" : ""), 40) || null;
+
+  let order = input.order || null;
+  if (!order && input.order_id) {
+    order = await env.DB.prepare(
+      "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1")
+      .bind(text(input.order_id, 64), merchantId).first().catch(() => null);
+    if (!order) {
+      return { http_status: 404, outcome: "invalid", code: "not_found",
+        error: "Order not found", bank_verified: false };
+    }
+  }
+  // No order bound (owner paste): resolve by exact amount among open
+  // live orders. Zero or several candidates never auto-confirm.
+  let ambiguousCandidates = null;
+  if (!order) {
+    const amount = claimedAmount ?? extractedAmount;
+    if (!amount) {
+      return { http_status: 400, outcome: "invalid", code: "amount_required",
+        error: "amount_minor (exact paid amount) is required when no order is selected",
+        bank_verified: false };
+    }
+    const rows = await env.DB.prepare(
+      `SELECT * FROM owner_orders WHERE merchant_id=?
+         AND COALESCE(mode,'live')='live' AND status IN ('pending','observed_paid')
+         AND archived_at IS NULL AND payable_amount_minor=?
+         AND datetime(expires_at) > datetime('now')
+       ORDER BY datetime(created_at) DESC LIMIT 5`
+    ).bind(merchantId, amount).all().catch(() => ({ results: [] }));
+    const candidates = rows.results || [];
+    if (candidates.length === 1) order = candidates[0];
+    else ambiguousCandidates = candidates.map((c) => c.id);
+  }
+
+  const payeeMatch = order ? payeeMatches(order, { payeeVpa, payeeName }) : null;
+  const effectiveAmount = extractedAmount ?? claimedAmount ??
+    (order ? Number(order.payable_amount_minor) : null);
+
+  const record = async (outcome, reason) => {
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO owner_payment_verifications
+         (id,merchant_id,order_id,source,utr_hash,utr_masked,claimed_amount_minor,
+          extracted_amount_minor,extracted_payee_vpa,extracted_payee_name,
+          extracted_paid_at,payee_match,ocr_engine,screenshot_id,outcome,reason)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(id, merchantId, order?.id || null, source, utrHash,
+      utr ? maskUtr(utr) : null, claimedAmount, extractedAmount,
+      payeeVpa, payeeName, paidAt,
+      payeeMatch === null ? null : payeeMatch ? 1 : 0,
+      ocrEngine, screenshotId, outcome, reason || null).run().catch(() => {});
+    if (screenshotId) {
+      await env.DB.prepare(
+        `UPDATE owner_screenshot_proofs SET verification_status=?,
+           utr_hash=COALESCE(utr_hash,?), utr_masked=COALESCE(utr_masked,?),
+           extracted_amount_minor=COALESCE(extracted_amount_minor,?),
+           extracted_payee_vpa=COALESCE(extracted_payee_vpa,?),
+           extracted_payee_name=COALESCE(extracted_payee_name,?),
+           extracted_paid_at=COALESCE(extracted_paid_at,?),
+           ocr_engine=COALESCE(ocr_engine,?)
+         WHERE id=? AND merchant_id=?`
+      ).bind(outcome, utrHash, utr ? maskUtr(utr) : null, extractedAmount,
+        payeeVpa, payeeName, paidAt, ocrEngine, screenshotId, merchantId)
+        .run().catch(() => {});
+    }
+    return id;
+  };
+  const review = async (outcome, reason, httpStatus, extra = {}) => {
+    const verificationId = await record(outcome, reason);
+    if (order && order.status === "pending") {
+      await markObserved(env, order, { utrHash: null, utrMasked: null, allowExpired: true })
+        .catch(() => {});
+    }
+    if (order && utrHash && outcome !== "screenshot_stored_review") {
+      await env.DB.prepare(
+        "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,?,?)"
+      ).bind(crypto.randomUUID(), merchantId, order.id, utrHash,
+        outcome === "duplicate_utr" ? "duplicate_utr"
+          : outcome === "amount_mismatch" ? "amount_mismatch" : "screenshot_utr_review",
+        JSON.stringify({ source, reason, utr_masked: utr ? maskUtr(utr) : null,
+          expected_minor: order ? Number(order.payable_amount_minor) : null,
+          claimed_minor: effectiveAmount, payee_match: payeeMatch }))
+        .run().catch(() => {});
+    }
+    const fresh = order
+      ? await env.DB.prepare("SELECT status,confirmation_label FROM owner_orders WHERE id=?")
+          .bind(order.id).first().catch(() => null) : null;
+    return {
+      http_status: httpStatus, outcome, reason, verification_id: verificationId,
+      recorded: true, auto_confirmed: false,
+      order_id: order?.id || null, order_reference: order?.reference || null,
+      status: fresh?.status || order?.status || null,
+      order_status: fresh?.status || order?.status || null,
+      confirmation_label: fresh?.confirmation_label || null,
+      utr_masked: utr ? maskUtr(utr) : null,
+      amount_minor: effectiveAmount, payee_match: payeeMatch,
+      screenshot_id: screenshotId,
+      candidate_order_ids: ambiguousCandidates || undefined,
+      bank_verified: false, ...extra
+    };
+  };
+
+  // Screenshot stored but no UTR readable yet: owner-app OCR review.
+  if (!utr) {
+    if (isScreenshot && screenshotId) {
+      return review("screenshot_stored_review", "screenshot_stored_for_owner_ocr_review", 202, {
+        note: "Screenshot stored. The owner app will OCR it and verify the UTR/amount/payee; " +
+          "nothing is confirmed until that match succeeds. Bank verified: No."
+      });
+    }
+    return { http_status: 400, outcome: "invalid", code: "invalid_utr",
+      error: "Enter the 12-digit UTR from the payment success screen",
+      bank_verified: false };
+  }
+  if (ocr?.failed) {
+    return review("review", "ocr_says_payment_failed", 422, {
+      code: "payment_failed_evidence",
+      error: "The screenshot text says the payment failed/declined; sent to owner review"
+    });
+  }
+  if (!order) {
+    return review("review",
+      ambiguousCandidates?.length ? "ambiguous_exact_amount" : "no_matching_order", 202, {
+        note: ambiguousCandidates?.length
+          ? "Several open orders match this exact amount; owner review needed. Bank verified: No."
+          : "No open live order matches this exact amount; owner review needed. Bank verified: No."
+      });
+  }
+  if ((order.mode || "live") === "test") {
+    return { http_status: 400, outcome: "invalid", code: "test_mode",
+      error: "Screenshot/UTR verification is not accepted for test orders; no real payment exists",
+      bank_verified: false };
+  }
+  // Idempotent replay: this order already confirmed by this UTR.
+  if (order.status === "confirmed" && order.utr_hash === utrHash) {
+    const verificationId = await record("already_confirmed", "already_confirmed_same_utr");
+    return {
+      http_status: 200, outcome: "already_confirmed", recorded: true,
+      auto_confirmed: /screenshot\/utr/i.test(order.confirmation_label || ""),
+      already_confirmed: true, verification_id: verificationId,
+      order_id: order.id, order_reference: order.reference, status: "confirmed",
+      order_status: "confirmed", confirmation_label: order.confirmation_label || null,
+      utr_masked: maskUtr(utr), amount_minor: Number(order.payable_amount_minor),
+      bank_verified: false,
+      note: "Already confirmed with this UTR. Ledger/webhook/receipt were issued exactly once."
+    };
+  }
+  if (!["pending", "observed_paid"].includes(order.status)) {
+    return review("review", "order_" + order.status, 409, {
+      code: "invalid_state",
+      error: "Order cannot accept screenshot/UTR verification in status " + order.status
+    });
+  }
+  if (parseDbTime(order.expires_at) <= Date.now()) {
+    return review("review", "order_expired", 410, {
+      code: "order_expired",
+      error: "Order has expired; screenshot/UTR verification refused and sent to owner review"
+    });
+  }
+  if (effectiveAmount !== Number(order.payable_amount_minor)) {
+    return review("amount_mismatch", "amount_mismatch", 422, {
+      code: "amount_mismatch", amount_mismatch: true,
+      error: "Paid amount does not match the order exact amount; sent to owner review"
+    });
+  }
+  if (payeeMatch === false) {
+    return review("payee_mismatch", "payee_mismatch", 422, {
+      code: "payee_mismatch",
+      error: "Payee UPI ID/name does not match this order; sent to owner review"
+    });
+  }
+  if (isScreenshot && payeeMatch === null) {
+    return review("review", "payee_not_readable", 202, {
+      note: "Screenshot stored but payee could not be read; owner OCR review needed. Bank verified: No."
+    });
+  }
+  if (paidAt) {
+    const paidMs = parseDbTime(paidAt);
+    const createdMs = parseDbTime(order.created_at);
+    const expiresMs = parseDbTime(order.expires_at);
+    if (Number.isFinite(paidMs) &&
+        ((Number.isFinite(createdMs) && paidMs < createdMs - 5 * 60000) ||
+         paidMs > Date.now() + 5 * 60000 ||
+         (Number.isFinite(expiresMs) && paidMs > expiresMs + 5 * 60000))) {
+      return review("time_mismatch", "paid_at_outside_order_window", 422, {
+        code: "time_mismatch",
+        error: "Screenshot payment time is outside this order's window; sent to owner review"
+      });
+    }
+  }
+  if (!isValidUtr12(utr)) {
+    return review("invalid", "utr_not_12_digits", 400, {
+      code: "invalid_utr",
+      error: "UTR must be exactly 12 digits for screenshot/UTR verification"
+    });
+  }
+  // Duplicate UTR anywhere else blocks auto-confirm (unique UTR rule).
+  const dup = await duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId: order.id });
+  const dupVerification = await env.DB.prepare(
+    `SELECT id,order_id FROM owner_payment_verifications
+      WHERE merchant_id=? AND utr_hash=? AND outcome='auto_confirmed'
+        AND (order_id IS NULL OR order_id<>?) LIMIT 1`
+  ).bind(merchantId, utrHash, order.id).first().catch(() => null);
+  const dupOpenClaim = await env.DB.prepare(
+    `SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND id<>?
+       AND status IN ('pending','observed_paid') LIMIT 1`
+  ).bind(merchantId, utrHash, order.id).first().catch(() => null);
+  if (dup || dupVerification || dupOpenClaim) {
+    return review("duplicate_utr", "duplicate_utr", 409, {
+      code: "duplicate_utr", duplicate_utr: true,
+      error: "This UTR has already been used; duplicate blocked and sent to owner review"
+    });
+  }
+  if (!settings.auto_confirm_screenshot_utr_enabled) {
+    return review("review", "auto_confirm_screenshot_utr_off", 202, {
+      note: "Screenshot/UTR recorded for owner review (auto-confirm toggle is OFF). Bank verified: No."
+    });
+  }
+
+  const result = await autoConfirmOrder(env, order, {
+    source: "screenshot_utr", label: SCREENSHOT_UTR_LABEL,
+    utrHash, utrMasked: maskUtr(utr),
+    confirmedBy: "auto:screenshot_utr",
+    fromStatuses: ["pending", "observed_paid"]
+  });
+  if (!result.confirmed) {
+    return review("review", result.reason || "confirm_failed",
+      result.reason === "duplicate_utr" ? 409 : 202, {
+        code: result.reason || "review",
+        error: "Verification recorded for owner review (" + (result.reason || "not confirmed") + ")"
+      });
+  }
+  const verificationId = await record("auto_confirmed", "exact_amount_unique_utr_payee_matched");
+  await env.DB.prepare(
+    `INSERT INTO owner_evidence
+       (id,merchant_id,source,amount_minor,direction,utr_hash,utr_masked,observed_at,order_id,outcome,detail_json)
+     VALUES (?,?,?,?,?,'credit',?,?,?,?,'auto_confirmed',?)`
+  ).bind(crypto.randomUUID(), merchantId, isScreenshot ? "screenshot" : "utr_claim",
+    Number(order.payable_amount_minor), utrHash, maskUtr(utr),
+    paidAt || new Date().toISOString(), order.id,
+    JSON.stringify({ verification_id: verificationId, label: SCREENSHOT_UTR_LABEL,
+      payee_match: payeeMatch, ocr_engine: ocrEngine })).run().catch(() => {});
+  await recordBankMatch(env, merchantId, {
+    orderId: order.id, source: "screenshot_utr",
+    amountMinor: Number(order.payable_amount_minor),
+    utrHash, utrMasked: maskUtr(utr), status: "matched",
+    detail: { verification_id: verificationId, label: SCREENSHOT_UTR_LABEL }
+  }).catch(() => {});
+  return {
+    http_status: 200, outcome: "auto_confirmed", recorded: true,
+    auto_confirmed: true, verification_id: verificationId,
+    order_id: order.id, order_reference: order.reference,
+    status: "confirmed", order_status: "confirmed",
+    confirmation_label: SCREENSHOT_UTR_LABEL,
+    utr_masked: maskUtr(utr), amount_minor: Number(order.payable_amount_minor),
+    payee_match: payeeMatch, screenshot_id: screenshotId,
+    webhook: result.webhook || null,
+    bank_verified: false,
+    note: SCREENSHOT_UTR_LABEL + ". Bank verified: No."
+  };
+}
+
+/** Validate + normalise merchant-intent settings input. */
+export function validateMerchantIntentInput(body, current) {
+  const m = body?.merchant_intent && typeof body.merchant_intent === "object"
+    ? body.merchant_intent : {};
+  const pick = (flat, nested, fallback) =>
+    body?.[flat] !== undefined ? body[flat]
+      : m[nested] !== undefined ? m[nested] : fallback;
+  const cur = current?.merchant_intent || {};
+  const enabled = Boolean(pick("merchant_intent_enabled", "enabled", cur.enabled));
+  const vpa = text(pick("merchant_vpa", "vpa", cur.vpa || ""), 128).toLowerCase() || null;
+  const name = text(pick("merchant_name", "name", cur.name || ""), 100) || null;
+  const mcc = text(pick("merchant_mcc", "mcc", cur.mcc || ""), 8) || null;
+  const orgid = text(pick("merchant_orgid", "orgid", cur.orgid || ""), 40) || null;
+  const providerRaw = text(pick("merchant_provider", "provider", cur.provider || ""), 30).toLowerCase();
+  const provider = ["paytm", "phonepe", "gpay", "other"].includes(providerRaw)
+    ? providerRaw : providerRaw ? null : cur.provider || null;
+  if (providerRaw && !provider) return { error: "merchant_provider must be paytm, phonepe, gpay or other" };
+  if (vpa && !UPI_RE.test(vpa)) return { error: "merchant_vpa must be a valid UPI ID" };
+  if (mcc && !MCC_RE.test(mcc)) return { error: "merchant_mcc must be the 4-digit merchant category code" };
+  if (orgid && !ORGID_RE.test(orgid)) return { error: "merchant_orgid is invalid" };
+  if (enabled && (!vpa || !name || !mcc)) {
+    return { error: "Merchant Intent Mode needs merchant VPA, merchant name and 4-digit MCC before it can be enabled (orgid recommended)" };
+  }
+  const identityChanged = vpa !== (cur.vpa || null) || name !== (cur.name || null) ||
+    mcc !== (cur.mcc || null) || orgid !== (cur.orgid || null);
+  const attested = pick("merchant_verified_attested", "verified_attested", undefined);
+  return {
+    enabled, vpa, name, mcc, orgid, provider,
+    identity_changed: identityChanged,
+    // Owner attestation only; changing identity clears it unless the
+    // owner re-attests in the same save.
+    verified_at: attested === true ? new Date().toISOString()
+      : attested === false || identityChanged ? null : cur.verified_at || null,
+    last_test_at: identityChanged ? null : cur.last_test_at || null,
+    last_test_status: identityChanged ? null : cur.last_test_status || null
+  };
+}
+
 async function isTrustedPackage(env, merchantId, settings, sourcePackage) {
   if (!sourcePackage) return false;
   if ((settings.trusted_notification_packages || []).includes(sourcePackage)) return true;
@@ -1358,6 +1749,82 @@ function rangeClause(column, from, to, args) {
   return clause;
 }
 
+/**
+ * Store a payment screenshot (owner app or checkout upload) with magic
+ * -byte + size validation. Extracted OCR fields are stored when the
+ * client supplies them (owner-app ML Kit); the server does no OCR.
+ * Returns { ok:true, screenshot:{...} } or { ok:false, status, code, error }.
+ */
+export async function storeScreenshotProof(env, merchantId, orderId, body = {}, source = "owner") {
+  const contentType = text(body.content_type || "", 60).toLowerCase();
+  if (!["image/png", "image/jpeg", "image/webp"].includes(contentType)) {
+    return { ok: false, status: 415, code: "unsupported_media_type",
+      error: "content_type must be image/png, image/jpeg or image/webp" };
+  }
+  const b64 = String(body.data_base64 || "").replace(/\s/g, "")
+    .replace(/^data:[^;]+;base64,/, "");
+  if (!b64 || b64.length > Math.ceil(SCREENSHOT_MAX_BYTES * 4 / 3) + 8 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    return { ok: false, status: 413, code: "screenshot_too_large",
+      error: `data_base64 must decode to at most ${SCREENSHOT_MAX_BYTES} bytes` };
+  }
+  let bytes;
+  try { bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)); }
+  catch { return { ok: false, status: 400, code: "invalid_base64", error: "data_base64 is not valid base64" }; }
+  if (bytes.length < 8 || bytes.length > SCREENSHOT_MAX_BYTES) {
+    return { ok: false, status: 413, code: "screenshot_too_large",
+      error: `Screenshot must be 8..${SCREENSHOT_MAX_BYTES} bytes` };
+  }
+  const magicOk =
+    (contentType === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) ||
+    (contentType === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+    (contentType === "image/webp" && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50);
+  if (!magicOk) {
+    return { ok: false, status: 415, code: "unsupported_media_type",
+      error: "File content does not match the declared image type" };
+  }
+  const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const ocr = body.ocr_text ? extractOcrFields(body.ocr_text) : null;
+  const utr = normalizeUtr(body.utr || ocr?.utr || "");
+  const claimed = body.claimed_amount_minor ?? body.amount_minor ?? ocr?.amount_minor;
+  const claimedMinor = Number.isSafeInteger(Number(claimed)) && Number(claimed) > 0
+    ? Number(claimed) : null;
+  const id = crypto.randomUUID();
+  const filename = text(body.filename || "screenshot", 120).replace(/[^A-Za-z0-9._-]/g, "_");
+  try {
+    await env.DB.prepare(
+      `INSERT INTO owner_screenshot_proofs
+         (id,merchant_id,order_id,filename,content_type,size_bytes,sha256_hex,data_base64,note,
+          claimed_amount_minor,utr_masked,source,utr_hash,extracted_amount_minor,
+          extracted_payee_vpa,extracted_payee_name,extracted_paid_at,ocr_engine,verification_status)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(id, merchantId, orderId, filename, contentType, bytes.length, digest, b64,
+      text(body.note || "", 500) || null, claimedMinor,
+      utr ? maskUtr(utr) : null, source,
+      utr ? await sha256Hex(utr) : null,
+      ocr?.amount_minor ?? claimedMinor,
+      text(body.payee_vpa || body.extracted_payee_vpa || ocr?.payee_vpa || "", 128) || null,
+      text(body.payee_name || body.extracted_payee_name || ocr?.payee_name || "", 100) || null,
+      text(body.paid_at || body.extracted_paid_at || ocr?.paid_at || "", 40) || null,
+      text(body.ocr_engine || (ocr ? "client_text" : ""), 40) || null,
+      "stored").run();
+  } catch (err) {
+    if (!isSchemaMissing(err)) throw err;
+    // Pre-0047 schema: store with the original columns only.
+    await env.DB.prepare(
+      `INSERT INTO owner_screenshot_proofs
+         (id,merchant_id,order_id,filename,content_type,size_bytes,sha256_hex,data_base64,note,claimed_amount_minor,utr_masked)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(id, merchantId, orderId, filename, contentType, bytes.length, digest, b64,
+      text(body.note || "", 500) || null, claimedMinor,
+      utr ? maskUtr(utr) : null).run();
+  }
+  return { ok: true, screenshot: { id, order_id: orderId, content_type: contentType,
+    size_bytes: bytes.length, sha256_hex: digest, source } };
+}
+
 export async function handleOwnerMasterRequest(request, env, origin, json, opts = {}) {
   const url = new URL(request.url);
   let path = url.pathname;
@@ -1389,7 +1856,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
   const startedAt = Date.now();
 
   // Master-owned route test (stage-1 owned paths fall through untouched).
-  const orderAction = sub.match(/^orders\/([A-Za-z0-9-]{8,64})\/(archive|unarchive|grace-extend|mismatch\/accept|dispute-notes|screenshot|screenshots|tags)(?:\/(.+))?$/);
+  const orderAction = sub.match(/^orders\/([A-Za-z0-9-]{8,64})\/(archive|unarchive|grace-extend|mismatch\/accept|dispute-notes|screenshot|screenshots|tags|verify-payment|verify-screenshot)(?:\/(.+))?$/);
   const owned =
     ["home", "home/summary", "settings", "pause", "unmatched", "customers",
      "money/analytics", "analytics", "expenses", "refunds", "adjustments",
@@ -1398,7 +1865,9 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
      "api-logs", "idempotency", "playground", "diagnostics",
      "localproof/evidence", "localproof/reconcile", "localproof/devices", "localproof/evidence/list",
      "parser-rules", "parser-rules/test", "bank-match", "bank-match/import-csv",
-     "sweep/reminders", "sweep/run", "utr-reviews", "verify-utr", "sandbox",
+     "sweep/reminders", "sweep/run", "utr-reviews", "verify-utr", "verify-payment",
+     "verifications", "merchant-intent", "merchant-intent/test",
+     "merchant-intent/test-result", "sandbox",
      "telegram/notify", "localproof/status", "ledger/entries"].includes(sub) ||
     (sub === "orders" && method === "GET") ||
     Boolean(orderAction) ||
@@ -1491,6 +1960,22 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
       if (!/^#[0-9A-Fa-f]{6}$/.test(accent)) return fail("branding.accent_color must be #RRGGBB", 400, "invalid_branding");
       const bool = (name, fallback) => body[name] === undefined ? fallback : Boolean(body[name]);
       const paused = bool("paused", current.paused);
+      // Screenshot/UTR toggle + Merchant Intent Mode (migration 0047).
+      const merchantInput = validateMerchantIntentInput(body, current);
+      if (merchantInput.error) return fail(merchantInput.error, 400, "invalid_merchant_intent");
+      const screenshotUtrEnabled = bool(
+        "auto_confirm_screenshot_utr_enabled", current.auto_confirm_screenshot_utr_enabled);
+      const wantsVerifyIntent = body.auto_confirm_screenshot_utr_enabled !== undefined ||
+        body.merchant_intent !== undefined || body.merchant_intent_enabled !== undefined ||
+        body.merchant_vpa !== undefined || body.merchant_name !== undefined ||
+        body.merchant_mcc !== undefined || body.merchant_orgid !== undefined;
+      const has0047 = await env.DB.prepare(
+        "SELECT name FROM pragma_table_info('owner_settings') WHERE name='merchant_intent_enabled' LIMIT 1"
+      ).first().catch(() => null);
+      if (wantsVerifyIntent && !has0047) {
+        return fail("Screenshot/UTR + Merchant Intent settings need migration 0047 first",
+          503, "verify_intent_not_provisioned");
+      }
       await env.DB.prepare(
         `UPDATE owner_settings SET
            paused=?, pause_reason=?, paused_at=CASE WHEN ?=1 AND paused=0 THEN datetime('now') WHEN ?=0 THEN NULL ELSE paused_at END,
@@ -1526,6 +2011,23 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         JSON.stringify(redactSecrets(
           body.extra && typeof body.extra === "object" ? body.extra : current.extra)).slice(0, 8192)
       ).run();
+      if (has0047) {
+        await env.DB.prepare(
+          `UPDATE owner_settings SET
+             auto_confirm_screenshot_utr_enabled=?,
+             merchant_intent_enabled=?, merchant_vpa=?, merchant_name=?,
+             merchant_mcc=?, merchant_orgid=?, merchant_provider=?,
+             merchant_verified_at=?, merchant_last_test_at=?,
+             merchant_last_test_status=?, updated_at=datetime('now')
+           WHERE id='owner'`
+        ).bind(
+          screenshotUtrEnabled ? 1 : 0,
+          merchantInput.enabled ? 1 : 0, merchantInput.vpa, merchantInput.name,
+          merchantInput.mcc, merchantInput.orgid, merchantInput.provider,
+          merchantInput.verified_at, merchantInput.last_test_at,
+          merchantInput.last_test_status
+        ).run();
+      }
       // Caps sync into owner_profile so existing enforcement uses them.
       await env.DB.prepare(
         `UPDATE owner_profile SET daily_cap_minor=?, monthly_cap_minor=?,
@@ -1783,57 +2285,65 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         const row = await env.DB.prepare("SELECT * FROM owner_dispute_notes WHERE id=?").bind(id).first();
         return respond({ dispute_note: row, bank_verified: false }, 201);
       }
-      if (action === "screenshot" && method === "POST") {
+      if ((action === "screenshot" || action === "verify-screenshot") && method === "POST") {
         const body = await readJsonBody(request, 1024 * 1024);
         if (!body) return fail("Invalid or oversized JSON body", 413, "invalid_body");
-        const contentType = text(body.content_type || "", 60).toLowerCase();
-        if (!["image/png", "image/jpeg", "image/webp"].includes(contentType)) {
-          return fail("content_type must be image/png, image/jpeg or image/webp", 415, "unsupported_media_type");
+        const stored = await storeScreenshotProof(env, merchantId, orderId, body, "owner");
+        if (!stored.ok) return fail(stored.error, stored.status, stored.code);
+        // With OCR fields / UTR (owner-app ML Kit), run verification:
+        // exact amount + unique 12-digit UTR + payee auto-confirms.
+        // Without them the screenshot is stored for OCR review only.
+        const hasEvidence = Boolean(body.utr || body.ocr_text ||
+          body.extracted_amount_minor || body.amount_minor);
+        if (!hasEvidence) {
+          return respond({
+            screenshot: stored.screenshot,
+            order_status: order.status, bank_verified: false,
+            verification: { outcome: "screenshot_stored_review" },
+            note: "Screenshot stored for owner OCR review. Nothing is confirmed until UTR/amount/payee match."
+          }, 201);
         }
-        const b64 = String(body.data_base64 || "").replace(/\s/g, "");
-        if (!b64 || b64.length > Math.ceil(SCREENSHOT_MAX_BYTES * 4 / 3) + 8 ||
-            !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
-          return fail(`data_base64 must decode to at most ${SCREENSHOT_MAX_BYTES} bytes`, 413, "screenshot_too_large");
-        }
-        let bytes;
-        try { bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)); }
-        catch { return fail("data_base64 is not valid base64", 400, "invalid_base64"); }
-        if (bytes.length < 8 || bytes.length > SCREENSHOT_MAX_BYTES) {
-          return fail(`Screenshot must be 8..${SCREENSHOT_MAX_BYTES} bytes`, 413, "screenshot_too_large");
-        }
-        const magicOk =
-          (contentType === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) ||
-          (contentType === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
-          (contentType === "image/webp" && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-            bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50);
-        if (!magicOk) return fail("File content does not match the declared image type", 415, "unsupported_media_type");
-        const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-          .map((b) => b.toString(16).padStart(2, "0")).join("");
-        const id = crypto.randomUUID();
-        const claimed = body.claimed_amount_minor === undefined || body.claimed_amount_minor === null
-          ? null : Number(body.claimed_amount_minor);
-        await env.DB.prepare(
-          `INSERT INTO owner_screenshot_proofs
-             (id,merchant_id,order_id,filename,content_type,size_bytes,sha256_hex,data_base64,note,claimed_amount_minor,utr_masked)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)`
-        ).bind(id, merchantId, orderId,
-          text(body.filename || "screenshot", 120).replace(/[^A-Za-z0-9._-]/g, "_"),
-          contentType, bytes.length, digest, b64, text(body.note || "", 500) || null,
-          Number.isSafeInteger(claimed) ? claimed : null,
-          body.utr ? maskUtr(text(body.utr, 30)) : null).run();
-        // A screenshot is review evidence only: order state is untouched.
+        const verification = await submitPaymentVerification(env, merchantId, {
+          order, source: "owner_screenshot", screenshot_id: stored.screenshot.id,
+          utr: body.utr, amount_minor: body.amount_minor ?? body.claimed_amount_minor,
+          extracted_amount_minor: body.extracted_amount_minor,
+          payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
+          payee_name: body.payee_name || body.extracted_payee_name,
+          paid_at: body.paid_at || body.extracted_paid_at,
+          ocr_text: body.ocr_text, ocr_engine: body.ocr_engine || "mlkit_on_device"
+        });
+        const { http_status, ...verificationView } = verification;
         return respond({
-          screenshot: { id, order_id: orderId, content_type: contentType, size_bytes: bytes.length, sha256_hex: digest },
-          order_status: order.status, bank_verified: false,
-          note: "Screenshot stored for owner review. It never confirms a payment."
-        }, 201);
+          screenshot: stored.screenshot, verification: verificationView,
+          order_status: verification.order_status || order.status,
+          auto_confirmed: Boolean(verification.auto_confirmed),
+          confirmation_label: verification.confirmation_label || null,
+          bank_verified: false,
+          note: verification.note || verification.error || null
+        }, verification.auto_confirmed ? 200 : 201);
+      }
+      if (action === "verify-payment" && method === "POST") {
+        const body = await readJsonBody(request, 262144);
+        if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+        const verification = await submitPaymentVerification(env, merchantId, {
+          order, source: body.screenshot_id ? "owner_screenshot" : "owner_utr",
+          screenshot_id: body.screenshot_id, utr: body.utr,
+          amount_minor: body.amount_minor,
+          extracted_amount_minor: body.extracted_amount_minor,
+          payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
+          payee_name: body.payee_name || body.extracted_payee_name,
+          paid_at: body.paid_at || body.extracted_paid_at,
+          ocr_text: body.ocr_text, ocr_engine: body.ocr_engine
+        });
+        const { http_status, ...verificationView } = verification;
+        return respond({ ...verificationView, bank_verified: false }, http_status || 200);
       }
       if (action === "screenshots" && method === "GET") {
         const rows = await env.DB.prepare(
-          `SELECT id,order_id,filename,content_type,size_bytes,sha256_hex,note,claimed_amount_minor,utr_masked,created_at
-             FROM owner_screenshot_proofs WHERE merchant_id=? AND order_id=? ORDER BY created_at DESC LIMIT 50`
+          `SELECT * FROM owner_screenshot_proofs WHERE merchant_id=? AND order_id=? ORDER BY created_at DESC LIMIT 50`
         ).bind(merchantId, orderId).all();
-        return respond({ screenshots: rows.results || [], bank_verified: false });
+        return respond({ screenshots: (rows.results || []).map(({ data_base64, ...meta }) => meta),
+          bank_verified: false });
       }
       if (action === "tags" && method === "POST") {
         const body = await readJsonBody(request);
@@ -3148,8 +3658,146 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
 
 
     // ------------------------------------- Android alias routes
-    if (sub === "verify-utr" && method === "POST") {
+    // ---------------- Screenshot/UTR verification + Merchant Intent
+    if (sub === "verify-payment" && method === "POST") {
+      const body = await readJsonBody(request, 262144);
+      if (!body) return fail("Invalid JSON body", 400, "invalid_body");
+      const verification = await submitPaymentVerification(env, merchantId, {
+        order_id: body.order_id,
+        source: body.screenshot_id ? "owner_screenshot" : "owner_utr",
+        screenshot_id: body.screenshot_id, utr: body.utr,
+        amount_minor: body.amount_minor,
+        extracted_amount_minor: body.extracted_amount_minor,
+        payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
+        payee_name: body.payee_name || body.extracted_payee_name,
+        paid_at: body.paid_at || body.extracted_paid_at,
+        ocr_text: body.ocr_text, ocr_engine: body.ocr_engine
+      });
+      const { http_status, ...verificationView } = verification;
+      return respond({ ...verificationView, bank_verified: false }, http_status || 200);
+    }
+    if (sub === "verifications" && method === "GET") {
+      // Owner OCR-review queue: stored screenshots + review outcomes.
+      const statusFilter = text(url.searchParams.get("status") || "", 40);
+      const verifications = await env.DB.prepare(
+        `SELECT id,order_id,source,utr_masked,claimed_amount_minor,extracted_amount_minor,
+                extracted_payee_vpa,extracted_payee_name,extracted_paid_at,payee_match,
+                ocr_engine,screenshot_id,outcome,reason,created_at
+           FROM owner_payment_verifications WHERE merchant_id=?
+           ${statusFilter ? "AND outcome=?" : ""}
+          ORDER BY created_at DESC LIMIT 100`
+      ).bind(...(statusFilter ? [merchantId, statusFilter] : [merchantId]))
+        .all().catch(() => ({ results: [] }));
+      const pendingShots = await env.DB.prepare(
+        `SELECT id,order_id,filename,content_type,size_bytes,sha256_hex,note,
+                claimed_amount_minor,utr_masked,source,extracted_amount_minor,
+                extracted_payee_vpa,extracted_payee_name,extracted_paid_at,
+                ocr_engine,verification_status,created_at
+           FROM owner_screenshot_proofs
+          WHERE merchant_id=? AND COALESCE(verification_status,'stored')
+                IN ('stored','screenshot_stored_review','review')
+          ORDER BY created_at DESC LIMIT 50`
+      ).bind(merchantId).all().catch(() => ({ results: [] }));
+      const settings = await getOwnerSettings(env, merchantId);
+      return respond({
+        verifications: verifications.results || [],
+        pending_screenshots: pendingShots.results || [],
+        auto_confirm_screenshot_utr_enabled: settings.auto_confirm_screenshot_utr_enabled,
+        screenshot_utr_risk_note: SCREENSHOT_UTR_RISK_NOTE,
+        confirmation_label: SCREENSHOT_UTR_LABEL,
+        bank_verified: false
+      });
+    }
+    if (sub === "merchant-intent" && method === "GET") {
+      const settings = await getOwnerSettings(env, merchantId);
+      return respond({
+        merchant_intent: settings.merchant_intent,
+        status: merchantConfigStatus(settings),
+        notice: MERCHANT_INTENT_NOTICE,
+        setup_guide: MERCHANT_INTENT_SETUP_GUIDE,
+        bank_verified: false
+      });
+    }
+    if (sub === "merchant-intent/test" && method === "POST") {
+      const body = await readJsonBody(request) || {};
+      const settings = await getOwnerSettings(env, merchantId);
+      const m = settings.merchant_intent;
+      if (!m.vpa || !m.name || !m.mcc) {
+        return fail("Configure merchant VPA, name and MCC first (see setup guide)",
+          409, "merchant_not_configured");
+      }
+      const amountMinor = body.amount_minor === undefined ? 100 : Number(body.amount_minor);
+      if (!Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > 10000) {
+        return fail("Test amount must be integer paise between 100 (Rs 1) and 10000 (Rs 100)",
+          400, "invalid_amount");
+      }
+      const reference = "PNXTEST" + crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
+      let intent;
+      try {
+        intent = buildMerchantUpiIntent({
+          upiId: m.vpa, payeeName: m.name, amountMinor, transactionId: reference,
+          note: "PAYNEX merchant intent test", mcc: m.mcc, orgid: m.orgid
+        });
+      } catch (err) {
+        return fail(err.message || "Invalid merchant intent parameters", 400, "invalid_merchant_intent");
+      }
+      await env.DB.prepare(
+        `UPDATE owner_settings SET merchant_last_test_at=datetime('now'),
+           merchant_last_test_status='intent_created', updated_at=datetime('now')
+         WHERE id='owner'`
+      ).run().catch(() => {});
+      return respond({
+        ok: true, intent, upi_intent: intent, reference, amount_minor: amountMinor,
+        merchant_vpa: m.vpa, merchant_name: m.name, mcc: m.mcc, orgid: m.orgid,
+        status: "intent_created", bank_verified: false,
+        note: "Pay this test intent from a DIFFERENT UPI account/app, check the money " +
+          "lands in your merchant account, then mark the result. PAYNEX cannot see " +
+          "whether the test payment succeeded."
+      });
+    }
+    if (sub === "merchant-intent/test-result" && method === "POST") {
       const body = await readJsonBody(request);
+      const status = text(body?.status || "", 30).toLowerCase();
+      if (!["success", "failed", "blocked"].includes(status)) {
+        return fail("status must be success, failed or blocked (owner-reported)",
+          400, "invalid_status");
+      }
+      await ensureSettingsRow(env, merchantId);
+      const res = await env.DB.prepare(
+        `UPDATE owner_settings SET merchant_last_test_at=datetime('now'),
+           merchant_last_test_status=?, updated_at=datetime('now') WHERE id='owner'`
+      ).bind("owner_reported_" + status).run().catch(() => ({ meta: { changes: 0 } }));
+      if (Number(res.meta?.changes || 0) !== 1) {
+        return fail("Merchant Intent settings need migration 0047 first",
+          503, "verify_intent_not_provisioned");
+      }
+      const settings = await getOwnerSettings(env, merchantId);
+      return respond({
+        ok: true, merchant_intent: settings.merchant_intent,
+        status: merchantConfigStatus(settings), bank_verified: false,
+        note: "Test result recorded as owner-reported; PAYNEX did not verify the test payment."
+      });
+    }
+    if (sub === "verify-utr" && method === "POST") {
+      const body = await readJsonBody(request, 262144);
+      // With an order/amount/OCR context this is a verification
+      // submission (may auto-confirm); bare {utr} stays lookup-only.
+      if (body && (body.order_id || body.amount_minor || body.ocr_text || body.screenshot_id)) {
+        const verification = await submitPaymentVerification(env, merchantId, {
+          order_id: body.order_id,
+          source: body.screenshot_id ? "owner_screenshot" : "owner_utr",
+          screenshot_id: body.screenshot_id, utr: body.utr,
+          amount_minor: body.amount_minor,
+          extracted_amount_minor: body.extracted_amount_minor,
+          payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
+          payee_name: body.payee_name || body.extracted_payee_name,
+          paid_at: body.paid_at || body.extracted_paid_at,
+          ocr_text: body.ocr_text, ocr_engine: body.ocr_engine
+        });
+        const { http_status, ...verificationView } = verification;
+        return respond({ found: true, ...verificationView, bank_verified: false },
+          http_status || 200);
+      }
       const utr = text(body?.utr || "", 30).toUpperCase();
       if (!UTR_RE.test(utr)) return fail("Valid UTR is required", 400, "invalid_utr");
       const utrHash = await sha256Hex(utr);
@@ -3170,7 +3818,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         confirmation_label: order?.confirmation_label || null,
         duplicate: Boolean(dup), duplicate_utr: Boolean(dup),
         utr_masked: maskUtr(utr), bank_verified: false,
-        note: "UTR lookup only. It never confirms a payment."
+        note: "UTR lookup only. Submit with order_id + amount_minor (or screenshot OCR) to verify and auto-confirm on exact match."
       });
     }
     if (sub === "sandbox" && method === "POST") {

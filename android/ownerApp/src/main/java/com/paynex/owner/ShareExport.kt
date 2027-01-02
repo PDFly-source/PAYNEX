@@ -60,6 +60,34 @@ object ShareExport {
         true
     } catch (_: Exception) { false }
 
+    /**
+     * Share the QR image straight to one chosen UPI app (ACTION_SEND
+     * image/png targeted at its package). Apps that support it open
+     * the image in their QR scanner (gallery-scan); apps that do not
+     * may just show the image or reject the share — callers must
+     * fall back to Save QR + Scan \u2192 gallery and say so honestly.
+     * Returns false when the app cannot receive the image at all.
+     */
+    fun shareBitmapToPackage(
+        context: Context,
+        bitmap: Bitmap,
+        name: String,
+        packageName: String
+    ): Boolean = try {
+        val file = cacheFile(context, name)
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val uri = uriFor(context, file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            setPackage(packageName)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) { false }
+
     /** Save a bitmap to Pictures/PAYNEX via MediaStore (API 29+ scoped, legacy below). */
     fun saveBitmapToGallery(context: Context, bitmap: Bitmap, name: String): Boolean { return try {
         val values = ContentValues().apply {

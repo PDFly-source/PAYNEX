@@ -18,7 +18,26 @@ object PaynexApi {
         accessToken: String? = null,
         idempotencyKey: String? = null,
         body: JSONObject? = null
-    ): JSONObject = withContext(Dispatchers.IO) {
+    ): JSONObject {
+        val (code, parsed) = callRaw(base, path, method, accessToken, idempotencyKey, body)
+        if (code !in 200..299) {
+            val errCode = OwnerCore.cleanNullableString(parsed.optString("code", "")).ifBlank { null }
+            val errMsg = OwnerCore.cleanNullableString(parsed.optString("error", ""))
+                .ifBlank { "Request failed" }
+            throw PaynexHttpException(code, errCode, OwnerCore.friendlyApiError(code, errCode, errMsg))
+        }
+        return parsed
+    }
+
+    /** Status + body without throwing (verification review outcomes). */
+    suspend fun callRaw(
+        base: String,
+        path: String,
+        method: String,
+        accessToken: String? = null,
+        idempotencyKey: String? = null,
+        body: JSONObject? = null
+    ): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
         val hostError = OwnerCore.validateHttpsBase(base)
         require(hostError == null) { hostError ?: "Invalid Worker URL" }
         val connection = (URL(base.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
@@ -41,13 +60,7 @@ object PaynexApi {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val raw = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
             val parsed = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
-            if (code !in 200..299) {
-                val errCode = OwnerCore.cleanNullableString(parsed.optString("code", "")).ifBlank { null }
-                val errMsg = OwnerCore.cleanNullableString(parsed.optString("error", ""))
-                    .ifBlank { "Request failed" }
-                throw PaynexHttpException(code, errCode, OwnerCore.friendlyApiError(code, errCode, errMsg))
-            }
-            parsed
+            code to parsed
         } finally {
             connection.disconnect()
         }
@@ -269,6 +282,63 @@ object PaynexApi {
     suspend fun postVerifyUtr(base: String, accessToken: String, utr: String) =
         call(base, "/api/v1/owner/verify-utr", "POST", accessToken = accessToken,
             body = JSONObject().put("utr", utr.trim()))
+
+    // ---- Screenshot/UTR verification + Merchant Intent Mode ----
+    suspend fun getMasterSettings(base: String, token: String) =
+        ownerCall(base, token, "GET", "/api/v1/owner/settings")
+
+    suspend fun patchMasterSettings(base: String, token: String, body: JSONObject) =
+        ownerCall(base, token, "PATCH", "/api/v1/owner/settings", body)
+
+    /** Returns status+body: review outcomes are 201/202/409/422, not errors. */
+    suspend fun postVerifyPayment(base: String, token: String, body: JSONObject) =
+        callRaw(base, "/api/v1/owner/verify-payment", "POST", accessToken = token, body = body)
+
+    suspend fun getVerifications(base: String, token: String) =
+        ownerCall(base, token, "GET", "/api/v1/owner/verifications")
+
+    suspend fun postOrderScreenshot(
+        base: String, token: String, orderId: String, body: JSONObject
+    ) = callRaw(base,
+        "/api/v1/owner/orders/" + URLEncoder.encode(orderId, "UTF-8") + "/screenshot",
+        "POST", accessToken = token, body = body)
+
+    suspend fun getMerchantIntent(base: String, token: String) =
+        ownerCall(base, token, "GET", "/api/v1/owner/merchant-intent")
+
+    suspend fun postMerchantIntentTest(base: String, token: String, amountMinor: Long = 100) =
+        ownerCall(base, token, "POST", "/api/v1/owner/merchant-intent/test",
+            JSONObject().put("amount_minor", amountMinor))
+
+    suspend fun postMerchantIntentTestResult(base: String, token: String, status: String) =
+        ownerCall(base, token, "POST", "/api/v1/owner/merchant-intent/test-result",
+            JSONObject().put("status", status))
+
+    /** Raw stored-screenshot bytes for on-device OCR review. */
+    suspend fun getScreenshotBytes(base: String, token: String, screenshotId: String): ByteArray =
+        withContext(Dispatchers.IO) {
+            val hostError = OwnerCore.validateHttpsBase(base)
+            require(hostError == null) { hostError ?: "Invalid Worker URL" }
+            val connection = (URL(
+                base.trimEnd('/') + "/api/v1/owner/screenshots/" +
+                    URLEncoder.encode(screenshotId, "UTF-8") + "/content"
+            ).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 30000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("X-Paynex-Device", "android-compose")
+            }
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    throw PaynexHttpException(code, null, "Screenshot download failed ($code)")
+                }
+                connection.inputStream.use { it.readBytes() }
+            } finally {
+                connection.disconnect()
+            }
+        }
 
     suspend fun postExtendOrder(base: String, accessToken: String, orderId: String, minutes: Int) =
         call(base, "/api/v1/owner/orders/${pathSegment(orderId)}/extend", "POST", accessToken = accessToken,

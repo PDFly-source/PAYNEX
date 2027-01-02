@@ -505,6 +505,19 @@ test("live checkout HTML has QR svg, Copy UPI and payer guidance", async () => {
     "checkout must include payer guidance"
   );
   assert.match(page.text, /upi:\/\//i, "live checkout must carry a real upi:// intent/QR payload");
+  // QR-first ordering: Scan QR (save/share) -> copy -> Open UPI App
+  // secondary, labelled may-be-blocked with the NPCI notice.
+  assert.match(page.text, /1\. Scan QR to pay \(recommended\)/);
+  assert.match(page.text, /Save QR image/);
+  assert.match(page.text, /Share QR/);
+  assert.match(page.text, /Pay to mobile number/);
+  assert.match(page.text, /3\. Open UPI App \(may be blocked\)/);
+  assert.match(page.text, /NPCI/);
+  assert.match(page.text, /not guaranteed/);
+  assert.ok(page.text.indexOf("Scan QR to pay") < page.text.indexOf("Copy UPI ID"));
+  assert.ok(page.text.indexOf("Copy UPI ID") < page.text.indexOf("Open UPI App (may be blocked)"));
+  // pa verbatim "@" in the open intent, never %40.
+  assert.doesNotMatch(page.text, /pa=[^"&]*%40/);
 });
 
 test("test-mode isolation: test order is mode=test, checkout says TEST with no upi:// intent", async () => {

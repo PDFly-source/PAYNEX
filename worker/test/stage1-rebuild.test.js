@@ -376,18 +376,35 @@ test("Stage 1.2 restored & new tests: refresh-reuse, duplicate-UTR 409, expired 
     assert.equal(r.status, 410, `Expected 410 for ${method} ${url}`);
   }
 
-  // Refresh-reuse detection revokes session
+  // Refresh race grace: UI + listener + worker refreshing at once must
+  // NOT revoke the session (that killed auto-confirm sync). Immediate
+  // re-presentation of the just-rotated token -> 401 rotated_recently,
+  // session alive; the winner's new token still works.
   const s1 = await signAdminIn(env);
   const rot = await (await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
     method: "POST", body: JSON.stringify({ refresh_token: s1.refresh_token })
   }), env)).json();
-  const reuse = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
+  const race = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
     method: "POST", body: JSON.stringify({ refresh_token: s1.refresh_token })
+  }), env);
+  assert.equal(race.status, 401);
+  assert.equal((await race.json()).code, "refresh_token_rotated_recently");
+  const winner = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
+    method: "POST", body: JSON.stringify({ refresh_token: rot.refresh_token })
+  }), env);
+  assert.equal(winner.status, 200, "concurrent-refresh race must not revoke the session");
+  const winnerBody = await winner.json();
+  // Reuse AFTER the grace window is still theft: backdate the rotation
+  // record, then re-presenting that old token revokes the session.
+  db.sqlite.prepare(
+    "UPDATE native_owner_refresh_history SET rotated_at = rotated_at - 3600").run();
+  const reuse = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
+    method: "POST", body: JSON.stringify({ refresh_token: rot.refresh_token })
   }), env);
   assert.equal(reuse.status, 401);
   assert.equal((await reuse.json()).code, "refresh_token_reused");
   const afterReuse = await handleNativeOwnerAuthRequest(new Request("https://paynex.test/api/native/owner/refresh", {
-    method: "POST", body: JSON.stringify({ refresh_token: rot.refresh_token })
+    method: "POST", body: JSON.stringify({ refresh_token: winnerBody.refresh_token })
   }), env);
   assert.equal(afterReuse.status, 401);
 

@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_FALLBACK_GUIDANCE,
-  checkoutSuccessHtml, checkoutFallbackHtml
+  CHECKOUT_INTENT_NOTICE, checkoutSuccessHtml, checkoutPrimaryHtml,
+  checkoutFallbackHtml, checkoutMobileGuidance
 } from "../src/checkout-ui.js";
 import { buildUpiOpenVariants } from "../src/providers/upi-intent.js";
 
@@ -39,8 +40,19 @@ test("fallback panel: variants + copy, honest cannot-override wording, escaped",
   assert.match(html, /Simplest request/);
   assert.doesNotMatch(html, /[?&](tr|tn)=/);
   assert.match(CHECKOUT_FALLBACK_GUIDANCE, /cannot override/);
-  assert.match(CHECKOUT_FALLBACK_GUIDANCE, /self-payment/);
-  assert.doesNotMatch(CHECKOUT_FALLBACK_GUIDANCE, /guarantee/i);
+  assert.match(CHECKOUT_FALLBACK_GUIDANCE, /NPCI/);
+  assert.match(CHECKOUT_FALLBACK_GUIDANCE, /1 April 2024/);
+  assert.match(CHECKOUT_FALLBACK_GUIDANCE, /UPI Risk Policy/);
+  assert.match(CHECKOUT_FALLBACK_GUIDANCE, /no app-to-app request is guaranteed/);
+  assert.doesNotMatch(CHECKOUT_FALLBACK_GUIDANCE, /(?<!not |no app-to-app request is )guaranteed/i);
+  assert.match(html, /data-px-save-qr/);
+  assert.match(html, /data-px-share-qr/);
+  assert.match(html, /Save QR image/);
+  assert.match(html, /Share QR/);
+  assert.match(html, /may be blocked/);
+  assert.match(html, /Pay to mobile number/);
+  // QR actions come before the intent variant links.
+  assert.ok(html.indexOf("Save QR image") < html.indexOf("Open UPI App"));
   const evil = checkoutFallbackHtml({
     upiId: 'x"><script>alert(1)</script>', amountText: "1.00", variants: []
   });
@@ -76,4 +88,49 @@ test("success JS: richer chime via master gain + compressor, 4 notes + harmonics
   assert.match(CHECKOUT_SUCCESS_JS, /freq \* 3/);
   assert.match(CHECKOUT_SUCCESS_JS, /createStereoPanner/);
   assert.match(CHECKOUT_SUCCESS_JS, /navigator\.vibrate\(\[50, 60, 50, 60, 130\]\)/);
+});
+
+test("primary block: Scan QR first, save/share QR, copy, mobile guidance", () => {
+  const html = checkoutPrimaryHtml({
+    upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountText: "1.00"
+  });
+  assert.match(html, /1\. Scan QR to pay \(recommended\)/);
+  assert.match(html, /data-px-save-qr/);
+  assert.match(html, /data-px-share-qr/);
+  assert.match(html, /Scan \u2192 gallery/);
+  assert.match(html, /2\. Or copy and pay manually/);
+  assert.match(html, /Copy UPI ID/);
+  assert.match(html, /Copy amount \u20B91\.00/);
+  assert.match(html, /data-px-copy="kr69@ptyes"/);
+  assert.match(html, /Pay to mobile number/);
+  assert.doesNotMatch(html, /Open UPI App/);
+  assert.ok(html.indexOf("Scan QR") < html.indexOf("Copy UPI ID"));
+  // Mobile number shown only when the VPA itself is one.
+  assert.match(checkoutMobileGuidance({
+    upiId: "9876543210@paytm", payeeName: "A B", amountText: "5.00"
+  }), /mobile number 9876543210/);
+  assert.doesNotMatch(checkoutMobileGuidance({
+    upiId: "kr69@ptyes", payeeName: "A B", amountText: "5.00"
+  }), /\d{10}/);
+});
+
+test("intent notice: NPCI rule, may be blocked, not guaranteed, QR reliable", () => {
+  assert.match(CHECKOUT_INTENT_NOTICE, /may be blocked/);
+  assert.match(CHECKOUT_INTENT_NOTICE, /NPCI/);
+  assert.match(CHECKOUT_INTENT_NOTICE, /1 April 2024/);
+  assert.match(CHECKOUT_INTENT_NOTICE, /personal UPI ID/);
+  assert.match(CHECKOUT_INTENT_NOTICE, /UPI Risk Policy/);
+  assert.match(CHECKOUT_INTENT_NOTICE, /not guaranteed/);
+  assert.match(CHECKOUT_INTENT_NOTICE, /Scanning the QR code is the reliable way/);
+});
+
+test("checkout JS: QR save/share + copy delegation, white-backed PNG", () => {
+  assert.match(CHECKOUT_SUCCESS_JS, /data-px-save-qr/);
+  assert.match(CHECKOUT_SUCCESS_JS, /data-px-share-qr/);
+  assert.match(CHECKOUT_SUCCESS_JS, /data-px-copy/);
+  assert.match(CHECKOUT_SUCCESS_JS, /navigator\.canShare/);
+  assert.match(CHECKOUT_SUCCESS_JS, /navigator\.share/);
+  assert.match(CHECKOUT_SUCCESS_JS, /paynex-qr\.png/);
+  assert.match(CHECKOUT_SUCCESS_JS, /fillStyle = "#ffffff"/);
+  assert.match(CHECKOUT_SUCCESS_JS, /AbortError/);
 });

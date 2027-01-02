@@ -229,3 +229,23 @@ export function handleWebhook(body) {
    status and confirm verification fails.
 5. Only then switch to `live` keys — in server environment variables, never
    in client code.
+
+
+## Hosted checkout: screenshot/UTR verify + Merchant Intent Mode
+
+Hosted checkout (`/c/:token`) shows a verify block: payer types the
+12-digit UTR + exact amount, or uploads a payment screenshot
+(downscaled in-browser; no client/server OCR). With a typed UTR the
+server verifies immediately and may auto-confirm with label
+`Auto-confirmed • Screenshot/UTR matched`, `bank_verified:false`
+(exact amount + unique UTR + payee match; duplicate/mismatch go to
+owner review). Screenshot-only uploads are stored for owner-app
+on-device OCR review. The `order.confirmed` webhook fires exactly
+once through the same path as notification auto-confirm.
+
+When the owner enables Merchant Intent Mode, new live orders snapshot
+`collection_mode:"merchant_intent"` and checkout uses the merchant
+VPA with merchant intent parameters (`pa/pn/mc/tr/tn/am/cu/mode/orgid`):
+Open UPI App primary, QR fallback. Otherwise personal QR-first
+remains, with honest may-be-blocked intent copy (NPCI personal-VPA
+rule; PAYNEX cannot override it).

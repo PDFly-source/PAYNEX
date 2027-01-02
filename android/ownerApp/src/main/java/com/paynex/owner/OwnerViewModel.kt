@@ -55,13 +55,17 @@ data class OrderUi(
     val appSource: String = "",
     val mode: String = "live",
     val autoConfirmed: Boolean = false,
-    val customerRef: String = ""
+    val customerRef: String = "",
+    val confirmationLabel: String = "",
+    val collectionMode: String = "personal_qr"
 ) {
+    val isMerchantOrder: Boolean get() = collectionMode == "merchant_intent"
     /** Observed review is ONLY for mismatch / duplicate / ambiguous. */
     val needsReview: Boolean
         get() = status == "observed_paid" && (duplicateFlag || mismatchFlag)
     val statusLabel: String
         get() = when {
+            status == "confirmed" && confirmationLabel.isNotBlank() -> confirmationLabel
             autoConfirmed && status == "confirmed" -> "Auto-confirmed • Notification matched"
             status == "confirmed" -> "Confirmed by owner"
             needsReview -> "Observed — review needed"
@@ -134,6 +138,14 @@ data class WebhookLogUi(
     val attempts: Int, val createdAt: String, val detail: String
 )
 
+data class PendingScreenshotUi(
+    val id: String,
+    val orderId: String,
+    val source: String,
+    val createdAt: String,
+    val verificationStatus: String
+)
+
 data class Stage15UiState(
     val unmatched: List<UnmatchedUi> = emptyList(),
     val customers: List<CustomerLocal> = emptyList(),
@@ -149,7 +161,11 @@ data class Stage15UiState(
     val diagnostics: List<String> = emptyList(),
     val verifyUtrResult: String = "",
     val simulatorResult: String = "",
-    val localProofServerStatus: String = ""
+    val localProofServerStatus: String = "",
+    val verifyResult: String = "",
+    val pendingScreenshots: List<PendingScreenshotUi> = emptyList(),
+    val merchantTestIntent: String = "",
+    val merchantStatusText: String = ""
 )
 
 data class GatewayAppUi(
@@ -854,6 +870,280 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
         ) { token ->
             PaynexApi.patchProfileExtras(_ui.value.baseUrl, token,
                 org.json.JSONObject().put("auto_confirm", enabled))
+        }
+    }
+
+    // ---- Screenshot/UTR verification + Merchant Intent Mode ----
+
+    fun setScreenshotUtrAutoConfirm(enabled: Boolean) {
+        serverOrLocal(
+            if (enabled) "Screenshot/UTR auto-confirm ON" else "Screenshot/UTR auto-confirm OFF (review)",
+            local = { updateSettings { it.copy(autoConfirmScreenshotUtrEnabled = enabled) } }
+        ) { token ->
+            PaynexApi.patchMasterSettings(_ui.value.baseUrl, token,
+                org.json.JSONObject().put("auto_confirm_screenshot_utr_enabled", enabled))
+        }
+    }
+
+    /** Pull server toggle + merchant config into local settings. */
+    fun syncVerifyIntentSettings() {
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getMasterSettings(_ui.value.baseUrl, it) }
+                val settingsObj = res.optJSONObject("settings") ?: res
+                val merchant = settingsObj.optJSONObject("merchant_intent")
+                updateSettings { cur ->
+                    cur.copy(
+                        autoConfirmScreenshotUtrEnabled =
+                            settingsObj.optBoolean("auto_confirm_screenshot_utr_enabled", true),
+                        merchantIntentEnabled =
+                            merchant?.optBoolean("enabled", cur.merchantIntentEnabled)
+                                ?: cur.merchantIntentEnabled,
+                        merchantVpa = merchant?.cleanString("vpa")?.ifBlank { cur.merchantVpa }
+                            ?: cur.merchantVpa,
+                        merchantName = merchant?.cleanString("name")?.ifBlank { cur.merchantName }
+                            ?: cur.merchantName,
+                        merchantMcc = merchant?.cleanString("mcc")?.ifBlank { cur.merchantMcc }
+                            ?: cur.merchantMcc,
+                        merchantOrgid = merchant?.cleanString("orgid") ?: cur.merchantOrgid,
+                        merchantProvider = merchant?.cleanString("provider") ?: cur.merchantProvider,
+                        merchantVerifiedAttested =
+                            merchant?.cleanString("verified_at")?.isNotBlank()
+                                ?: cur.merchantVerifiedAttested,
+                        merchantLastTestStatus =
+                            merchant?.cleanString("last_test_status") ?: cur.merchantLastTestStatus
+                    )
+                }
+            } catch (_: Exception) {
+                // Offline / not deployed: keep local settings, no fake sync.
+            }
+        }
+    }
+
+    fun saveMerchantIntent(
+        enabled: Boolean, vpa: String, name: String, mcc: String,
+        orgid: String, provider: String, attested: Boolean
+    ) {
+        serverOrLocal(if (enabled) "Merchant Intent Mode ON" else "Merchant settings saved",
+            local = {
+                updateSettings {
+                    it.copy(
+                        merchantIntentEnabled = enabled,
+                        merchantVpa = vpa.trim().lowercase(),
+                        merchantName = name.trim(),
+                        merchantMcc = mcc.trim(),
+                        merchantOrgid = orgid.trim(),
+                        merchantProvider = provider,
+                        merchantVerifiedAttested = attested
+                    )
+                }
+            }
+        ) { token ->
+            PaynexApi.patchMasterSettings(_ui.value.baseUrl, token, org.json.JSONObject()
+                .put("merchant_intent", org.json.JSONObject()
+                    .put("enabled", enabled)
+                    .put("vpa", vpa.trim().lowercase())
+                    .put("name", name.trim())
+                    .put("mcc", mcc.trim())
+                    .put("orgid", orgid.trim())
+                    .put("provider", provider)
+                    .put("verified_attested", attested)))
+        }
+    }
+
+    private fun verifyOutcomeText(res: org.json.JSONObject): String {
+        val outcome = res.cleanString("outcome").ifBlank { res.cleanString("code") }
+        val label = res.cleanString("confirmation_label")
+        val reason = res.cleanString("reason")
+        return when {
+            res.optBoolean("auto_confirmed", false) ->
+                "${label.ifBlank { VerifyIntentCore.SCREENSHOT_UTR_LABEL }} • Bank verified: No"
+            res.optBoolean("already_confirmed", false) ->
+                "Already confirmed (same UTR) • Bank verified: No"
+            outcome == "screenshot_stored_review" ->
+                "Screenshot stored for OCR review — not confirmed yet"
+            else -> "Sent to review: ${reason.ifBlank { outcome }} • Bank verified: No"
+        }
+    }
+
+    /** Paste-UTR / OCR-fields verification against a pending live order. */
+    fun submitVerifyPayment(
+        orderId: String?,
+        utr: String,
+        amountMinor: Long?,
+        fields: VerifyIntentCore.OcrFields? = null,
+        screenshotId: String? = null
+    ) {
+        if (!VerifyIntentCore.isValidUtr12(utr)) {
+            _ui.update { it.copy(stage15 = it.stage15.copy(
+                verifyResult = "UTR must be exactly 12 digits")) }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                val body = org.json.JSONObject()
+                    .put("utr", VerifyIntentCore.normalizeUtr(utr))
+                    .put("source", if (fields != null) "owner_screenshot" else "owner_utr")
+                if (!orderId.isNullOrBlank()) body.put("order_id", orderId)
+                if (amountMinor != null && amountMinor > 0) body.put("amount_minor", amountMinor)
+                if (fields != null) {
+                    fields.amountMinor?.let { body.put("extracted_amount_minor", it) }
+                    fields.payeeVpa?.let { body.put("extracted_payee_vpa", it) }
+                    fields.payeeName?.let { body.put("extracted_payee_name", it) }
+                    fields.paidAtIso?.let { body.put("extracted_paid_at", it) }
+                    if (fields.failed) body.put("ocr_failed", true)
+                    body.put("ocr_engine", ScreenshotOcr.ENGINE)
+                }
+                if (!screenshotId.isNullOrBlank()) body.put("screenshot_id", screenshotId)
+                val (_, res) = withValidToken {
+                    PaynexApi.postVerifyPayment(_ui.value.baseUrl, it, body)
+                }
+                _ui.update { it.copy(loading = false,
+                    stage15 = it.stage15.copy(verifyResult = verifyOutcomeText(res))) }
+                refreshAllData()
+                loadVerifications()
+            } catch (e: Exception) {
+                _ui.update { it.copy(loading = false,
+                    stage15 = it.stage15.copy(
+                        verifyResult = "Verification failed: ${e.message ?: "network"}")) }
+            }
+        }
+    }
+
+    /** Upload screenshot + on-device OCR fields for an order; may auto-confirm. */
+    fun uploadScreenshotVerify(
+        orderId: String,
+        contentType: String,
+        dataBase64: String,
+        fields: VerifyIntentCore.OcrFields
+    ) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                val body = org.json.JSONObject()
+                    .put("content_type", contentType)
+                    .put("data_base64", dataBase64)
+                    .put("ocr_engine", ScreenshotOcr.ENGINE)
+                fields.utr?.let { body.put("utr", it) }
+                fields.amountMinor?.let { body.put("extracted_amount_minor", it) }
+                fields.payeeVpa?.let { body.put("extracted_payee_vpa", it) }
+                fields.payeeName?.let { body.put("extracted_payee_name", it) }
+                fields.paidAtIso?.let { body.put("extracted_paid_at", it) }
+                if (fields.failed) body.put("ocr_failed", true)
+                val (_, res) = withValidToken {
+                    PaynexApi.postOrderScreenshot(_ui.value.baseUrl, it, orderId, body)
+                }
+                _ui.update { it.copy(loading = false,
+                    stage15 = it.stage15.copy(verifyResult = verifyOutcomeText(res))) }
+                refreshAllData()
+                loadVerifications()
+            } catch (e: Exception) {
+                _ui.update { it.copy(loading = false,
+                    stage15 = it.stage15.copy(
+                        verifyResult = "Screenshot upload failed: ${e.message ?: "network"}")) }
+            }
+        }
+    }
+
+    fun loadVerifications() {
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getVerifications(_ui.value.baseUrl, it) }
+                val arr = res.optJSONArray("pending_screenshots")
+                val pending = buildList {
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add(PendingScreenshotUi(
+                            id = o.cleanString("id"),
+                            orderId = o.cleanString("order_id"),
+                            source = o.cleanString("source"),
+                            createdAt = o.cleanString("created_at"),
+                            verificationStatus = o.cleanString("verification_status")
+                        ))
+                    }
+                }
+                _ui.update { it.copy(stage15 = it.stage15.copy(pendingScreenshots = pending)) }
+            } catch (_: Exception) {
+                // Keep previous queue; screen shows honest empty state.
+            }
+        }
+    }
+
+    /** OCR a stored checkout screenshot on-device, then verify its fields. */
+    fun ocrStoredScreenshot(screenshotId: String, orderId: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                val bytes = withValidToken {
+                    PaynexApi.getScreenshotBytes(_ui.value.baseUrl, it, screenshotId)
+                }
+                val bitmap = ScreenshotOcr.decodeBitmap(bytes)
+                    ?: throw IllegalStateException("Stored screenshot could not be decoded")
+                val (_, fields) = ScreenshotOcr.extractFields(bitmap)
+                val utr = fields.utr
+                if (utr.isNullOrBlank()) {
+                    _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(
+                        verifyResult = "OCR found no 12-digit UTR in this screenshot — " +
+                            "review manually, not confirmed")) }
+                    return@launch
+                }
+                _ui.update { it.copy(loading = false) }
+                submitVerifyPayment(orderId, utr, fields.amountMinor, fields, screenshotId)
+            } catch (e: Exception) {
+                _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(
+                    verifyResult = "Screenshot OCR failed: ${e.message ?: "network"}")) }
+            }
+        }
+    }
+
+    /** Create a ₹1 merchant test intent; screen launches it in a UPI app. */
+    fun merchantTestIntent() {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                val res = withValidToken {
+                    PaynexApi.postMerchantIntentTest(_ui.value.baseUrl, it, 100)
+                }
+                _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(
+                    merchantTestIntent = res.cleanString("upi_intent"),
+                    merchantStatusText = "Test intent created (₹1). Pay from a different " +
+                        "account/app, then mark the result below.")) }
+            } catch (e: Exception) {
+                // Offline fallback: build locally from saved merchant config.
+                val st = _ui.value.settings
+                val local = runCatching {
+                    VerifyIntentCore.buildMerchantUpiIntent(
+                        st.merchantVpa, st.merchantName, 100,
+                        "PNXTEST" + System.currentTimeMillis().toString().takeLast(10),
+                        st.merchantMcc, st.merchantOrgid.ifBlank { null },
+                        "PAYNEX merchant test"
+                    )
+                }.getOrNull()
+                _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(
+                    merchantTestIntent = local ?: "",
+                    merchantStatusText = if (local != null)
+                        "Server test unavailable (${e.message}); local ₹1 merchant intent built."
+                    else "Test intent failed: ${e.message}")) }
+            }
+        }
+    }
+
+    fun reportMerchantTestResult(status: String) {
+        viewModelScope.launch {
+            try {
+                withValidToken {
+                    PaynexApi.postMerchantIntentTestResult(_ui.value.baseUrl, it, status)
+                }
+                updateSettings { it.copy(merchantLastTestStatus = "owner_reported_$status") }
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    merchantStatusText = "Test result saved (owner-reported): $status")) }
+            } catch (e: Exception) {
+                updateSettings { it.copy(merchantLastTestStatus = "owner_reported_$status") }
+                _ui.update { it.copy(stage15 = it.stage15.copy(
+                    merchantStatusText = "Test result saved on device: $status " +
+                        "(server sync failed: ${e.message})")) }
+            }
         }
     }
 
@@ -1862,7 +2152,10 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 confirmSource.contains("localproof", ignoreCase = true) ||
                 confirmSource.contains("local_proof", ignoreCase = true) ||
                 confirmSource.contains("auto", ignoreCase = true),
-            customerRef = o.cleanString("customer_ref")
+            customerRef = o.cleanString("customer_ref"),
+            confirmationLabel = confirmLabel,
+            collectionMode = o.cleanString("collection_mode", "personal_qr")
+                .ifBlank { "personal_qr" }
         )
     }
 

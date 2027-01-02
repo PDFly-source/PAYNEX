@@ -288,7 +288,7 @@ private fun AuthGlassCard(
                 )
         )
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp) // HTML main padding,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp), // HTML main padding
             content = content
         )
     }
@@ -523,7 +523,7 @@ fun SplashScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
-                .padding(PaynexTokens.ScreenPadding),
+                .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {

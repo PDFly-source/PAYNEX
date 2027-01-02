@@ -136,7 +136,7 @@ object SuccessChime {
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
                 track.write(buffer, 0, buffer.size)
-                track.setVolume(1f, 1f)
+                track.setVolume(1f)
                 track.play()
                 Thread.sleep((totalSec * 1000).toLong() + 150)
             } catch (_: Exception) {

@@ -108,7 +108,6 @@ object PaynexTokens {
         start = Offset.Zero,
         end = Offset(700f, 700f)
     )
-    )
 
     // Dark hero: cyan sheen -> glass -> lime breath over navy depth
     val GlassHeroBrushDark = Brush.linearGradient(
@@ -117,7 +116,6 @@ object PaynexTokens {
         1f to Cyan.copy(alpha = 0.16f),
         start = Offset.Zero,
         end = Offset(700f, 700f)
-    )
     )
 
     val GlassCardBrushLight = Brush.linearGradient(

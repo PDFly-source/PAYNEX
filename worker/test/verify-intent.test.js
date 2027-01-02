@@ -8,10 +8,11 @@ import { createHash } from "node:crypto";
 import worker from "../src/index.js";
 import { handleNativeOwnerAuthRequest } from "../src/native-owner-auth.js";
 import {
-  extractOcrFields, payeeMatches, SCREENSHOT_UTR_LABEL
+  extractOcrFields, payeeMatches, SCREENSHOT_UTR_LABEL, summarizeIntentTests
 } from "../src/verify-intent.js";
 import {
   buildMerchantUpiIntent, isMerchantUpiIntent, simplifyUpiIntent,
+  parseMerchantQrPayload, merchantUpiMode,
   upiOpenVariantsFromIntent
 } from "../src/providers/upi-intent.js";
 import {
@@ -46,7 +47,8 @@ function createD1() {
     "0044_gateway.sql",
     "0045_master_settings.sql",
     "0046_master_orders_evidence.sql",
-    "0047_screenshot_utr_merchant_intent.sql"
+    "0047_screenshot_utr_merchant_intent.sql",
+    "0048_merchant_sign_intent_tests.sql"
   ]) sqlite.exec(readMigration(name));
   const normalize = (args) => args.map((v) => (v === undefined ? null : v));
   return {
@@ -167,7 +169,7 @@ test("merchant intent builder: pa/pn/mc/tr/tn/am/cu/mode/orgid, never stripped",
     ["pa", "pn", "mc", "tr", "tn", "am", "cu", "mode", "orgid"]);
   assert.equal(url.searchParams.get("pa"), "shop@paytm");
   assert.equal(url.searchParams.get("mc"), "5411");
-  assert.equal(url.searchParams.get("mode"), "02");
+  assert.equal(url.searchParams.get("mode"), "04"); // intent, NOT secure-QR 02
   assert.equal(url.searchParams.get("orgid"), "159761");
   assert.equal(url.searchParams.get("am"), "1.00");
   assert.ok(isMerchantUpiIntent(intent));
@@ -182,7 +184,7 @@ test("merchant intent builder: pa/pn/mc/tr/tn/am/cu/mode/orgid, never stripped",
 test("checkout UI: merchant primary, verify block, personal QR-first unchanged", () => {
   const merchant = checkoutPrimaryHtml({
     upiId: "shop@paytm", payeeName: "Example Store", amountText: "1.00",
-    merchantIntent: true, openIntent: "upi://pay?pa=shop@paytm&mc=5411&mode=02"
+    merchantIntent: true, openIntent: "upi://pay?pa=shop@paytm&mc=5411&mode=04"
   });
   assert.match(merchant, /Pay with your UPI app \(merchant payment\)/);
   assert.doesNotMatch(merchant, /may be blocked/);
@@ -379,7 +381,8 @@ test("checkout link UTR + screenshot verify; merchant mode order/checkout/test i
   assert.equal(merchantOrder.upi_id, "shop@paytm");
   const intentUrl = new URL(merchantOrder.upi_intent);
   assert.equal(intentUrl.searchParams.get("mc"), "5411");
-  assert.equal(intentUrl.searchParams.get("mode"), "02");
+  assert.equal(intentUrl.searchParams.get("mode"), "04");
+  assert.equal(new URL(merchantOrder.qr_payload).searchParams.get("mode"), "01");
   assert.equal(intentUrl.searchParams.get("orgid"), "159761");
   assert.equal(merchantOrder.upi_open_intent, merchantOrder.upi_intent);
 
@@ -455,4 +458,91 @@ test("checkout link UTR + screenshot verify; merchant mode order/checkout/test i
   assert.equal(shot.status, 201, JSON.stringify(shot.data));
   assert.equal(shot.data.outcome, "screenshot_stored_review");
   assert.equal(orderRow("gw-order-shot-1").status, "observed_paid");
+});
+
+
+test("NPCI modes: QR 01, secure QR 02, intent 04, secure intent 05; sign provider-only", () => {
+  assert.equal(merchantUpiMode({ channel: "qr" }), "01");
+  assert.equal(merchantUpiMode({ channel: "qr", sign: "abc12345" }), "02");
+  assert.equal(merchantUpiMode({ channel: "intent" }), "04");
+  assert.equal(merchantUpiMode({ channel: "intent", sign: "abc12345" }), "05");
+  const base = { upiId: "shop@paytm", payeeName: "Store", amountMinor: 100,
+    transactionId: "PNXORDER123456", mcc: "5411" };
+  assert.equal(new URL(buildMerchantUpiIntent(base)).searchParams.get("sign"), null);
+  const signed = new URL(buildMerchantUpiIntent({ ...base, orgid: "159761", sign: "AbC123+/xyz=" }));
+  assert.equal(signed.searchParams.get("mode"), "05");
+  assert.equal(signed.searchParams.get("sign"), "AbC123+/xyz=");
+  assert.equal(new URL(buildMerchantUpiIntent({ ...base, channel: "qr" }))
+    .searchParams.get("mode"), "01");
+  assert.throws(() => buildMerchantUpiIntent({ ...base, sign: "bad sign!" }), /sign/);
+});
+
+test("merchant QR import parse: autofill merchant, reject personal, warn signed", () => {
+  const m = parseMerchantQrPayload(
+    "upi://pay?pa=shop@paytm&pn=Example%20Store&mc=5411&mode=01&orgid=159761");
+  assert.equal(m.ok, true);
+  assert.equal(m.can_autofill, true);
+  assert.deepEqual([m.vpa, m.name, m.mcc, m.orgid, m.provider_hint],
+    ["shop@paytm", "Example Store", "5411", "159761", "paytm"]);
+  const personal = parseMerchantQrPayload("upi://pay?pa=owner@upi&pn=Owner&am=1.00&cu=INR");
+  assert.equal(personal.can_autofill, false);
+  assert.ok(personal.missing.includes("merchant_mcc"));
+  assert.match(personal.warnings.join(" "), /PERSONAL QR/);
+  const signed = parseMerchantQrPayload(
+    "upi://pay?pa=shop@ybl&pn=Store&mc=5411&mode=02&sign=AbC12345xyz");
+  assert.equal(signed.sign_present, true);
+  assert.equal(signed.mode_label, "Secure QR");
+  assert.match(signed.warnings.join(" "), /may not validate/);
+  assert.equal(parseMerchantQrPayload("https://example.test").can_autofill, false);
+});
+
+test("intent test matrix summary: success first, blocked last", () => {
+  const { matrix, recommended_app_order } = summarizeIntentTests([
+    { app_package: "net.one97.paytm", app_label: "Paytm", status: "blocked", created_at: "2027-01-02T10:00:00Z" },
+    { app_package: "com.google.android.apps.nbu.paisa.user", app_label: "Google Pay", status: "success", created_at: "2027-01-02T10:01:00Z" },
+    { app_package: "com.phonepe.app", app_label: "PhonePe", status: "failed", created_at: "2027-01-02T10:02:00Z" },
+    { app_package: "com.google.android.apps.nbu.paisa.user", app_label: "Google Pay", status: "success", created_at: "2027-01-02T10:03:00Z" }
+  ]);
+  assert.deepEqual(recommended_app_order, [
+    "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm"]);
+  assert.equal(matrix[0].success, 2);
+  assert.equal(matrix.at(-1).last_status, "blocked");
+});
+
+test("no business UPI: personal test matrix + QR import endpoints", async () => {
+  const { call } = await setup();
+  // Personal Rs1 test intent works with NO merchant config.
+  const t = await call("/api/v1/owner/merchant-intent/test", {
+    method: "POST", body: { amount_minor: 100 } });
+  assert.equal(t.status, 200, JSON.stringify(t.data));
+  assert.equal(t.data.collection_mode, "personal_qr");
+  assert.match(t.data.intent, /^upi:\/\/pay\?pa=owner@upi&am=1\.00&cu=INR$/);
+  for (const [pkg, label, status] of [
+    ["net.one97.paytm", "Paytm", "blocked"],
+    ["com.google.android.apps.nbu.paisa.user", "Google Pay", "success"]]) {
+    const r = await call("/api/v1/owner/merchant-intent/test-result", {
+      method: "POST",
+      body: { status, app_package: pkg, app_label: label, amount_minor: 100 } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.matrix_recorded, true);
+  }
+  const matrix = await call("/api/v1/owner/intent-tests");
+  assert.deepEqual(matrix.data.recommended_app_order, [
+    "com.google.android.apps.nbu.paisa.user", "net.one97.paytm"]);
+  const merchant = await call("/api/v1/owner/merchant-intent");
+  assert.equal(merchant.data.personal_first, true);
+  assert.match(merchant.data.provider_link_payment_question, /mode=04/);
+  // QR import: merchant autofills, personal is 422 and saves nothing.
+  const imp = await call("/api/v1/owner/merchant-intent/import-qr", {
+    method: "POST",
+    body: { payload: "upi://pay?pa=shop@paytm&pn=Example%20Store&mc=5411&orgid=159761" } });
+  assert.equal(imp.status, 200, JSON.stringify(imp.data));
+  assert.equal(imp.data.autofill.mcc, "5411");
+  const impPersonal = await call("/api/v1/owner/merchant-intent/import-qr", {
+    method: "POST", body: { payload: "upi://pay?pa=owner@upi&pn=Owner" } });
+  assert.equal(impPersonal.status, 422);
+  assert.equal(impPersonal.data.autofill, null);
+  const settings = await call("/api/v1/owner/master/settings");
+  assert.equal(settings.data.settings.merchant_intent.enabled, false);
+  assert.equal(settings.data.settings.merchant_intent.vpa, null);
 });

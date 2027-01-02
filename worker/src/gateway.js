@@ -43,7 +43,7 @@
 import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
 import { buildUpiIntent, buildIntentForOrder, simplifyUpiIntent, upiOpenVariantsFromIntent } from "./providers/upi-intent.js";
 import { CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_INTENT_NOTICE, MERCHANT_INTENT_NOTICE, checkoutSuccessHtml, checkoutPrimaryHtml, checkoutFallbackHtml, checkoutVerifyHtml } from "./checkout-ui.js";
-import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched, submitPaymentVerification, storeScreenshotProof } from "./owner-master.js";
+import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched, submitPaymentVerification, storeScreenshotProof, getIntentTestMatrix } from "./owner-master.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
 const UTR_RE = /^[A-Za-z0-9]{8,30}$/;
@@ -898,6 +898,10 @@ async function handleCreateGatewayOrder(request, env, origin, json, auth) {
     throw err;
   }
 
+  if (merchantMode && merchantCfg.sign) {
+    await env.DB.prepare("UPDATE owner_orders SET merchant_sign=? WHERE id=?")
+      .bind(merchantCfg.sign, id).run().catch(() => {});
+  }
   let row = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(id).first();
   if (mode === "live" && row) {
     const linked = await attemptAutoLinkUnmatched(env, row).catch(() => null);
@@ -1393,12 +1397,27 @@ async function renderCheckoutPage(env, token, order) {
         note: order.note || undefined,
         collectionMode: order.collection_mode || "personal_qr",
         mcc: order.merchant_mcc || null,
-        orgid: order.merchant_orgid || null
+        orgid: order.merchant_orgid || null,
+        sign: order.merchant_sign || null
       });
     } catch {
       intent = null;
     }
-    const qrSvg = intent ? await generateQrSvgSafe(intent) : null;
+    // QR payload: NPCI mode 01/02; Open-UPI-App intent: mode 04/05.
+    let qrPayload = intent;
+    if (intent && order.collection_mode === "merchant_intent") {
+      try {
+        qrPayload = buildIntentForOrder({
+          upiId: order.upi_id, payeeName: order.payee_name,
+          amountMinor: Number(order.payable_amount_minor), currency: "INR",
+          reference: order.reference, note: order.note || undefined,
+          collectionMode: "merchant_intent", mcc: order.merchant_mcc || null,
+          orgid: order.merchant_orgid || null, sign: order.merchant_sign || null,
+          channel: "qr"
+        });
+      } catch { qrPayload = intent; }
+    }
+    const qrSvg = qrPayload ? await generateQrSvgSafe(qrPayload) : null;
     // QR (primary, device-proven) keeps the full intent. Open UPI App
     // is secondary: NPCI disallows P2P intent to personal VPAs since
     // 1 Apr 2024, so it may be blocked in any app and is labelled so.
@@ -1421,6 +1440,10 @@ async function renderCheckoutPage(env, token, order) {
     expired: "This payment link has expired. Please start again from the app or website."
   }[order.status] || order.status;
 
+  const recommendedApps = payable && !isTest
+    ? (await getIntentTestMatrix(env, order.merchant_id).catch(() => null))
+        ?.recommended_apps || []
+    : [];
   const body = `
     <div class="logo">
       <img src="/assets/paynex-logo.png" alt="PAYNEX">
@@ -1441,7 +1464,7 @@ async function renderCheckoutPage(env, token, order) {
       ${order.note ? `<div>Note: ${esc(order.note)}</div>` : ""}
     </div>
     ${payable && !isTest ? `
-    ${checkoutPrimaryHtml({ upiId: order.upi_id, payeeName: order.payee_name, amountText: amount, merchantIntent, openIntent })}
+    ${checkoutPrimaryHtml({ upiId: order.upi_id, payeeName: order.payee_name, amountText: amount, merchantIntent, openIntent, recommendedApps })}
     ${!merchantIntent && openIntent ? `<a class="btn secondary" id="openUpiBtn" href="${esc(openIntent)}">3. Open UPI App (may be blocked)</a>` : ""}
     <div class="guidance">${esc(merchantIntent ? MERCHANT_INTENT_NOTICE : CHECKOUT_GUIDANCE)}</div>
     ${checkoutFallbackHtml({ upiId: order.upi_id, payeeName: order.payee_name, amountText: amount, variants: openVariants, merchantIntent })}

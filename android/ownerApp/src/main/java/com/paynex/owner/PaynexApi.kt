@@ -310,9 +310,21 @@ object PaynexApi {
         ownerCall(base, token, "POST", "/api/v1/owner/merchant-intent/test",
             JSONObject().put("amount_minor", amountMinor))
 
-    suspend fun postMerchantIntentTestResult(base: String, token: String, status: String) =
-        ownerCall(base, token, "POST", "/api/v1/owner/merchant-intent/test-result",
-            JSONObject().put("status", status))
+    suspend fun postMerchantIntentTestResult(
+        base: String, token: String, status: String,
+        appPackage: String = "", appLabel: String = "",
+        collectionMode: String = "personal_qr"
+    ) = ownerCall(base, token, "POST", "/api/v1/owner/merchant-intent/test-result",
+        JSONObject().put("status", status)
+            .put("app_package", appPackage).put("app_label", appLabel)
+            .put("amount_minor", 100).put("collection_mode", collectionMode))
+
+    suspend fun postMerchantQrImport(base: String, token: String, payload: String) =
+        ownerCall(base, token, "POST", "/api/v1/owner/merchant-intent/import-qr",
+            JSONObject().put("payload", payload))
+
+    suspend fun getIntentTests(base: String, token: String) =
+        ownerCall(base, token, "GET", "/api/v1/owner/intent-tests")
 
     /** Raw stored-screenshot bytes for on-device OCR review. */
     suspend fun getScreenshotBytes(base: String, token: String, screenshotId: String): ByteArray =

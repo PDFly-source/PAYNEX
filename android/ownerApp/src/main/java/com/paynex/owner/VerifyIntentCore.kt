@@ -27,36 +27,65 @@ object VerifyIntentCore {
             "you were not paid for. Bank verified stays No — this is not bank " +
             "verification. Turn it OFF to send every screenshot/UTR to review."
     const val MERCHANT_INTENT_NOTICE =
-        "Personal UPI intent cannot be unblocked: NPCI does not allow app-to-app " +
-            "payments to a personal UPI ID (since 1 Apr 2024) and PAYNEX cannot " +
-            "override payer apps/banks. Merchant Intent Mode is the real route: " +
-            "your verified merchant/business VPA with merchant parameters. " +
-            "PAYNEX charges no PSP fee and never holds funds."
+        "No business UPI ID needed: personal QR-first is your system (scan / " +
+            "save QR + gallery, copy UPI+amount, pay to mobile, notification + " +
+            "screenshot/UTR confirm). App-to-app intent to a personal VPA may be " +
+            "blocked (NPCI, since 1 Apr 2024) — the test matrix learns which apps " +
+            "accept it. Merchant mode is optional future only. PAYNEX charges no " +
+            "PSP fee and never holds funds."
+
+    /**
+     * Personal-first system (owner has NO business UPI ID): QR scan /
+     * save QR + Scan->gallery, copy UPI+amount, pay-to-mobile, then
+     * notification + screenshot/UTR confirm. Merchant mode below is
+     * OPTIONAL future only — never required to collect.
+     */
+    val PERSONAL_FIRST_GUIDE: List<Pair<String, String>> = listOf(
+        "1. QR first (works in every UPI app)" to
+            "Checkout/Collect QR carries your personal UPI ID + exact amount. " +
+                "Customer scans it, or taps Save QR and opens it from their UPI " +
+                "app's Scan \u2192 gallery. This is the device-proven route.",
+        "2. Copy UPI ID + amount, or pay to mobile number" to
+            "One-tap copy of UPI ID and exact amount; or Pay to mobile number " +
+                "in their UPI app. Always check your name + exact amount before PIN.",
+        "3. Open UPI App (may be blocked) + smart app order" to
+            "NPCI disallows app-to-app intent to a personal VPA since 1 Apr 2024, " +
+                "so some apps block it. Run the \u20B91 test matrix per installed app; " +
+                "PAYNEX puts apps that accepted first and blocked apps last.",
+        "4. Automatic confirmation" to
+            "Trusted UPI/bank credit notification (exact amount + unique UTR, or " +
+                "strict no-UTR match) auto-confirms; screenshot/UTR verify is the " +
+                "backup. bank_verified stays No — honest labels, no fake verification."
+    )
+
+    val PROVIDER_LINK_PAYMENT_QUESTION =
+        "Ask the provider exactly: \"Is my merchant VPA enabled for UPI intent / " +
+            "link payments (app-to-app, mode=04) from my own website/app, not only " +
+            "QR scan? What are my MCC and orgid? Do I need a signed intent " +
+            "(mode=05) with orgid/sign issued by you per transaction, and how do I " +
+            "get that signature? Any charges for intent/link payments?\" " +
+            "PAYNEX cannot issue orgid/sign and never invents them."
 
     val MERCHANT_SETUP_GUIDE: List<Pair<String, String>> = listOf(
-        "1. Get a free merchant/business UPI account" to
-            "Install Paytm Business, PhonePe Business or Google Pay for Business " +
-                "(free), register your shop/business and complete the provider's " +
-                "KYC. PAYNEX cannot create it for you and never asks its password.",
-        "2. Find merchant VPA, MCC and orgid" to
-            "In the business app open your QR / UPI ID section. Merchant VPA looks " +
-                "like yourshop@paytm or yourshop@ybl. MCC is the 4-digit category " +
-                "code and orgid the PSP organisation id — both are inside your " +
-                "merchant QR (scan it with any QR reader and read mc= / orgid=), " +
-                "or ask provider support.",
-        "3. Enter + attest in PAYNEX" to
-            "Paste merchant VPA, registered merchant name, MCC and orgid, tick " +
-                "that it is your verified business account, then enable. PAYNEX " +
-                "cannot verify the VPA with NPCI — your attestation is recorded.",
-        "4. Test intent with ₹1" to
-            "Tap Test intent, pay ₹1 from a DIFFERENT UPI account/app, check it " +
-                "lands in the merchant account, then mark the result. Self-payment " +
-                "is blocked by UPI apps and proves nothing.",
-        "5. Collect" to
-            "Checkout and Collect then use the merchant VPA with merchant intent " +
-                "parameters (pa/pn/mc/tr/tn/am/cu/mode/orgid): Open UPI App becomes " +
-                "primary, QR is fallback. Turn OFF any time for personal QR-first. " +
-                "Provider terms/fees, if any, are between you and the provider."
+        "Optional future: free merchant/business UPI" to
+            "Only if you later want it: Paytm Business, PhonePe Business, Google " +
+                "Pay for Business or BharatPe (free), register + provider KYC. " +
+                "Merchant VPA + MCC are issued by the provider (PSP/acquiring " +
+                "bank). Not required — personal QR-first above already collects.",
+        "Import merchant QR" to
+            "Scan/upload your business QR image (ML Kit barcode, on-device) or " +
+                "paste its text: pa/pn/mc/orgid auto-fill and field shapes are " +
+                "verified. A QR without mc is personal and is rejected here.",
+        "orgid / sign (optional, provider-issued only)" to
+            "Copy exactly as issued; never invent. Signed intent = mode 05, " +
+                "unsigned merchant intent = mode 04, merchant QR = mode 01 " +
+                "(secure QR 02). A static-QR sign may not validate for other " +
+                "amounts — leave blank unless the provider confirms reuse.",
+        "Ask the provider" to PROVIDER_LINK_PAYMENT_QUESTION,
+        "Test + collect" to
+            "Run the \u20B91 matrix per app from a different account, then enable. " +
+                "Open UPI App sends mode=04; QR carries mode=01. Payer app/bank " +
+                "can still decline; QR + copy stay as fallback."
     )
 
     data class OcrFields(
@@ -209,14 +238,26 @@ object VerifyIntentCore {
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
+    /** NPCI mode: QR 01, secure QR 02, intent 04, secure intent 05. */
+    fun merchantUpiMode(channel: String = "intent", sign: String? = null): String {
+        val secure = !sign.isNullOrBlank()
+        return when (channel) {
+            "qr" -> if (secure) "02" else "01"
+            "intent" -> if (secure) "05" else "04"
+            else -> throw IllegalArgumentException("Channel must be intent or qr")
+        }
+    }
+
     /**
-     * NPCI merchant intent: pa/pn/mc/tr/tn/am/cu/mode=02[/orgid].
+     * Merchant payload: pa/pn/mc/tr/tn/am/cu/mode[/orgid][/sign].
+     * Intent mode=04 (05 signed); QR mode=01 (02 signed). orgid/sign are
+     * OPTIONAL and only copied from the owner's provider — never invented.
      * pa verbatim with literal @ (naive payer parsers split on @).
      */
     fun buildMerchantUpiIntent(
         upiId: String, payeeName: String, amountMinor: Long,
         reference: String, mcc: String, orgid: String? = null,
-        note: String? = null
+        note: String? = null, sign: String? = null, channel: String = "intent"
     ): String {
         require(Regex("^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$").matches(upiId.trim())) {
             "A valid merchant UPI ID is required"
@@ -233,14 +274,20 @@ object VerifyIntentCore {
         require(org == null || Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$").matches(org)) {
             "Invalid merchant orgid"
         }
+        val signature = sign?.trim()?.ifBlank { null }
+        require(signature == null ||
+            Regex("^[A-Za-z0-9+/=_-]{8,1024}$").matches(signature)) {
+            "Invalid merchant sign (paste exactly as provider issued, or leave blank)"
+        }
         val am = String.format(java.util.Locale.US, "%.2f", amountMinor / 100.0)
         val tn = note?.trim()?.take(80)?.ifBlank { null } ?: "PAYNEX ${reference.trim()}"
         val pairs = mutableListOf(
             "pa" to upiId.trim(), "pn" to payeeName.trim(), "mc" to mcc.trim(),
             "tr" to reference.trim(), "tn" to tn, "am" to am, "cu" to "INR",
-            "mode" to "02"
+            "mode" to merchantUpiMode(channel, signature)
         )
         if (org != null) pairs.add("orgid" to org)
+        if (signature != null) pairs.add("sign" to signature)
         return "upi://pay?" + pairs.joinToString("&") { (k, v) ->
             k + "=" + if (k == "pa") enc(v).replace("%40", "@") else enc(v)
         }
@@ -248,4 +295,123 @@ object VerifyIntentCore {
 
     fun isMerchantIntent(intent: String?): Boolean =
         Regex("[?&]mc=\\d{4}(&|$)").containsMatchIn(intent ?: "")
+
+    data class MerchantQrImport(
+        val canAutofill: Boolean,
+        val vpa: String? = null, val name: String? = null,
+        val mcc: String? = null, val orgid: String? = null,
+        val sign: String? = null, val mode: String? = null,
+        val modeLabel: String? = null, val providerHint: String? = null,
+        val missing: List<String> = emptyList(),
+        val warnings: List<String> = emptyList()
+    )
+
+    /**
+     * Parse + verify a decoded merchant QR payload for auto-fill.
+     * Mirrors worker parseMerchantQrPayload. Auto-fill is NOT
+     * verification with NPCI/provider; owner checks + attests.
+     */
+    fun parseMerchantQrPayload(payload: String?): MerchantQrImport {
+        val raw = (payload ?: "").trim().take(4096)
+        val warnings = mutableListOf<String>()
+        val missing = mutableListOf<String>()
+        if (!raw.lowercase().startsWith("upi://pay?")) {
+            return MerchantQrImport(false,
+                warnings = listOf("Not a upi://pay QR payload."))
+        }
+        val params = raw.substringAfter("?").split("&").mapNotNull { part ->
+            val i = part.indexOf('=')
+            if (i <= 0) null else part.substring(0, i).lowercase() to
+                java.net.URLDecoder.decode(part.substring(i + 1), "UTF-8").trim()
+        }.toMap()
+        fun get(k: String) = params[k]?.ifBlank { null }
+        val vpa = get("pa")?.lowercase()
+        val name = get("pn")
+        var mcc = get("mc")
+        var orgid = get("orgid")
+        var sign = get("sign")
+        val mode = get("mode")
+        val modeLabel = when (mode) {
+            "01" -> "QR"; "02" -> "Secure QR"; "04" -> "Intent"
+            "05" -> "Secure intent"; null -> null; else -> "Unknown mode"
+        }
+        val suffix = vpa?.substringAfter("@", "") ?: ""
+        val providerHint = when {
+            suffix.endsWith("paytm", true) -> "paytm"
+            suffix.lowercase() in setOf("ybl", "ibl", "axl") -> "phonepe"
+            Regex("^ok[a-z]+$", RegexOption.IGNORE_CASE).matches(suffix) -> "gpay"
+            suffix.contains("bharatpe", true) -> "bharatpe"
+            else -> null
+        }
+        if (vpa == null ||
+            !Regex("^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$").matches(vpa)) {
+            missing.add("merchant_vpa"); warnings.add("QR has no valid pa= merchant VPA.")
+        }
+        if (name == null) {
+            missing.add("merchant_name")
+            warnings.add("QR has no pn= merchant name — type the registered name exactly.")
+        }
+        if (mcc == null || !Regex("^\\d{4}$").matches(mcc)) {
+            missing.add("merchant_mcc"); mcc = null
+            warnings.add("QR has no valid mc= MCC — this looks like a PERSONAL QR. " +
+                "Personal intent is NPCI-blocked and cannot enable merchant mode; " +
+                "personal QR-first keeps working without a business UPI ID.")
+        }
+        if (orgid != null && !Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$").matches(orgid)) {
+            warnings.add("orgid= shape not recognised — not auto-filled."); orgid = null
+        }
+        if (sign != null && !Regex("^[A-Za-z0-9+/=_-]{8,1024}$").matches(sign)) {
+            warnings.add("sign= shape not recognised — not auto-filled."); sign = null
+        }
+        if (sign != null) warnings.add(
+            "Signed QR: provider signature may not validate for other " +
+                "amounts/references. Leave sign blank unless provider confirms reuse.")
+        if (orgid == null) warnings.add("No orgid= in QR (optional, provider-issued only).")
+        val canAutofill = vpa != null && mcc != null
+        return MerchantQrImport(canAutofill, vpa, name, mcc, orgid, sign,
+            mode, modeLabel, providerHint, missing, warnings)
+    }
+
+    // ------------------------------------------ Intent test matrix
+    data class IntentTestRecord(
+        val appPackage: String, val appLabel: String, val status: String,
+        val atMillis: Long = 0L, val collectionMode: String = "personal_qr"
+    )
+
+    data class IntentAppSummary(
+        val appPackage: String, val appLabel: String,
+        val success: Int, val blocked: Int, val failed: Int,
+        val lastStatus: String?, val score: Int
+    )
+
+    /** Learned order: success first, blocked last. Mirrors worker. */
+    fun summarizeIntentTests(records: List<IntentTestRecord>): List<IntentAppSummary> {
+        val known = listOf(
+            "com.google.android.apps.nbu.paisa.user", "com.phonepe.app",
+            "net.one97.paytm", "indwin.c3.shareapp", "in.org.npci.upiapp",
+            "com.sbi.lotusintouch", "in.jfs.jiofinance", "com.whatsapp",
+            "com.dreamplug.androidapp", "com.fampay.in"
+        )
+        return records.filter { it.status in setOf("success", "blocked", "failed") }
+            .groupBy { it.appPackage }
+            .map { (pkg, rows) ->
+                val success = rows.count { it.status == "success" }
+                val blocked = rows.count { it.status == "blocked" }
+                val failed = rows.count { it.status == "failed" }
+                IntentAppSummary(
+                    pkg, rows.maxByOrNull { it.atMillis }?.appLabel ?: pkg,
+                    success, blocked, failed,
+                    rows.maxByOrNull { it.atMillis }?.status,
+                    3 * success - 2 * blocked - failed
+                )
+            }
+            .sortedWith(
+                compareByDescending<IntentAppSummary> { it.score }
+                    .thenBy { known.indexOf(it.appPackage).let { i -> if (i < 0) 999 else i } }
+                    .thenBy { it.appLabel.lowercase() }
+            )
+    }
+
+    fun recommendedAppOrder(records: List<IntentTestRecord>): List<String> =
+        summarizeIntentTests(records).map { it.appPackage }
 }

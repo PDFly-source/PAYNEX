@@ -906,6 +906,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                         merchantMcc = merchant?.cleanString("mcc")?.ifBlank { cur.merchantMcc }
                             ?: cur.merchantMcc,
                         merchantOrgid = merchant?.cleanString("orgid") ?: cur.merchantOrgid,
+                        merchantSign = merchant?.cleanString("sign") ?: cur.merchantSign,
                         merchantProvider = merchant?.cleanString("provider") ?: cur.merchantProvider,
                         merchantVerifiedAttested =
                             merchant?.cleanString("verified_at")?.isNotBlank()
@@ -922,7 +923,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveMerchantIntent(
         enabled: Boolean, vpa: String, name: String, mcc: String,
-        orgid: String, provider: String, attested: Boolean
+        orgid: String, provider: String, attested: Boolean, sign: String = ""
     ) {
         serverOrLocal(if (enabled) "Merchant Intent Mode ON" else "Merchant settings saved",
             local = {
@@ -933,6 +934,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                         merchantName = name.trim(),
                         merchantMcc = mcc.trim(),
                         merchantOrgid = orgid.trim(),
+                        merchantSign = sign.trim(),
                         merchantProvider = provider,
                         merchantVerifiedAttested = attested
                     )
@@ -945,7 +947,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                     .put("vpa", vpa.trim().lowercase())
                     .put("name", name.trim())
                     .put("mcc", mcc.trim())
-                    .put("orgid", orgid.trim())
+                    .put("orgid", orgid.trim()).put("sign", sign.trim())
                     .put("provider", provider)
                     .put("verified_attested", attested)))
         }
@@ -1113,27 +1115,70 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 // Offline fallback: build locally from saved merchant config.
                 val st = _ui.value.settings
                 val local = runCatching {
-                    VerifyIntentCore.buildMerchantUpiIntent(
-                        st.merchantVpa, st.merchantName, 100,
-                        "PNXTEST" + System.currentTimeMillis().toString().takeLast(10),
-                        st.merchantMcc, st.merchantOrgid.ifBlank { null },
-                        "PAYNEX merchant test"
-                    )
+                    if (st.merchantModeActive) {
+                        VerifyIntentCore.buildMerchantUpiIntent(
+                            st.merchantVpa, st.merchantName, 100,
+                            "PNXTEST" + System.currentTimeMillis().toString().takeLast(10),
+                            st.merchantMcc, st.merchantOrgid.ifBlank { null },
+                            "PAYNEX merchant test", st.merchantSign.ifBlank { null }
+                        )
+                    } else {
+                        // No business UPI: personal Rs1 intent for the matrix.
+                        val upi = _ui.value.profile.upiId
+                        require(OwnerCore.isValidUpiId(upi)) { "personal UPI not set" }
+                        "upi://pay?pa=" + upi + "&am=1.00&cu=INR"
+                    }
                 }.getOrNull()
                 _ui.update { it.copy(loading = false, stage15 = it.stage15.copy(
                     merchantTestIntent = local ?: "",
                     merchantStatusText = if (local != null)
-                        "Server test unavailable (${e.message}); local ₹1 merchant intent built."
+                        "Server test unavailable (${e.message}); local ₹1 test intent built."
                     else "Test intent failed: ${e.message}")) }
             }
         }
     }
 
-    fun reportMerchantTestResult(status: String) {
+    /** Local matrix records (offline-first; server mirrors them). */
+    fun intentTestRecords(): List<VerifyIntentCore.IntentTestRecord> =
+        runCatching {
+            val arr = org.json.JSONArray(_ui.value.settings.intentTestMatrixJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(VerifyIntentCore.IntentTestRecord(
+                        o.optString("app_package"), o.optString("app_label"),
+                        o.optString("status"), o.optLong("at_millis"),
+                        o.optString("collection_mode", "personal_qr")))
+                }
+            }
+        }.getOrElse { emptyList() }
+
+    fun learnedAppOrder(): List<String> =
+        VerifyIntentCore.recommendedAppOrder(intentTestRecords())
+
+    fun reportMerchantTestResult(
+        status: String, appPackage: String = "", appLabel: String = ""
+    ) {
+        val mode = if (_ui.value.settings.merchantModeActive) {
+            "merchant_intent"
+        } else "personal_qr"
+        if (appPackage.isNotBlank()) {
+            updateSettings { cur ->
+                val arr = runCatching {
+                    org.json.JSONArray(cur.intentTestMatrixJson)
+                }.getOrElse { org.json.JSONArray() }
+                arr.put(org.json.JSONObject()
+                    .put("app_package", appPackage).put("app_label", appLabel)
+                    .put("status", status).put("at_millis", System.currentTimeMillis())
+                    .put("collection_mode", mode))
+                cur.copy(intentTestMatrixJson = arr.toString())
+            }
+        }
         viewModelScope.launch {
             try {
                 withValidToken {
-                    PaynexApi.postMerchantIntentTestResult(_ui.value.baseUrl, it, status)
+                    PaynexApi.postMerchantIntentTestResult(
+                        _ui.value.baseUrl, it, status, appPackage, appLabel, mode)
                 }
                 updateSettings { it.copy(merchantLastTestStatus = "owner_reported_$status") }
                 _ui.update { it.copy(stage15 = it.stage15.copy(

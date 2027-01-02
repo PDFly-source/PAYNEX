@@ -668,6 +668,7 @@ fun CollectScreen(
     if (activeOrder != null && showQrSendSheet && activeOrder.status != "confirmed") {
         QrSendToAppSheet(
             intentUri = activeOrder.upiIntent,
+            learnedOrder = vm.learnedAppOrder(),
             onDismiss = { showQrSendSheet = false },
             onSend = { app ->
                 showQrSendSheet = false
@@ -694,6 +695,7 @@ fun CollectScreen(
             order = activeOrder,
             upiId = state.profile.upiId,
             payeeName = state.profile.payeeName,
+            learnedOrder = vm.learnedAppOrder(),
             onDismiss = { showUpiChooser = false },
             onLaunch = { intentUri, app -> launchUpi(intentUri, app) }
         )
@@ -830,7 +832,9 @@ private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel)
                     "PNXPOS" + System.currentTimeMillis().toString().takeLast(10),
                     state.settings.merchantMcc,
                     state.settings.merchantOrgid.ifBlank { null },
-                    "PAYNEX POS"
+                    "PAYNEX POS",
+                    state.settings.merchantSign.ifBlank { null },
+                    channel = "qr"
                 )
             } else {
                 OwnerCore.buildUpiIntent(active.upiId, active.payeeName, minor, "PAYNEX-POS")
@@ -926,6 +930,7 @@ private fun PosSection(state: OwnerUiState, vm: com.paynex.owner.OwnerViewModel)
             if (showPosSend) {
                 QrSendToAppSheet(
                     intentUri = payload,
+                    learnedOrder = vm.learnedAppOrder(),
                     onDismiss = { showPosSend = false },
                     onSend = { app ->
                         showPosSend = false
@@ -1080,13 +1085,14 @@ private fun KioskDialog(
 @Composable
 private fun QrSendToAppSheet(
     intentUri: String,
+    learnedOrder: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSend: (DiscoveredUpiApp) -> Unit
 ) {
     val c = LocalPaynexColors.current
     val context = LocalContext.current
     val apps = remember(intentUri) {
-        runCatching { UpiApps.discover(context, intentUri) }.getOrElse { emptyList() }
+        runCatching { UpiApps.discover(context, intentUri, learnedOrder) }.getOrElse { emptyList() }
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1170,6 +1176,7 @@ private fun UpiAppChooserSheet(
     order: com.paynex.owner.OrderUi,
     upiId: String,
     payeeName: String,
+    learnedOrder: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onLaunch: (String, DiscoveredUpiApp?) -> Unit
 ) {
@@ -1187,7 +1194,7 @@ private fun UpiAppChooserSheet(
     var selectedVariantId by remember(order.id) { mutableStateOf(variants.first().id) }
     val selected = variants.firstOrNull { it.id == selectedVariantId } ?: variants.first()
     val apps = remember(selected.intent) {
-        runCatching { UpiApps.discover(context, selected.intent) }
+        runCatching { UpiApps.discover(context, selected.intent, learnedOrder) }
             .getOrElse { emptyList() }
     }
 

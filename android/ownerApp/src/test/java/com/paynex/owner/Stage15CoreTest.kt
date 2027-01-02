@@ -240,7 +240,7 @@ class Stage15CoreTest {
         val missing = OwnerSettings.fromJson(org.json.JSONObject())
         assertTrue(missing.localProofEnabled)
         assertEquals(
-            setOf("net.one97.paytm", "indwin.c3.shareapp"), missing.localProofApps
+            DEFAULT_LOCAL_PROOF_APPS, missing.localProofApps
         )
 
         // After migration the owner's own toggles stick, even all-off.

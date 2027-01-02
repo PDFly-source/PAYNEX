@@ -181,30 +181,52 @@ export function upiOpenVariantsFromIntent(intent) {
 
 // ------------------------------------------------------- Merchant Intent
 /**
- * Merchant Intent Mode (2027-01-02): the real no-block route.
+ * Merchant Intent Mode: the real no-block route.
  *
  * NPCI disallows app-to-app (intent) P2P payments to a PERSONAL VPA
  * (since 1 Apr 2024); no intent format, header or trick in PAYNEX can
- * override that — payer apps/banks enforce it. A verified
- * merchant/business VPA (free Paytm/PhonePe/GPay Business account the
- * owner obtains themselves; PAYNEX is not a PSP and charges no fee) is
- * collected with the NPCI merchant intent shape:
+ * override that — payer apps/banks enforce it. A merchant/business VPA
+ * is issued by a PSP/acquiring bank (free Paytm/PhonePe/GPay/BharatPe
+ * Business account the owner obtains themselves; PAYNEX is not a PSP
+ * and charges no fee) together with its MCC. It is collected with:
  *   upi://pay?pa=<merchant VPA>&pn=<merchant name>&mc=<4-digit MCC>
- *     &tr=<order reference>&tn=<note>&am=<amount>&cu=INR&mode=02
- *     [&orgid=<PSP org id>]
- * mode=02 marks an intent (app-to-app) transaction in the NPCI UPI
- * linking spec. The same string is used as the QR payload, so QR scan
- * and Open-UPI-App collect to the same merchant account with the same
- * reference. Even a merchant intent can still be declined by the payer
- * app/bank for its own reasons (limits, risk, self-payment); PAYNEX
- * cannot guarantee acceptance and never claims it can.
+ *     &tr=<order reference>&tn=<note>&am=<amount>&cu=INR&mode=04
+ *     [&orgid=<PSP org id>][&sign=<provider signature>]
+ * NPCI mode values: 01 = QR, 02 = secure QR, 04 = intent,
+ * 05 = secure intent. (mode=02 on an app-to-app intent was a bug: it
+ * declares a secure QR.) QR payload and Open-UPI-App intent therefore
+ * differ ONLY in mode; both collect to the same merchant account with
+ * the same reference.
+ *
+ * orgid/sign are OPTIONAL and are only ever copied from what the
+ * owner's PSP/acquiring bank/gateway issued (merchant QR import or
+ * owner entry). PAYNEX never invents, derives or guesses them: a
+ * signed (secure) intent's sign is computed by the bank/gateway over
+ * that transaction's parameters, so a sign copied from a static QR may
+ * not validate for a different amount/reference — the owner is warned
+ * wherever the field is entered, and unsigned mode=04 is the default.
+ * Even a merchant intent can still be declined by the payer app/bank
+ * for its own reasons (limits, risk, self-payment); PAYNEX cannot
+ * guarantee acceptance and never claims it can.
  */
 export const MCC_RE = /^\d{4}$/;
 export const ORGID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+export const SIGN_RE = /^[A-Za-z0-9+/=_-]{8,1024}$/;
+export const UPI_MODE_LABELS = {
+  "01": "QR", "02": "Secure QR", "04": "Intent", "05": "Secure intent"
+};
+
+/** NPCI mode for a merchant payload: QR 01/02, intent 04/05 (secure iff sign). */
+export function merchantUpiMode({ channel = "intent", sign = null } = {}) {
+  const secure = Boolean(sign && String(sign).trim());
+  if (channel === "qr") return secure ? "02" : "01";
+  if (channel === "intent") return secure ? "05" : "04";
+  throw new Error("Merchant UPI channel must be intent or qr");
+}
 
 export function buildMerchantUpiIntent({
   upiId, payeeName, amountMinor, currency = "INR", transactionId,
-  note = null, mcc, orgid = null
+  note = null, mcc, orgid = null, sign = null, channel = "intent"
 }) {
   const { pa, pn, cu, am } = validateCommon({ upiId, payeeName, amountMinor, currency });
   const tr = String(transactionId || "").trim();
@@ -214,12 +236,19 @@ export function buildMerchantUpiIntent({
   const org = orgid === null || orgid === undefined || String(orgid).trim() === ""
     ? null : String(orgid).trim();
   if (org !== null && !ORGID_RE.test(org)) throw new Error("Invalid merchant orgid");
+  // Provider-issued only; never generated here.
+  const signature = sign === null || sign === undefined || String(sign).trim() === ""
+    ? null : String(sign).trim();
+  if (signature !== null && !SIGN_RE.test(signature)) {
+    throw new Error("Invalid merchant sign (paste it exactly as your provider issued it, or leave it blank)");
+  }
   const tn = String(note || "").trim().slice(0, 80) || ("PAYNEX " + tr);
   const pairs = [
     ["pa", pa], ["pn", pn], ["mc", mc], ["tr", tr], ["tn", tn],
-    ["am", am], ["cu", cu], ["mode", "02"]
+    ["am", am], ["cu", cu], ["mode", merchantUpiMode({ channel, sign: signature })]
   ];
   if (org) pairs.push(["orgid", org]);
+  if (signature) pairs.push(["sign", signature]);
   return encodeParams(pairs);
 }
 
@@ -234,19 +263,106 @@ export function isMerchantUpiIntent(intent) {
   }
 }
 
+const PROVIDER_SUFFIX_HINTS = [
+  [/paytm$/i, "paytm"], [/(^|\.)(ybl|ibl|axl)$/i, "phonepe"],
+  [/^ok[a-z]+$/i, "gpay"], [/bharatpe/i, "bharatpe"]
+];
+
+/**
+ * Parse + verify a merchant QR payload (decoded on-device by ML Kit
+ * barcode scanning, or pasted). Pure; never throws. Returns the
+ * fields to auto-fill setup plus explicit warnings — auto-fill is NOT
+ * verification: PAYNEX cannot confirm with NPCI/the PSP that the VPA
+ * is a live merchant account, so the owner still attests and runs the
+ * Rs1 test matrix. A payload without mc is a personal QR and cannot
+ * enable Merchant Intent Mode.
+ */
+export function parseMerchantQrPayload(payload) {
+  const raw = String(payload || "").trim().slice(0, 4096);
+  const out = {
+    ok: false, is_merchant_qr: false, can_autofill: false,
+    vpa: null, name: null, mcc: null, orgid: null, sign: null,
+    sign_present: false, mode: null, mode_label: null,
+    amount_minor: null, reference: null, provider_hint: null,
+    missing: [], warnings: []
+  };
+  let params;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "upi:" || url.hostname !== "pay") {
+      out.warnings.push("Not a upi://pay QR payload.");
+      return out;
+    }
+    params = url.searchParams;
+  } catch {
+    out.warnings.push("Could not read this QR text as a UPI payment QR.");
+    return out;
+  }
+  const get = (k) => { const v = params.get(k); return v && v.trim() ? v.trim() : null; };
+  out.vpa = get("pa")?.toLowerCase() || null;
+  out.name = get("pn");
+  out.mcc = get("mc");
+  out.orgid = get("orgid");
+  out.sign = get("sign");
+  out.sign_present = Boolean(out.sign);
+  out.mode = get("mode");
+  out.mode_label = out.mode ? (UPI_MODE_LABELS[out.mode] || "Unknown mode") : null;
+  out.reference = get("tr");
+  const am = Number(get("am"));
+  out.amount_minor = Number.isFinite(am) && am > 0 ? Math.round(am * 100) : null;
+  if (out.vpa) {
+    const suffix = out.vpa.split("@")[1] || "";
+    out.provider_hint = PROVIDER_SUFFIX_HINTS.find(([re]) => re.test(suffix))?.[1] || null;
+  }
+  if (!out.vpa || !/^[A-Za-z0-9._-]{2,128}@[A-Za-z0-9.-]{2,128}$/.test(out.vpa)) {
+    out.missing.push("merchant_vpa"); out.warnings.push("QR has no valid pa= merchant VPA.");
+  }
+  if (!out.name) { out.missing.push("merchant_name"); out.warnings.push("QR has no pn= merchant name — type the registered name exactly."); }
+  if (!out.mcc || !MCC_RE.test(out.mcc)) {
+    out.missing.push("merchant_mcc");
+    out.warnings.push("QR has no valid mc= 4-digit MCC. This looks like a PERSONAL QR: " +
+      "app-to-app intent to a personal VPA is disallowed by NPCI (since 1 Apr 2024) " +
+      "and cannot enable Merchant Intent Mode. Import your business/merchant QR instead.");
+  }
+  if (out.orgid && !ORGID_RE.test(out.orgid)) {
+    out.warnings.push("orgid= in this QR is not a recognised shape — it was not auto-filled.");
+    out.orgid = null;
+  }
+  if (out.sign && !SIGN_RE.test(out.sign)) {
+    out.warnings.push("sign= in this QR is not a recognised shape — it was not auto-filled.");
+    out.sign = null; out.sign_present = false;
+  }
+  if (out.sign_present) {
+    out.warnings.push("This QR is signed (secure). A provider signature is computed over " +
+      "that QR's parameters and may not validate for PAYNEX orders with a different " +
+      "amount/reference. Leave sign blank unless your provider confirms it is reusable " +
+      "for link/intent payments; unsigned merchant intent is mode=04.");
+  }
+  if (!out.orgid) out.warnings.push("No orgid= in this QR (optional — only add one your provider issued).");
+  if (out.mode && !UPI_MODE_LABELS[out.mode]) {
+    out.warnings.push("Unknown mode=" + out.mode + " in this QR.");
+  }
+  out.is_merchant_qr = Boolean(out.vpa && out.mcc && MCC_RE.test(out.mcc));
+  out.can_autofill = out.is_merchant_qr;
+  out.ok = out.can_autofill && Boolean(out.name);
+  return out;
+}
+
 /**
  * Intent for an order snapshot: merchant shape when the order was
  * created in Merchant Intent Mode, personal QR shape otherwise.
+ * channel "qr" -> mode 01/02 payload; "intent" -> mode 04/05.
  * Toggling the mode never rewrites an issued order.
  */
 export function buildIntentForOrder({
   upiId, payeeName, amountMinor, currency = "INR", reference, note = null,
-  collectionMode = "personal_qr", mcc = null, orgid = null
+  collectionMode = "personal_qr", mcc = null, orgid = null, sign = null,
+  channel = "intent"
 }) {
   if (collectionMode === "merchant_intent") {
     return buildMerchantUpiIntent({
       upiId, payeeName, amountMinor, currency, transactionId: reference,
-      note, mcc, orgid
+      note, mcc, orgid, sign, channel
     });
   }
   return buildUpiIntent({

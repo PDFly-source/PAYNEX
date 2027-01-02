@@ -29,7 +29,9 @@ import androidx.compose.ui.unit.sp
 import com.paynex.owner.OwnerCore
 import com.paynex.owner.OwnerUiState
 import com.paynex.owner.OwnerViewModel
+import com.paynex.owner.MerchantQrScanner
 import com.paynex.owner.ScreenshotOcr
+import com.paynex.owner.UpiApps
 import com.paynex.owner.VerifyIntentCore
 import com.paynex.owner.ui.theme.LocalPaynexColors
 import kotlinx.coroutines.launch
@@ -204,14 +206,15 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
 }
 
 /**
- * Merchant Intent Mode: verified merchant/business VPA + MCC + orgid.
- * Personal-VPA intent is NPCI-blocked and cannot be overridden; this
- * is the real no-block route. Setup guide + ₹1 test intent included.
+ * No-business-UPI system first (owner's real setup): personal QR-first
+ * + smart app routing test matrix. Merchant Intent Mode is OPTIONAL
+ * future only — QR import / orgid / sign live here for that day.
  */
 @Composable
 fun MerchantIntentSection(state: OwnerUiState, vm: OwnerViewModel) {
     val c = LocalPaynexColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings = state.settings
 
     var enabled by remember(settings.merchantIntentEnabled) {
@@ -221,44 +224,214 @@ fun MerchantIntentSection(state: OwnerUiState, vm: OwnerViewModel) {
     var name by remember(settings.merchantName) { mutableStateOf(settings.merchantName) }
     var mcc by remember(settings.merchantMcc) { mutableStateOf(settings.merchantMcc) }
     var orgid by remember(settings.merchantOrgid) { mutableStateOf(settings.merchantOrgid) }
+    var sign by remember(settings.merchantSign) { mutableStateOf(settings.merchantSign) }
     var provider by remember(settings.merchantProvider) {
         mutableStateOf(settings.merchantProvider.ifBlank { "paytm" })
     }
     var attested by remember(settings.merchantVerifiedAttested) {
         mutableStateOf(settings.merchantVerifiedAttested)
     }
+    var qrPaste by remember { mutableStateOf("") }
+    var importStatus by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) { vm.syncVerifyIntentSettings() }
-
-    SectionCard("Merchant Intent Mode", "No-block UPI intent with your merchant VPA") {
-        InfoBanner15(VerifyIntentCore.MERCHANT_INTENT_NOTICE, c.pending)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            when {
-                settings.merchantModeActive ->
-                    "Status: ON — new live checkout/Collect orders use merchant VPA " +
-                        "${settings.merchantVpa} (Open UPI App primary, QR fallback)."
-                settings.merchantConfigured ->
-                    "Status: configured but OFF — personal QR-first is active."
-                else ->
-                    "Status: not configured — personal QR-first is active " +
-                        "(Open UPI App may be blocked for personal VPA)."
-            },
-            fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.SemiBold
-        )
-        if (settings.merchantLastTestStatus.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text("Last test: ${settings.merchantLastTestStatus} (owner-reported)",
-                fontSize = 12.sp, color = c.textMuted)
+    fun applyImport(result: VerifyIntentCore.MerchantQrImport) {
+        if (result.canAutofill) {
+            result.vpa?.let { vpa = it }
+            result.name?.let { name = it }
+            result.mcc?.let { mcc = it }
+            orgid = result.orgid ?: ""
+            // Signed static QR: warn, do not silently reuse the sign.
+            sign = ""
+            result.providerHint?.let { provider = it }
+            importStatus = "Auto-filled from merchant QR" +
+                (result.modeLabel?.let { " ($it)" } ?: "") +
+                ". Check every field against your business app, then attest + save. " +
+                result.warnings.joinToString(" ")
+        } else {
+            importStatus = result.warnings.joinToString(" ")
+                .ifBlank { "That QR cannot be used for merchant mode." }
         }
     }
 
-    SectionCard("Setup guide — free merchant UPI", "Paytm / PhonePe / Google Pay Business") {
+    val qrPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importStatus = "Decoding QR on-device (ML Kit barcode)…"
+        scope.launch {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read the selected image")
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw IllegalStateException("Selected file is not a readable image")
+                val (payload, result) = MerchantQrScanner.importFromBitmap(bitmap)
+                if (payload == null) {
+                    importStatus = "No QR code found in that image. Use a clear, " +
+                        "full-frame photo/screenshot of the merchant QR, or paste its text."
+                } else applyImport(result)
+            } catch (e: Exception) {
+                importStatus = "QR decode failed: ${e.message}. Paste the QR text instead."
+            }
+        }
+    }
+    val qrCamera = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap == null) return@rememberLauncherForActivityResult
+        importStatus = "Decoding camera QR on-device (ML Kit barcode)…"
+        scope.launch {
+            try {
+                val (payload, result) = MerchantQrScanner.importFromBitmap(bitmap)
+                if (payload == null) {
+                    importStatus = "Camera photo had no readable QR (preview is low-res). " +
+                        "Upload a screenshot/photo of the QR instead."
+                } else applyImport(result)
+            } catch (e: Exception) {
+                importStatus = "QR decode failed: ${e.message}. Upload the QR image instead."
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { vm.syncVerifyIntentSettings() }
+
+    SectionCard(
+        "Your system: personal UPI, no business ID needed",
+        "QR-first collection that works today"
+    ) {
+        InfoBanner15(VerifyIntentCore.MERCHANT_INTENT_NOTICE, c.confirmed)
+        Spacer(Modifier.height(10.dp))
+        VerifyIntentCore.PERSONAL_FIRST_GUIDE.forEach { (title, body) ->
+            Text(title, fontSize = 14.sp, color = c.textPrimary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(body, fontSize = 13.sp, color = c.textSecondary)
+            Spacer(Modifier.height(12.dp))
+        }
+        Text(
+            when {
+                settings.merchantModeActive ->
+                    "Merchant mode: ON (optional) — new orders use merchant VPA " +
+                        "${settings.merchantVpa}, intent mode=04, QR mode=01."
+                settings.merchantConfigured ->
+                    "Merchant mode: configured but OFF — personal QR-first is active."
+                else ->
+                    "Merchant mode: not configured (not required) — personal QR-first is active."
+            },
+            fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.SemiBold
+        )
+    }
+
+    // ---- Smart app routing: Rs1 test matrix per installed UPI app ----
+    val records = vm.intentTestRecords()
+    val summaries = VerifyIntentCore.summarizeIntentTests(records)
+    val summaryByPackage = summaries.associateBy { it.appPackage }
+    val installedApps = remember(state.stage15.merchantTestIntent, records.size) {
+        runCatching {
+            UpiApps.discover(
+                context,
+                state.stage15.merchantTestIntent.ifBlank { "upi://pay?pa=test@upi&am=1.00&cu=INR" },
+                vm.learnedAppOrder()
+            )
+        }.getOrElse { emptyList() }
+    }
+    SectionCard(
+        "Smart app routing — ₹1 intent test matrix",
+        "Which apps accept your payment request, learned from your tests"
+    ) {
+        Text(
+            "Create the ₹1 test, open it in each app below (pay from a DIFFERENT " +
+                "account — self-pay is blocked and proves nothing), then mark the " +
+                "result. Accepted apps move first in Collect/checkout choosers; " +
+                "blocked apps go last. QR scan still works in every app.",
+            fontSize = 13.sp, color = c.textSecondary
+        )
+        Spacer(Modifier.height(10.dp))
+        PrimarySmallButton("Create ₹1 test intent", { vm.merchantTestIntent() },
+            Modifier.fillMaxWidth())
+        if (summaries.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Recommended order: " + summaries.joinToString(" → ") {
+                    it.appLabel + when (it.lastStatus) {
+                        "success" -> " ✓"; "blocked" -> " (blocked)"; else -> ""
+                    }
+                },
+                fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.SemiBold
+            )
+        }
+        if (state.stage15.merchantTestIntent.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            if (installedApps.isEmpty()) {
+                Text("No UPI app found on this phone for the test intent.",
+                    fontSize = 13.sp, color = c.textSecondary)
+            }
+            installedApps.forEach { app ->
+                val summary = summaryByPackage[app.packageName]
+                Text(
+                    app.label + (summary?.let {
+                        " — ✓${it.success} blocked ${it.blocked} failed ${it.failed}" +
+                            " (last: ${it.lastStatus ?: "—"})"
+                    } ?: " — not tested yet"),
+                    fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostSmallButton("Test ₹1", {
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW,
+                                    Uri.parse(state.stage15.merchantTestIntent))
+                                    .setPackage(app.packageName)
+                            )
+                        } catch (e: Exception) {
+                            vm.showInfo("${app.label} could not open the test: ${e.message}")
+                        }
+                    }, Modifier.weight(1f))
+                    GhostSmallButton("Success", {
+                        vm.reportMerchantTestResult("success", app.packageName, app.label)
+                    }, Modifier.weight(1f))
+                    GhostSmallButton("Blocked", {
+                        vm.reportMerchantTestResult("blocked", app.packageName, app.label)
+                    }, Modifier.weight(1f))
+                    GhostSmallButton("Failed", {
+                        vm.reportMerchantTestResult("failed", app.packageName, app.label)
+                    }, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+        if (state.stage15.merchantStatusText.isNotBlank()) {
+            Text(state.stage15.merchantStatusText, fontSize = 13.sp, color = c.textSecondary)
+        }
+    }
+
+    SectionCard(
+        "Optional future: Merchant Intent Mode",
+        "Only if you later get a business UPI ID — not required"
+    ) {
         VerifyIntentCore.MERCHANT_SETUP_GUIDE.forEach { (title, body) ->
             Text(title, fontSize = 14.sp, color = c.textPrimary, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(body, fontSize = 13.sp, color = c.textSecondary)
             Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    SectionCard("Import merchant QR", "Scan / upload image (ML Kit) or paste QR text") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GhostSmallButton("Upload QR image", { qrPicker.launch("image/*") },
+                Modifier.weight(1f))
+            GhostSmallButton("Scan with camera", { qrCamera.launch(null) },
+                Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Field15(qrPaste, { qrPaste = it }, "Or paste merchant QR text (upi://pay?pa=…&mc=…)")
+        Spacer(Modifier.height(10.dp))
+        GhostSmallButton("Verify + auto-fill from pasted QR", {
+            applyImport(VerifyIntentCore.parseMerchantQrPayload(qrPaste))
+        }, Modifier.fillMaxWidth())
+        if (importStatus.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(importStatus, fontSize = 13.sp, color = c.textSecondary)
         }
     }
 
@@ -268,6 +441,7 @@ fun MerchantIntentSection(state: OwnerUiState, vm: OwnerViewModel) {
                 "paytm" to "Paytm Business",
                 "phonepe" to "PhonePe Business",
                 "gpay" to "Google Pay Business",
+                "bharatpe" to "BharatPe",
                 "other" to "Other"
             ),
             provider
@@ -280,9 +454,19 @@ fun MerchantIntentSection(state: OwnerUiState, vm: OwnerViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Field15(mcc, { mcc = it.filter { ch -> ch.isDigit() }.take(4) },
                 "MCC (4 digits)", Modifier.weight(1f), KeyboardType.Number)
-            Field15(orgid, { orgid = it.trim() }, "orgid (recommended)",
+            Field15(orgid, { orgid = it.trim() }, "orgid (optional, provider-issued)",
                 Modifier.weight(1f))
         }
+        Spacer(Modifier.height(10.dp))
+        Field15(sign, { sign = it.trim() },
+            "sign (optional — ONLY if provider issued it; never invent)")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Leave sign blank for normal merchant intent (mode=04). A provider " +
+                "signature (mode=05) is computed per transaction; a copied static-QR " +
+                "sign may fail. PAYNEX never generates orgid/sign.",
+            fontSize = 12.sp, color = c.textMuted
+        )
         Spacer(Modifier.height(10.dp))
         ToggleRow(
             "This is my verified merchant/business account",
@@ -292,7 +476,7 @@ fun MerchantIntentSection(state: OwnerUiState, vm: OwnerViewModel) {
         Divider15()
         ToggleRow(
             "Enable Merchant Intent Mode",
-            "Checkout/Collect use merchant VPA; OFF = personal QR-first",
+            "Checkout/Collect use merchant VPA; OFF = personal QR-first (your system)",
             enabled, { enabled = it }
         )
         Spacer(Modifier.height(12.dp))
@@ -300,44 +484,8 @@ fun MerchantIntentSection(state: OwnerUiState, vm: OwnerViewModel) {
             if (enabled && (vpa.isBlank() || name.isBlank() || mcc.length != 4)) {
                 vm.showInfo("Merchant VPA, business name and 4-digit MCC are required to enable")
             } else {
-                vm.saveMerchantIntent(enabled, vpa, name, mcc, orgid, provider, attested)
+                vm.saveMerchantIntent(enabled, vpa, name, mcc, orgid, provider, attested, sign)
             }
         }, Modifier.fillMaxWidth())
-    }
-
-    SectionCard("Test intent (₹1)", "Pay from a DIFFERENT account/app — self-pay proves nothing") {
-        PrimarySmallButton("Create ₹1 test intent", { vm.merchantTestIntent() },
-            Modifier.fillMaxWidth())
-        if (state.stage15.merchantTestIntent.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
-            GhostSmallButton("Open UPI app (test ₹1)", {
-                try {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(state.stage15.merchantTestIntent))
-                    )
-                } catch (e: Exception) {
-                    vm.showInfo("No UPI app opened the test intent: ${e.message}")
-                }
-            }, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GhostSmallButton("Success", { vm.reportMerchantTestResult("success") },
-                    Modifier.weight(1f))
-                GhostSmallButton("Failed", { vm.reportMerchantTestResult("failed") },
-                    Modifier.weight(1f))
-                GhostSmallButton("Blocked", { vm.reportMerchantTestResult("blocked") },
-                    Modifier.weight(1f))
-            }
-        }
-        if (state.stage15.merchantStatusText.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
-            Text(state.stage15.merchantStatusText, fontSize = 13.sp, color = c.textSecondary)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Even with a merchant VPA, the payer app/bank can decline for limits, risk " +
-                "checks or self-payment. QR + copy UPI ID stay as fallback on checkout.",
-            fontSize = 12.sp, color = c.textMuted
-        )
     }
 }

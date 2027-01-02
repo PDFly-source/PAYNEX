@@ -243,6 +243,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
 
   const ref = orderReference();
   let intent;
+  let qrPayload;
   try {
     intent = buildIntentForOrder({
       upiId: effectiveUpi,
@@ -253,8 +254,16 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
       note: note || undefined,
       collectionMode,
       mcc: merchantMode ? merchantCfg.mcc : null,
-      orgid: merchantMode ? merchantCfg.orgid : null
+      orgid: merchantMode ? merchantCfg.orgid : null,
+      sign: merchantMode ? merchantCfg.sign || null : null
     });
+    // QR payload differs from intent ONLY in NPCI mode (01/02 vs 04/05).
+    qrPayload = merchantMode ? buildIntentForOrder({
+      upiId: effectiveUpi, payeeName: effectivePayee, amountMinor: payableMinor,
+      currency: "INR", reference: ref, note: note || undefined,
+      collectionMode, mcc: merchantCfg.mcc, orgid: merchantCfg.orgid,
+      sign: merchantCfg.sign || null, channel: "qr"
+    }) : intent;
   } catch (err) {
     return { ok: false, status: 400, body: { error: err.message || "Invalid UPI parameters", code: "invalid_upi_params" } };
   }
@@ -288,6 +297,10 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
     ).bind(id, merchantId, ref, effectiveUpi, effectivePayee, amountMinor, amountMinor, text(note, 200) || null, text(customerRef, 120) || null, ttl).run();
   }
 
+  if (merchantMode && merchantCfg.sign) {
+    await env.DB.prepare("UPDATE owner_orders SET merchant_sign=? WHERE id=?")
+      .bind(merchantCfg.sign, id).run().catch(() => {});
+  }
   if (isTest) {
     await env.DB.prepare("UPDATE owner_orders SET mode='test' WHERE id=?").bind(id).run();
   }
@@ -320,7 +333,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
         upi_intent: intent,
         upi_open_intent: openIntent,
         upi_open_variants: openVariants,
-        qr_payload: intent,
+        qr_payload: qrPayload,
         bank_verified: false,
         expires_at: row.expires_at,
         created_at: row.created_at
@@ -628,7 +641,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
 
       let qrSvg = null;
       try {
-        qrSvg = await generateQrSvg(created.body.order.upi_intent);
+        qrSvg = await generateQrSvg(created.body.order.qr_payload || created.body.order.upi_intent);
       } catch {
         qrSvg = null; // Copy UPI ID + exact amount still work without the QR.
       }
@@ -642,6 +655,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         upi_id: created.body.order.upi_id,
         payee_name: created.body.order.payee_name,
         upi_intent: created.body.order.upi_intent,
+        qr_payload: created.body.order.qr_payload || created.body.order.upi_intent,
         upi_open_intent: created.body.order.upi_open_intent || simplifyUpiIntent(created.body.order.upi_intent),
         upi_open_variants: created.body.order.upi_open_variants || upiOpenVariantsFromIntent(created.body.order.upi_intent),
         collection_mode: created.body.order.collection_mode || "personal_qr",
@@ -874,11 +888,26 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
             note: order.note || undefined,
             collectionMode: order.collection_mode || "personal_qr",
             mcc: order.merchant_mcc || null,
-            orgid: order.merchant_orgid || null
+            orgid: order.merchant_orgid || null,
+            sign: order.merchant_sign || null
           });
         } catch { upiIntent = null; }
       }
-      return json({ order: { ...order, upi_intent: upiIntent,
+      let qrPayload = upiIntent;
+      if (upiIntent && order.collection_mode === "merchant_intent") {
+        try {
+          qrPayload = buildIntentForOrder({
+            upiId: order.upi_id || profile.upi_id,
+            payeeName: order.payee_name || profile.payee_name,
+            amountMinor: Number(order.payable_amount_minor), currency: "INR",
+            reference: order.reference, note: order.note || undefined,
+            collectionMode: "merchant_intent", mcc: order.merchant_mcc || null,
+            orgid: order.merchant_orgid || null, sign: order.merchant_sign || null,
+            channel: "qr"
+          });
+        } catch { qrPayload = upiIntent; }
+      }
+      return json({ order: { ...order, upi_intent: upiIntent, qr_payload: qrPayload,
         upi_open_intent: upiIntent ? simplifyUpiIntent(upiIntent) : null,
         upi_open_variants: upiIntent ? upiOpenVariantsFromIntent(upiIntent) : null,
         bank_verified: false }, bank_verified: false }, 200, origin);

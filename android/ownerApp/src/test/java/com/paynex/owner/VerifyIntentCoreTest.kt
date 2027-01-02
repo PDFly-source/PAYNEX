@@ -72,7 +72,7 @@ class VerifyIntentCoreTest {
         )
         assertEquals(
             "upi://pay?pa=yourshop@paytm&pn=Example%20Store&mc=5411" +
-                "&tr=PNXTEST123456&tn=PAYNEX%20test&am=5.00&cu=INR&mode=02&orgid=123456",
+                "&tr=PNXTEST123456&tn=PAYNEX%20test&am=5.00&cu=INR&mode=04&orgid=123456",
             intent
         )
         assertTrue(VerifyIntentCore.isMerchantIntent(intent))
@@ -124,5 +124,51 @@ class VerifyIntentCoreTest {
         assertTrue(VerifyIntentCore.SCREENSHOT_UTR_RISK_NOTE.contains("fake"))
         assertTrue(VerifyIntentCore.MERCHANT_INTENT_NOTICE.contains("cannot"))
         assertEquals(5, VerifyIntentCore.MERCHANT_SETUP_GUIDE.size)
+        assertEquals(4, VerifyIntentCore.PERSONAL_FIRST_GUIDE.size)
+    }
+
+    @Test
+    fun `npci modes qr secure qr intent secure intent`() {
+        assertEquals("01", VerifyIntentCore.merchantUpiMode("qr"))
+        assertEquals("02", VerifyIntentCore.merchantUpiMode("qr", "abc12345"))
+        assertEquals("04", VerifyIntentCore.merchantUpiMode("intent"))
+        assertEquals("05", VerifyIntentCore.merchantUpiMode("intent", "abc12345"))
+        val qr = VerifyIntentCore.buildMerchantUpiIntent(
+            "yourshop@paytm", "Store", 100, "PNXTEST123456", "5411",
+            channel = "qr")
+        assertTrue(qr.contains("mode=01"))
+        val signed = VerifyIntentCore.buildMerchantUpiIntent(
+            "yourshop@paytm", "Store", 100, "PNXTEST123456", "5411",
+            sign = "AbC12345xyz")
+        assertTrue(signed.contains("mode=05"))
+        assertTrue(signed.contains("sign=AbC12345xyz"))
+    }
+
+    @Test
+    fun `merchant qr import autofills merchant rejects personal`() {
+        val m = VerifyIntentCore.parseMerchantQrPayload(
+            "upi://pay?pa=shop@paytm&pn=Example%20Store&mc=5411&mode=01&orgid=159761")
+        assertTrue(m.canAutofill)
+        assertEquals("shop@paytm", m.vpa)
+        assertEquals("5411", m.mcc)
+        assertEquals("159761", m.orgid)
+        assertEquals("paytm", m.providerHint)
+        val personal = VerifyIntentCore.parseMerchantQrPayload(
+            "upi://pay?pa=owner@upi&pn=Owner&am=1.00&cu=INR")
+        assertFalse(personal.canAutofill)
+        assertTrue(personal.warnings.joinToString(" ").contains("PERSONAL"))
+    }
+
+    @Test
+    fun `test matrix learned order success first blocked last`() {
+        val order = VerifyIntentCore.recommendedAppOrder(listOf(
+            VerifyIntentCore.IntentTestRecord("net.one97.paytm", "Paytm", "blocked", 1),
+            VerifyIntentCore.IntentTestRecord(
+                "com.google.android.apps.nbu.paisa.user", "Google Pay", "success", 2),
+            VerifyIntentCore.IntentTestRecord("com.phonepe.app", "PhonePe", "failed", 3)
+        ))
+        assertEquals(listOf(
+            "com.google.android.apps.nbu.paisa.user",
+            "com.phonepe.app", "net.one97.paytm"), order)
     }
 }

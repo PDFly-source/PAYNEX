@@ -42,55 +42,73 @@ export const MERCHANT_INTENT_NOTICE =
   "Money goes directly to the merchant account — PAYNEX never holds funds " +
   "and charges no fee.";
 
+export const PROVIDER_LINK_PAYMENT_QUESTION =
+  "Ask your provider (Paytm/PhonePe/Google Pay/BharatPe Business support) exactly: " +
+  "\"Is my merchant VPA enabled for UPI intent / link payments (app-to-app, mode=04) " +
+  "from my own website/app, not only QR scan? What are my MCC and orgid? Do I need a " +
+  "signed intent (mode=05) with orgid/sign issued by you for each transaction, and how " +
+  "do I get that signature? Are there per-transaction or monthly charges for intent/link " +
+  "payments on my account?\" Keep their written reply. PAYNEX cannot issue orgid/sign " +
+  "and never invents them.";
+
 export const MERCHANT_INTENT_SETUP_GUIDE = [
   {
     step: 1,
     title: "Get a free merchant/business UPI account",
     detail:
-      "Install Paytm Business, PhonePe Business or Google Pay for Business " +
-      "(free) and register your shop/business with your mobile number. " +
-      "Complete the provider's KYC (PAN/Aadhaar/bank account as asked). " +
-      "PAYNEX cannot create this account for you and never asks for its password."
+      "Install Paytm Business, PhonePe Business, Google Pay for Business or BharatPe " +
+      "(free) and register your shop/business with your mobile number. Complete the " +
+      "provider's KYC (PAN/Aadhaar/bank account as asked). A merchant VPA + MCC are " +
+      "issued by the provider (PSP/acquiring bank) — PAYNEX cannot create them, is not " +
+      "a PSP, and never asks for your provider password. Provider terms/fees, if any, " +
+      "are between you and the provider; confirm them before collecting."
   },
   {
     step: 2,
-    title: "Find your merchant VPA, MCC and orgid",
+    title: "Import your merchant QR (easiest)",
     detail:
-      "In the business app, open your QR / UPI ID section. The merchant VPA " +
-      "looks like yourshop@paytm, yourshop@ybl or similar. The MCC is the " +
-      "4-digit merchant category code and orgid is the PSP organisation id — " +
-      "both are inside your merchant QR code. If the app does not show them, " +
-      "ask the provider's support for your MCC and orgid, or scan your own " +
-      "merchant QR with any QR reader and read mc= and orgid= from the text."
+      "In PAYNEX Merchant Intent Mode, tap Scan/Upload merchant QR and pick a photo/" +
+      "screenshot of your business QR (decoded on-device with ML Kit barcode scanning), " +
+      "or paste the QR text. PAYNEX reads pa (merchant VPA), pn (name), mc (4-digit MCC) " +
+      "and orgid if present, verifies the field shapes and auto-fills setup. A QR without " +
+      "mc is a personal QR and is rejected for this mode. Auto-fill is not verification: " +
+      "check every field against your business app, then attest."
   },
   {
     step: 3,
-    title: "Enter them in PAYNEX and attest",
+    title: "Or type VPA, MCC, orgid (sign only if provider-issued)",
     detail:
-      "Paste merchant VPA, merchant/business name (exactly as registered), " +
-      "MCC and orgid here, tick that this is your verified business account, " +
-      "then enable Merchant Intent Mode. PAYNEX cannot verify the VPA with " +
-      "NPCI — your attestation is what is recorded."
+      "Merchant VPA looks like yourshop@paytm / yourshop@ybl. orgid and sign are OPTIONAL " +
+      "and must be copied exactly as your provider issued them — never invent them. A " +
+      "signed intent (mode=05) signature is computed by the bank/gateway per transaction; " +
+      "a sign copied from a static QR may not validate for a different amount/reference, " +
+      "so leave sign blank unless the provider confirms reuse. Unsigned merchant intent " +
+      "is mode=04; merchant QR is mode=01 (secure QR 02, secure intent 05)."
   },
   {
     step: 4,
-    title: "Test the intent with ₹1",
-    detail:
-      "Tap Test intent, pay ₹1 from a different UPI account/app, and check " +
-      "the money lands in your merchant account. Mark the test result here. " +
-      "Do not pay yourself from the same account — self-payments are blocked " +
-      "by UPI apps and prove nothing."
+    title: "Ask the provider the link-payment question",
+    detail: PROVIDER_LINK_PAYMENT_QUESTION
   },
   {
     step: 5,
+    title: "Run the Rs1 intent test matrix",
+    detail:
+      "Create the Rs1 test intent and try it in EACH installed UPI app (Google Pay, " +
+      "PhonePe, Paytm, slice, BHIM, FamApp...) paying from a DIFFERENT account — " +
+      "self-payment is blocked and proves nothing. Mark Success/Blocked/Failed per app. " +
+      "PAYNEX learns a recommended app order from your results (successes first, blocked " +
+      "apps last) for the checkout/Collect chooser."
+  },
+  {
+    step: 6,
     title: "Collect",
     detail:
-      "With Merchant Intent Mode ON, checkout and Collect use the merchant " +
-      "VPA with merchant intent parameters (pa/pn/mc/tr/tn/am/cu/mode/orgid), " +
-      "so Open UPI App becomes the primary route and QR is the fallback. " +
-      "Turn it OFF any time to return to personal QR-first collection. " +
-      "Your provider's own terms/fees, if any, are between you and the " +
-      "provider; PAYNEX charges no PSP fee."
+      "With Merchant Intent Mode ON, checkout and Collect use the merchant VPA: Open UPI " +
+      "App sends mode=04 intent (05 only with a provider sign), the QR carries mode=01 " +
+      "(02 secure). Turn OFF any time for personal QR-first. Even a merchant intent can " +
+      "be declined by the payer app/bank (limits/risk/self-pay); QR + copy UPI ID stay " +
+      "as fallback. Open-source code cannot bypass NPCI/PSP rules."
   }
 ];
 
@@ -258,8 +276,81 @@ export function merchantConfigStatus(settings) {
     configured: missing.length === 0,
     missing,
     orgid_present: Boolean(m.orgid),
+    sign_present: Boolean(m.sign),
     verified_attested: Boolean(m.verified_at),
     last_test_status: m.last_test_status || null,
     last_test_at: m.last_test_at || null
+  };
+}
+
+
+// -------------------------------------------------- Intent test matrix
+/** Known UPI apps in default chooser priority (learned order overrides). */
+export const INTENT_TEST_KNOWN_APPS = [
+  ["com.google.android.apps.nbu.paisa.user", "Google Pay"],
+  ["com.phonepe.app", "PhonePe"],
+  ["net.one97.paytm", "Paytm"],
+  ["indwin.c3.shareapp", "slice"],
+  ["in.org.npci.upiapp", "BHIM"],
+  ["com.sbi.lotusintouch", "YONO SBI"],
+  ["in.jfs.jiofinance", "JioFinance"],
+  ["com.whatsapp", "WhatsApp"],
+  ["com.dreamplug.androidapp", "CRED"],
+  ["com.fampay.in", "FamApp"]
+];
+
+/**
+ * Summarise owner-reported per-app intent tests into a matrix +
+ * learned recommended order. Pure. Rows: {app_package, app_label,
+ * status: success|blocked|failed, created_at}. Score = 3*success
+ * - 2*blocked - failed; ties: most recent success, then known-app
+ * priority, then label. Apps never tested keep known priority after
+ * tested apps with a positive score and before blocked-only apps.
+ * Owner-reported only — PAYNEX cannot see whether a test payment
+ * actually succeeded.
+ */
+export function summarizeIntentTests(rows = []) {
+  const byPackage = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const pkg = String(row?.app_package || "").trim();
+    const status = String(row?.status || "").toLowerCase();
+    if (!pkg || !["success", "blocked", "failed"].includes(status)) continue;
+    const entry = byPackage.get(pkg) || {
+      app_package: pkg,
+      app_label: String(row?.app_label || "").trim() ||
+        INTENT_TEST_KNOWN_APPS.find(([p]) => p === pkg)?.[1] || pkg,
+      success: 0, blocked: 0, failed: 0, total: 0,
+      last_status: null, last_test_at: null, last_success_at: null
+    };
+    entry[status] += 1;
+    entry.total += 1;
+    const at = row?.created_at || null;
+    if (!entry.last_test_at || String(at) >= String(entry.last_test_at)) {
+      entry.last_status = status;
+      entry.last_test_at = at;
+      if (String(row?.app_label || "").trim()) entry.app_label = String(row.app_label).trim();
+    }
+    if (status === "success" &&
+        (!entry.last_success_at || String(at) >= String(entry.last_success_at))) {
+      entry.last_success_at = at;
+    }
+    byPackage.set(pkg, entry);
+  }
+  const priority = new Map(INTENT_TEST_KNOWN_APPS.map(([pkg], i) => [pkg, i]));
+  const matrix = [...byPackage.values()].map((e) => ({
+    ...e, score: 3 * e.success - 2 * e.blocked - e.failed
+  })).sort((a, b) =>
+    b.score - a.score ||
+    String(b.last_success_at || "").localeCompare(String(a.last_success_at || "")) ||
+    (priority.get(a.app_package) ?? 999) - (priority.get(b.app_package) ?? 999) ||
+    a.app_label.localeCompare(b.app_label));
+  return {
+    matrix,
+    recommended_app_order: matrix.map((e) => e.app_package),
+    recommended_apps: matrix.map((e) => ({
+      app_package: e.app_package, app_label: e.app_label,
+      last_status: e.last_status, score: e.score
+    })),
+    note: "Owner-reported test results only; PAYNEX did not verify test payments."
   };
 }

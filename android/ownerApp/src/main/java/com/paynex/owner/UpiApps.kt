@@ -127,13 +127,29 @@ object UpiApps {
      * Pure/testable.
      */
     fun sortApps(apps: List<DiscoveredUpiApp>): List<DiscoveredUpiApp> =
-        apps.sortedWith(
-            compareBy<DiscoveredUpiApp> { if (it.isWallet) 1 else 0 }
+        sortApps(apps, emptyList())
+
+    /**
+     * Smart routing: learned test-matrix order first (apps that accepted
+     * the personal intent first, blocked apps last), then bank-before-
+     * wallet known priority for untested apps. Pure/testable.
+     */
+    fun sortApps(
+        apps: List<DiscoveredUpiApp>, learnedOrder: List<String>
+    ): List<DiscoveredUpiApp> {
+        val learned = learnedOrder.mapIndexed { i, pkg -> pkg to i }.toMap()
+        return apps.sortedWith(
+            compareBy<DiscoveredUpiApp> { learned[it.packageName] ?: Int.MAX_VALUE }
+                .thenBy { if (it.isWallet) 1 else 0 }
                 .thenBy { priority[it.packageName] ?: Int.MAX_VALUE }
                 .thenBy { it.label.lowercase() }
         )
+    }
 
-    fun discover(context: Context, intentUri: String): List<DiscoveredUpiApp> {
+    fun discover(
+        context: Context, intentUri: String,
+        learnedOrder: List<String> = emptyList()
+    ): List<DiscoveredUpiApp> {
         val pm = context.packageManager
         val ownPackage = context.packageName
         val byPackage = LinkedHashMap<String, DiscoveredUpiApp>()
@@ -172,7 +188,7 @@ object UpiApps {
             )
         }
 
-        return sortApps(byPackage.values.toList())
+        return sortApps(byPackage.values.toList(), learnedOrder)
     }
 
     private fun knownLabel(pkg: String): String? =

@@ -183,7 +183,13 @@ export function checkoutSuccessHtml() {
  * delegation (data-px-save-qr / data-px-share-qr / data-px-copy),
  * so this works in server-rendered and client-injected markup.
  */
-export function checkoutPrimaryHtml({ upiId, payeeName, amountText, merchantIntent = false, openIntent = null }) {
+export function checkoutPrimaryHtml({ upiId, payeeName, amountText, merchantIntent = false, openIntent = null, recommendedApps = [] }) {
+  // Smart routing learned from the owner's per-app Rs1 test matrix:
+  // apps that accepted the intent first, blocked apps named last.
+  // Guidance only — a web page cannot force a specific UPI app.
+  const routingNote = Array.isArray(recommendedApps) && recommendedApps.length
+    ? `<p class="px-note">Owner-tested app order for the payment request: ${recommendedApps.map((a) => escHtml(a.app_label || a.app_package) + (a.last_status === "blocked" ? " (blocked in test — use QR)" : a.last_status === "success" ? " (tested OK)" : "")).join(" \u2192 ")}. QR scan works in every UPI app.</p>`
+    : "";
   if (merchantIntent) {
     // Merchant Intent Mode: app-to-app is the supported route for a
     // verified merchant VPA, so Open UPI App is primary; QR/copy are
@@ -201,7 +207,7 @@ export function checkoutPrimaryHtml({ upiId, payeeName, amountText, merchantInte
       <button class="btn secondary" type="button" data-px-copy="${escHtml(upiId)}" data-px-copy-label="UPI ID">Copy UPI ID</button>
       <button class="btn secondary" type="button" data-px-copy="${escHtml(amountText)}" data-px-copy-label="Amount">Copy amount \u20B9${escHtml(amountText)}</button>
     </div>
-    <p class="px-note">${escHtml(MERCHANT_INTENT_NOTICE)}</p>
+    ${routingNote}<p class="px-note">${escHtml(MERCHANT_INTENT_NOTICE)}</p>
   </div>`;
   }
   return `<div class="px-primary">
@@ -216,7 +222,7 @@ export function checkoutPrimaryHtml({ upiId, payeeName, amountText, merchantInte
       <button class="btn secondary" type="button" data-px-copy="${escHtml(upiId)}" data-px-copy-label="UPI ID">Copy UPI ID</button>
       <button class="btn secondary" type="button" data-px-copy="${escHtml(amountText)}" data-px-copy-label="Amount">Copy amount \u20B9${escHtml(amountText)}</button>
     </div>
-    <p class="px-note">${escHtml(checkoutMobileGuidance({ upiId, payeeName, amountText }))}</p>
+    ${routingNote}<p class="px-note">${escHtml(checkoutMobileGuidance({ upiId, payeeName, amountText }))}</p>
   </div>`;
 }
 

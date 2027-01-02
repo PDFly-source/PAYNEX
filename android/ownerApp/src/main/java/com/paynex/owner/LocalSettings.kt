@@ -131,6 +131,10 @@ data class OwnerSettings(
     val merchantName: String = "",
     val merchantMcc: String = "",
     val merchantOrgid: String = "",
+    // Provider-issued only, owner-entered; never generated.
+    val merchantSign: String = "",
+    // Owner-reported per-app intent tests (JSON array), personal-first.
+    val intentTestMatrixJson: String = "[]",
     val merchantProvider: String = "",
     val merchantVerifiedAttested: Boolean = false,
     val merchantLastTestStatus: String = ""
@@ -192,6 +196,8 @@ data class OwnerSettings(
         put("merchant_intent_enabled", merchantIntentEnabled)
         put("merchant_vpa", merchantVpa); put("merchant_name", merchantName)
         put("merchant_mcc", merchantMcc); put("merchant_orgid", merchantOrgid)
+        put("merchant_sign", merchantSign)
+        put("intent_test_matrix", intentTestMatrixJson)
         put("merchant_provider", merchantProvider)
         put("merchant_verified_attested", merchantVerifiedAttested)
         put("merchant_last_test_status", merchantLastTestStatus)
@@ -330,6 +336,10 @@ data class OwnerSettings(
                 merchantName = OwnerCore.cleanNullableString(o.optString("merchant_name", "")),
                 merchantMcc = OwnerCore.cleanNullableString(o.optString("merchant_mcc", "")),
                 merchantOrgid = OwnerCore.cleanNullableString(o.optString("merchant_orgid", "")),
+                merchantSign = OwnerCore.cleanNullableString(o.optString("merchant_sign", "")),
+                intentTestMatrixJson =
+                    OwnerCore.cleanNullableString(o.optString("intent_test_matrix", "[]"))
+                        .ifBlank { "[]" },
                 merchantProvider = OwnerCore.cleanNullableString(o.optString("merchant_provider", "")),
                 merchantVerifiedAttested = o.optBoolean("merchant_verified_attested", false),
                 merchantLastTestStatus =

@@ -41,6 +41,7 @@ export const DEFAULT_TRUSTED_PACKAGES = [
   "com.google.android.apps.nbu.paisa.user",
   "com.phonepe.app",
   "net.one97.paytm",
+  "indwin.c3.shareapp",
   "in.org.npci.upiapp"
 ];
 /** Android client alias routes served by this handler (see MASTER-API.md). */

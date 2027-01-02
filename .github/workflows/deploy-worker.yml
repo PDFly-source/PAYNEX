@@ -304,12 +304,12 @@ jobs:
           out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='owner_intent_tests') + (SELECT COUNT(*) FROM pragma_table_info('owner_settings') WHERE name='merchant_sign') AS present;" --json)"
           echo "$out"
           if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2\b'; then echo "0048 already applied (owner_intent_tests + owner_settings.merchant_sign present 2/2), skipping"; else echo "Applying migration 0048 to staging D1 (paynex-v2-staging)..."; npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0048_merchant_sign_intent_tests.sql --env staging; fi
-- name: Apply verification priority/fraud indexes 0049 idempotent
-        working-directory: worker
-        shell: bash
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0049_verification_priority_fraud.sql --env staging
+    - name: Apply verification priority/fraud indexes 0049 idempotent
+            working-directory: worker
+            shell: bash
+            env:
+            CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+            run: npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0049_verification_priority_fraud.sql --env staging
       - name: Verify master schema
         working-directory: worker
         shell: bash

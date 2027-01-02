@@ -176,22 +176,36 @@ object ShareExport {
     fun receiptBitmap(order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Bitmap {
         val lines = receiptLines(order, settings, payeeName, upiId)
         val w = 900
+        val margin = 60f
+        val maxTextWidth = w - margin * 2
         val lineH = 56
-        val h = 180 + lines.size * lineH + 80
+        // Wrap by measured width (never truncate): long references,
+        // UPI IDs and the auto-confirmed label used to run off the
+        // right edge of the receipt image.
+        data class Row(val text: String, val isTitle: Boolean, val isAmount: Boolean)
+        val rows = lines.flatMapIndexed { index, line ->
+            val isTitle = index == 0
+            val isAmount = line.startsWith("Amount:")
+            val p = paint(AndroidColor.WHITE, if (isTitle) 48f else 36f, isTitle || isAmount)
+            OwnerCore.wrapTextByWidth(line, maxTextWidth) { p.measureText(it) }
+                .map { Row(it, isTitle, isAmount) }
+        }
+        val h = 180 + rows.size * lineH + 80
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(AndroidColor.rgb(4, 16, 30))
         canvas.drawRect(0f, 0f, w.toFloat(), 12f, paint(AndroidColor.rgb(0, 207, 255), 1f))
         var y = 110f
-        lines.forEachIndexed { index, line ->
-            val isTitle = index == 0
-            val isAmount = line.startsWith("Amount:")
+        rows.forEach { row ->
             val color = when {
-                isTitle -> AndroidColor.WHITE
-                isAmount -> AndroidColor.rgb(166, 226, 46)
+                row.isTitle -> AndroidColor.WHITE
+                row.isAmount -> AndroidColor.rgb(166, 226, 46)
                 else -> AndroidColor.rgb(220, 235, 245)
             }
-            canvas.drawText(line.take(52), 60f, y, paint(color, if (isTitle) 48f else 36f, isTitle || isAmount))
+            canvas.drawText(
+                row.text, margin, y,
+                paint(color, if (row.isTitle) 48f else 36f, row.isTitle || row.isAmount)
+            )
             y += lineH
         }
         return bmp
@@ -211,7 +225,13 @@ object ShareExport {
         val pageWidth = 595; val pageHeight = 842 // A4 @72dpi
         var pageNumber = 1
         var index = 0
-        while (index < lines.size || pageNumber == 1) {
+        // Pre-wrap every line by measured width so paging never
+        // truncates or duplicates text at a page break.
+        val bodyPaint = paint(AndroidColor.rgb(30, 45, 60), 12f)
+        val wrappedLines = lines.flatMap { line ->
+            OwnerCore.wrapTextByWidth(line, pageWidth - 80f) { bodyPaint.measureText(it) }
+        }
+        while (index < wrappedLines.size || pageNumber == 1) {
             val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
             val canvas = page.canvas
             canvas.drawColor(AndroidColor.WHITE)
@@ -219,13 +239,13 @@ object ShareExport {
             if (pageNumber == 1) {
                 canvas.drawText(title.take(48), 40f, y, paint(AndroidColor.rgb(4, 16, 30), 22f, true)); y += 36f
             }
-            while (index < lines.size && y < pageHeight - 48f) {
-                canvas.drawText(lines[index].take(92), 40f, y, paint(AndroidColor.rgb(30, 45, 60), 12f))
+            while (index < wrappedLines.size && y < pageHeight - 48f) {
+                canvas.drawText(wrappedLines[index], 40f, y, bodyPaint)
                 y += 20f; index++
             }
             doc.finishPage(page)
             pageNumber++
-            if (index >= lines.size) break
+            if (index >= wrappedLines.size) break
         }
         val file = cacheFile(context, fileName)
         FileOutputStream(file).use { doc.writeTo(it) }

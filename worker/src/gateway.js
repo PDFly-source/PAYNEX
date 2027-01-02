@@ -36,7 +36,8 @@
  * index.js encryptSecret, reimplemented here to avoid importing index.js).
  */
 import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
-import { buildUpiIntent, simplifyUpiIntent } from "./providers/upi-intent.js";
+import { buildUpiIntent, simplifyUpiIntent, upiOpenVariantsFromIntent } from "./providers/upi-intent.js";
+import { CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_FALLBACK_GUIDANCE, checkoutSuccessHtml, checkoutFallbackHtml } from "./checkout-ui.js";
 import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched } from "./owner-master.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
@@ -1277,10 +1278,7 @@ async function getCheckoutOrder(env, token) {
   return order;
 }
 
-const CHECKOUT_GUIDANCE =
-  "If your UPI app blocks this payment request (risk policy), scan the QR code " +
-  "using another phone or UPI app, or copy the UPI ID and the exact amount " +
-  "and pay manually. Do not change the amount.";
+const CHECKOUT_GUIDANCE = CHECKOUT_FALLBACK_GUIDANCE;
 
 function checkoutPageShell(title, bodyHtml, scriptHtml = "") {
   return `<!doctype html>
@@ -1331,6 +1329,7 @@ function checkoutPageShell(title, bodyHtml, scriptHtml = "") {
   .status.ok{background:rgba(166,226,46,.12);border-color:rgba(166,226,46,.45);color:#D8F7A8}
   .status.err{background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.45);color:#FFC4C4}
   .foot{margin-top:16px;font-size:12px;color:#8FA9BE;line-height:1.55;text-align:center}
+${CHECKOUT_SUCCESS_CSS}
 </style>
 </head>
 <body>
@@ -1351,6 +1350,7 @@ async function renderCheckoutPage(env, token, order) {
   let qrHtml = "";
   let intent = null;
   let openIntent = null;
+  let openVariants = null;
   if (payable && isTest) {
     const qrSvg = await generateQrSvgSafe("PAYNEX TEST - NO REAL PAYMENT\nReference: " + order.reference);
     qrHtml = `<div class="qr-wrap">${qrSvg || `<div class="qr-fallback">PAYNEX TEST - NO REAL PAYMENT<br>Reference: ${esc(order.reference)}</div>`}</div>`;
@@ -1367,9 +1367,11 @@ async function renderCheckoutPage(env, token, order) {
       intent = null;
     }
     const qrSvg = intent ? await generateQrSvgSafe(intent) : null;
-    // QR keeps the full intent; Open UPI App gets pa/pn/am/cu only
-    // (Paytm UPI Risk Policy rejects tr/tn app-to-app intents).
+    // QR keeps the full intent; Open UPI App gets the universal
+    // pa/pn/am/cu variant only (Paytm/FamX risk rules reject tr/tn
+    // app-to-app intents). Simpler variants live in the fallback panel.
     openIntent = intent ? simplifyUpiIntent(intent) : null;
+    openVariants = intent ? upiOpenVariantsFromIntent(intent) : null;
     qrHtml = `<div class="qr-wrap">${qrSvg || `<div class="qr-fallback">QR unavailable right now.<br>Use the Open UPI App button, or copy the UPI ID and exact amount below.</div>`}</div>`;
   }
 
@@ -1410,8 +1412,9 @@ async function renderCheckoutPage(env, token, order) {
       <button class="btn secondary" id="copyUpiBtn" type="button">Copy UPI ID</button>
       <button class="btn secondary" id="copyAmountBtn" type="button">Copy amount ₹${esc(amount)}</button>
     </div>
-    ${openIntent ? `<a class="btn" href="${esc(openIntent)}">Open UPI App</a>` : ""}
+    ${openIntent ? `<a class="btn" id="openUpiBtn" href="${esc(openIntent)}">Open UPI App</a>` : ""}
     <div class="guidance">${esc(CHECKOUT_GUIDANCE)}</div>
+    ${checkoutFallbackHtml({ upiId: order.upi_id, amountText: amount, variants: openVariants })}
     <input class="input" id="utrInput" placeholder="Enter UTR / reference no. after paying" maxlength="30" autocomplete="off">
     <button class="btn secondary" id="utrBtn" type="button">Submit UTR Claim</button>` : ""}
     ${payable && isTest ? `
@@ -1422,9 +1425,11 @@ async function renderCheckoutPage(env, token, order) {
     ${order.cancel_url && payable ? `<a class="btn secondary" href="/api/v1/gateway/checkout/${esc(token)}/return?to=cancel">Cancel and return</a>` : ""}
     <div class="foot">${isTest
       ? "Test orders never reach the owner's ledger or webhooks."
-      : "Money goes directly to the owner's personal UPI. PAYNEX never holds funds and cannot bank-verify this payment; it auto-confirms on a notification match or by the owner."}</div>`;
+      : "Money goes directly to the owner's personal UPI. PAYNEX never holds funds and cannot bank-verify this payment; it auto-confirms on a notification match or by the owner."}</div>
+    ${isTest ? "" : checkoutSuccessHtml()}`;
 
   const script = `<script>
+${CHECKOUT_SUCCESS_JS}
 const token = ${JSON.stringify(token)};
 const upiId = ${JSON.stringify(isTest ? "" : order.upi_id || "")};
 const amount = ${JSON.stringify(amount)};
@@ -1452,6 +1457,30 @@ async function copyText(value, btn, label) {
     setTimeout(() => { btn.textContent = old; }, 1600);
   }
 }
+function successLabel(autoConfirmed) {
+  return autoConfirmed
+    ? "Auto-confirmed \u2022 Notification matched"
+    : "Confirmed by owner";
+}
+function armReturnFallback() {
+  // Payer tapped Open UPI: if they come back and the order is still
+  // unpaid, poll at once and show QR/copy/variant fallbacks instantly.
+  window.armPaynexUpiReturn(async () => {
+    await pollStatus(true);
+    if (!["confirmed","cancelled","rejected","expired"].includes(currentStatus)) {
+      window.showPaynexFallback();
+      setStatus("Still waiting for payment. If your UPI app declined, use the QR scan, a simpler request, or copy the UPI ID and exact amount above — your app/bank security rule cannot be overridden by PAYNEX.");
+    }
+  });
+}
+const openUpiBtn = document.getElementById("openUpiBtn");
+if (openUpiBtn) openUpiBtn.addEventListener("click", armReturnFallback);
+window.wirePaynexFallback(armReturnFallback);
+if (currentStatus === "confirmed") {
+  // Already confirmed when the page opened: celebrate once (visual
+  // always; chime plays if allowed, else on the payer's next tap).
+  setTimeout(() => window.showPaynexSuccess("\u20B9" + amount, successLabel(${/auto-confirmed/i.test(order.confirmation_label || "")})), 350);
+}
 const copyUpiBtn = document.getElementById("copyUpiBtn");
 if (copyUpiBtn) copyUpiBtn.onclick = () => copyText(upiId, copyUpiBtn, "UPI ID");
 const copyAmountBtn = document.getElementById("copyAmountBtn");
@@ -1473,7 +1502,7 @@ if (utrBtn) utrBtn.onclick = async () => {
   }
   utrBtn.disabled = false;
 };
-async function pollStatus() {
+async function pollStatus(immediate) {
   if (["confirmed","cancelled","rejected","expired"].includes(currentStatus)) return;
   try {
     const res = await fetch("/api/v1/gateway/checkout/" + encodeURIComponent(token) + "/status");
@@ -1485,11 +1514,12 @@ async function pollStatus() {
           ? "Auto-confirmed \u2022 Notification matched. Thank you!"
           : "Payment confirmed by the owner. Thank you!";
         setStatus(confirmedMsg, "ok");
+        window.showPaynexSuccess("\u20B9" + amount, successLabel(data.auto_confirmed));
         const returnBtn = document.getElementById("returnBtn");
         if (returnBtn) {
           returnBtn.style.display = "flex";
           setStatus(confirmedMsg + " Returning you in a few seconds\u2026", "ok");
-          setTimeout(() => { window.location.href = returnBtn.href; }, 4000);
+          setTimeout(() => { window.location.href = returnBtn.href; }, 6500);
         }
         return;
       }

@@ -72,6 +72,64 @@ class OwnerCoreTest {
     }
 
     @Test
+    fun `open upi variants ladder never carries tr tn`() {
+        val variants = OwnerCore.buildUpiOpenVariants("kr69@ptyes", "prasanta kr das", 100L)
+        assertEquals(listOf("universal", "no_name", "minimal"), variants.map { it.id })
+        assertEquals(
+            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            variants[0].intent
+        )
+        assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR", variants[1].intent)
+        assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00", variants[2].intent)
+        variants.forEach {
+            assertFalse(it.intent.contains("tr="))
+            assertFalse(it.intent.contains("tn="))
+            assertFalse(it.intent.contains("+"))
+        }
+        val full = OwnerCore.buildUpiIntent(
+            "kr69@ptyes", "prasanta kr das", 500L, "PNX209E759056E04B27A7"
+        )
+        val derived = OwnerCore.upiOpenVariantsFromIntent(full)
+        assertEquals(
+            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR",
+            derived[0].intent
+        )
+        assertEquals("upi://pay?pa=kr69%40ptyes&am=5.00", derived[2].intent)
+    }
+
+    @Test
+    fun `status pill label never truncates into a wrong claim`() {
+        assertEquals("Auto-confirmed", OwnerCore.statusPillLabel("confirmed", true))
+        assertEquals("Confirmed by owner", OwnerCore.statusPillLabel("confirmed", false))
+        assertEquals(
+            "Auto-confirmed \u2022 Notification matched",
+            OwnerCore.statusFullLabel("confirmed", true)
+        )
+        assertEquals("Pending", OwnerCore.statusPillLabel("pending", false))
+    }
+
+    @Test
+    fun `receipt text wraps by measured width instead of cutting off`() {
+        val measure = { text: String -> text.length * 10f }
+        val wrapped = OwnerCore.wrapTextByWidth(
+            "Status: Auto-confirmed Notification matched", 120f, measure
+        )
+        assertTrue(wrapped.size > 1)
+        wrapped.forEach { assertTrue(measure(it) <= 120f) }
+        assertEquals(
+            "Status: Auto-confirmed Notification matched",
+            wrapped.joinToString(" ")
+        )
+        // Long unbroken token (reference) hard-splits, never overflows.
+        val ref = OwnerCore.wrapTextByWidth("Reference: PNX209E759056E04B27A7", 100f, measure)
+        ref.forEach { assertTrue(measure(it) <= 100f) }
+        assertEquals(
+            "Reference:PNX209E759056E04B27A7",
+            ref.joinToString("").replace(" ", "")
+        )
+    }
+
+    @Test
     fun `json null never surfaces as literal null text`() {
         assertEquals("", OwnerCore.cleanNullableString(null))
         assertEquals("", OwnerCore.cleanNullableString("null"))

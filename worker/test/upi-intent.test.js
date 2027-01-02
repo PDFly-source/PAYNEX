@@ -52,3 +52,51 @@ test("open-UPI-app intent is pa/pn/am/cu only, QR intent keeps tr/tn", () => {
   assert.equal(simplifyUpiIntent("https://example.test/pay"), null);
   assert.equal(simplifyUpiIntent("upi://pay?pa=kr69@ptyes"), null);
 });
+
+import {
+  buildUpiOpenVariant, buildUpiOpenVariants, upiOpenVariantsFromIntent
+} from "../src/providers/upi-intent.js";
+
+test("open variants ladder: universal/no_name/minimal, never tr/tn, %20 names", () => {
+  const variants = buildUpiOpenVariants({
+    upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100
+  });
+  assert.deepEqual(variants.map((v) => v.id), ["universal", "no_name", "minimal"]);
+  assert.equal(variants[0].intent,
+    "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
+  assert.equal(variants[1].intent, "upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR");
+  assert.equal(variants[2].intent, "upi://pay?pa=kr69%40ptyes&am=1.00");
+  for (const v of variants) {
+    assert.doesNotMatch(v.intent, /[?&](tr|tn)=/);
+    assert.doesNotMatch(v.intent, /\+/); // space is %20, never literal +
+    const url = new URL(v.intent);
+    assert.equal(url.searchParams.get("pa"), "kr69@ptyes");
+    assert.equal(url.searchParams.get("am"), "1.00");
+  }
+  // Amount always 2-decimal, including paise-offset amounts.
+  assert.match(buildUpiOpenVariant({
+    upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 109, variant: "minimal"
+  }), /am=1\.09$/);
+  assert.throws(() => buildUpiOpenVariant({
+    upiId: "kr69@ptyes", payeeName: "x", amountMinor: 100, variant: "full"
+  }), /Unknown UPI open variant/);
+});
+
+test("variants derived from a full QR intent strip tr/tn and normalise encoding", () => {
+  const full = buildUpiIntent({
+    upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 500,
+    transactionId: "PNX209E759056E04B27A7"
+  });
+  const variants = upiOpenVariantsFromIntent(full);
+  assert.equal(variants[0].intent,
+    "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR");
+  assert.equal(simplifyUpiIntent(full, "no_name"),
+    "upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR");
+  assert.equal(simplifyUpiIntent(full, "minimal"),
+    "upi://pay?pa=kr69%40ptyes&am=5.00");
+  assert.equal(simplifyUpiIntent(full, "bogus"), null);
+  assert.equal(upiOpenVariantsFromIntent("https://example.test"), null);
+  // QR intent itself keeps tr/tn and %20 (device-proven scan path).
+  assert.match(full, /pn=prasanta%20kr%20das/);
+  assert.match(full, /tr=PNX209E759056E04B27A7/);
+});

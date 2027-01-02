@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -528,14 +529,16 @@ fun PaynexGlassHeader(
 fun StatusPill(status: String, autoConfirmed: Boolean = false) {
     val c = LocalPaynexColors.current
     val key = status.lowercase()
-    val (label, tint) = when (key) {
-        "confirmed" -> (if (autoConfirmed) "Auto-confirmed • Notification matched" else "Confirmed by owner") to c.confirmed
-        "observed_paid" -> "Observed paid" to c.observed
-        "pending" -> "Pending" to c.pending
-        "rejected" -> "Rejected" to c.error
-        "expired" -> "Expired" to c.textMuted
-        "cancelled" -> "Cancelled" to c.textMuted
-        else -> status to c.textSecondary
+    // Short pill label (full honest label is in banner/detail + a11y
+    // semantics below) so it can never truncate into a wrong claim.
+    val label = com.paynex.owner.OwnerCore.statusPillLabel(status, autoConfirmed)
+    val tint = when (key) {
+        "confirmed" -> c.confirmed
+        "observed_paid" -> c.observed
+        "pending" -> c.pending
+        "rejected" -> c.error
+        "expired", "cancelled" -> c.textMuted
+        else -> c.textSecondary
     }
     val pulsing = key == "pending" || key == "observed_paid"
     val dotAlpha: Float
@@ -560,9 +563,11 @@ fun StatusPill(status: String, autoConfirmed: Boolean = false) {
 
     Row(
         modifier = Modifier
-            // Cap the pill so a long label ("Auto-confirmed \u2022 Notification
-            // matched") ellipsises instead of crushing sibling columns.
-            .widthIn(max = 190.dp)
+            .semantics {
+                contentDescription =
+                    com.paynex.owner.OwnerCore.statusFullLabel(status, autoConfirmed)
+            }
+            .widthIn(max = 210.dp)
             .clip(PaynexTokens.RadiusPill)
             .background(
                 Brush.horizontalGradient(

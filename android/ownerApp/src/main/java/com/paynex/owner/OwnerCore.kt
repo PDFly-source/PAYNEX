@@ -89,30 +89,139 @@ object OwnerCore {
     }
 
     /**
-     * "Open UPI App" intent: pa/pn/am/cu ONLY, no tr/tn. Device
-     * evidence: Paytm rejected the full intent under UPI Risk Policy
-     * while the QR (full intent) paid fine. QR payloads keep
-     * [buildUpiIntent]; only the app-open button uses this.
+     * "Open UPI App" intents: NO tr/tn, ever. Device evidence
+     * (2027-01-02): Paytm rejected the full intent under UPI Risk
+     * Policy and FamX declined the simple intent ("security: sending
+     * money from FamX account not permitted") while QR scan paid and
+     * auto-confirmed. Those are the payer app/bank's own security,
+     * wallet-account and self-payment rules — PAYNEX cannot override
+     * them and no variant is guaranteed. The chooser offers the
+     * cleanest universal intent first, then simpler variants some
+     * risk engines accept, then QR/copy fallbacks.
+     *  - universal: pa/pn/am/cu, am 2-decimal, pa %40-encoded, pn %20.
+     *  - no_name:   pa/am/cu (app resolves registered name from VPA;
+     *               a pn differing from the bank name can trip risk).
+     *  - minimal:   pa/am only.
      */
-    fun buildSimpleUpiIntent(upiId: String, payeeName: String, amountMinor: Long): String {
+    data class UpiOpenVariant(val id: String, val label: String, val hint: String, val intent: String)
+
+    fun buildUpiOpenVariant(upiId: String, payeeName: String, amountMinor: Long, variant: String): String {
         require(isValidUpiId(upiId)) { "Invalid UPI ID" }
         require(amountMinor > 0) { "Amount must be positive" }
+        require(variant in setOf("universal", "no_name", "minimal")) { "Unknown UPI open variant" }
         val enc = { value: String -> URLEncoder.encode(value, "UTF-8").replace("+", "%20") }
         val am = String.format(Locale.US, "%.2f", amountMinor / 100.0)
-        return "upi://pay?pa=" + enc(upiId.trim()) +
-            "&pn=" + enc(payeeName.trim()) +
-            "&am=" + am + "&cu=INR"
+        val sb = StringBuilder("upi://pay?pa=").append(enc(upiId.trim()))
+        if (variant == "universal") sb.append("&pn=").append(enc(payeeName.trim()))
+        sb.append("&am=").append(am)
+        if (variant != "minimal") sb.append("&cu=INR")
+        return sb.toString()
     }
 
-    /** Strip a full QR intent down to pa/pn/am/cu for Open UPI App. */
-    fun simplifyUpiIntent(intent: String): String {
+    fun buildUpiOpenVariants(upiId: String, payeeName: String, amountMinor: Long): List<UpiOpenVariant> =
+        listOf(
+            UpiOpenVariant("universal", "Recommended", "Standard request with payee name",
+                buildUpiOpenVariant(upiId, payeeName, amountMinor, "universal")),
+            UpiOpenVariant("no_name", "Without payee name", "App shows the name registered to the UPI ID",
+                buildUpiOpenVariant(upiId, payeeName, amountMinor, "no_name")),
+            UpiOpenVariant("minimal", "Simplest request", "Only UPI ID and exact amount",
+                buildUpiOpenVariant(upiId, payeeName, amountMinor, "minimal"))
+        )
+
+    /** Universal Open-UPI-App intent: pa/pn/am/cu only, no tr/tn. */
+    fun buildSimpleUpiIntent(upiId: String, payeeName: String, amountMinor: Long): String =
+        buildUpiOpenVariant(upiId, payeeName, amountMinor, "universal")
+
+    /**
+     * Strip a full QR intent down to an Open-UPI-App variant, rebuilding
+     * it in canonical order/encoding (pa %40, pn %20, am 2-decimal).
+     * Unusable input is returned unchanged.
+     */
+    fun simplifyUpiIntent(intent: String, variant: String = "universal"): String {
         val query = intent.substringAfter('?', "")
         if (!intent.startsWith("upi://pay?") || query.isBlank()) return intent
-        val kept = query.split('&').filter { part ->
-            part.substringBefore('=') in setOf("pa", "pn", "am", "cu")
+        val params = query.split('&').mapNotNull { part ->
+            val k = part.substringBefore('=', "")
+            val v = part.substringAfter('=', "")
+            if (k.isBlank() || v.isBlank()) null else k to v
+        }.toMap()
+        val pa = params["pa"]?.replace("%40", "@", ignoreCase = true) ?: return intent
+        val amMinor = params["am"]?.let { parseAmountToMinor(it) } ?: return intent
+        val pn = params["pn"]?.replace("%20", " ")?.replace("+", " ") ?: ""
+        if (!isValidUpiId(pa)) return intent
+        if (variant == "universal" && pn.isBlank()) return intent
+        return runCatching { buildUpiOpenVariant(pa, pn, amMinor, variant) }.getOrElse { intent }
+    }
+
+    fun upiOpenVariantsFromIntent(intent: String): List<UpiOpenVariant> =
+        listOf("universal", "no_name", "minimal").map { id ->
+            val (label, hint) = when (id) {
+                "universal" -> "Recommended" to "Standard request with payee name"
+                "no_name" -> "Without payee name" to "App shows the name registered to the UPI ID"
+                else -> "Simplest request" to "Only UPI ID and exact amount"
+            }
+            UpiOpenVariant(id, label, hint, simplifyUpiIntent(intent, id))
         }
-        val normalized = kept.map { if (it.startsWith("pa=")) it.replace("@", "%40") else it }
-        return if (normalized.isEmpty()) intent else "upi://pay?" + normalized.joinToString("&")
+
+    /**
+     * Short status-pill label. The full honest label
+     * ("Auto-confirmed • Notification matched") lives in the banner /
+     * order detail; the pill must never truncate into a wrong claim
+     * (device bug: Collect pill read "Confirmed by own…" on an
+     * auto-confirmed order).
+     */
+    fun statusPillLabel(status: String, autoConfirmed: Boolean): String = when (status.lowercase()) {
+        "confirmed" -> if (autoConfirmed) "Auto-confirmed" else "Confirmed by owner"
+        "observed_paid" -> "Observed paid"
+        "pending" -> "Pending"
+        "rejected" -> "Rejected"
+        "expired" -> "Expired"
+        "cancelled" -> "Cancelled"
+        else -> status
+    }
+
+    fun statusFullLabel(status: String, autoConfirmed: Boolean): String = when {
+        status.lowercase() == "confirmed" && autoConfirmed ->
+            "Auto-confirmed \u2022 Notification matched"
+        status.lowercase() == "confirmed" -> "Confirmed by owner"
+        else -> statusPillLabel(status, autoConfirmed)
+    }
+
+    /**
+     * Word-wrap [text] so every line measures <= [maxWidth] with
+     * [measure]. Long unbroken tokens (references, UPI IDs) are
+     * hard-split instead of running off the right edge — the receipt
+     * image bug where text was cut off. Pure: JVM-testable.
+     */
+    fun wrapTextByWidth(text: String, maxWidth: Float, measure: (String) -> Float): List<String> {
+        if (text.isEmpty()) return listOf("")
+        if (maxWidth <= 0f) return listOf(text)
+        val lines = mutableListOf<String>()
+        var current = ""
+        fun hardSplit(word: String): String {
+            var rest = word
+            while (measure(rest) > maxWidth && rest.length > 1) {
+                var cut = rest.length - 1
+                while (cut > 1 && measure(rest.substring(0, cut)) > maxWidth) cut--
+                lines.add(rest.substring(0, cut))
+                rest = rest.substring(cut)
+            }
+            return rest
+        }
+        for (word in text.split(" ")) {
+            if (word.isEmpty()) continue
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            when {
+                measure(candidate) <= maxWidth -> current = candidate
+                current.isEmpty() -> current = hardSplit(word)
+                else -> {
+                    lines.add(current)
+                    current = if (measure(word) <= maxWidth) word else hardSplit(word)
+                }
+            }
+        }
+        if (current.isNotEmpty() || lines.isEmpty()) lines.add(current)
+        return lines
     }
 
     /**

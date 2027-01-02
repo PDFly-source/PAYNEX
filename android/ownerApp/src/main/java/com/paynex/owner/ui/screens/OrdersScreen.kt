@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.paynex.owner.OrderUi
@@ -189,22 +191,31 @@ private fun OrderCard(state: OwnerUiState, order: OrderUi, vm: OwnerViewModel) {
                 contentAlignment = Alignment.Center
             ) { Text("₹", color = c.accentCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            // weight(1f) + min width: the long auto-confirm pill on the
+            // right must never squeeze this column into a vertical
+            // one-word-per-line strip (device screenshot 2027-01-02:
+            // "PN/Pay/02/Jan/09:3/3/AM/IST"). Every line ellipsises.
+            Column(modifier = Modifier.weight(1f).widthIn(min = 150.dp).padding(end = 8.dp)) {
                 Text(order.reference.ifBlank { order.id }, style = MaterialTheme.typography.titleMedium,
-                    color = c.textPrimary, maxLines = 1)
+                    color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(order.note.ifBlank { order.customerName.ifBlank { "Personal UPI" } },
-                    style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, maxLines = 1)
+                    style = MaterialTheme.typography.bodyMedium, color = c.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val created = OwnerCore.formatIst(order.createdAt)
-                if (created.isNotBlank()) Text(created, fontSize = 11.sp, color = c.textMuted)
+                if (created.isNotBlank()) Text(created, fontSize = 11.sp, color = c.textMuted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (countdown.isNotBlank() && (order.status == "pending" || order.status == "observed_paid")) {
                     Text("Expires: $countdown", fontSize = 11.sp,
-                        color = if (countdown.startsWith("Expired")) c.error else c.pending)
+                        color = if (countdown.startsWith("Expired")) c.error else c.pending,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (order.offsetPaise > 0) {
-                    Text("Paise offset +${order.offsetPaise}p", fontSize = 11.sp, color = c.accentCyan)
+                    Text("Paise offset +${order.offsetPaise}p", fontSize = 11.sp, color = c.accentCyan,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Column(horizontalAlignment = Alignment.End,
+                modifier = Modifier.widthIn(max = 168.dp)) {
                 Text(OwnerCore.formatMinor(order.payableAmountMinor),
                     style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
                 Spacer(Modifier.height(4.dp))

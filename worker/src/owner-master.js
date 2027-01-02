@@ -78,8 +78,17 @@ function maskUtr(utr) {
 }
 function parseDbTime(value) {
   if (!value) return NaN;
-  const s = String(value);
-  return Date.parse(s.includes("T") ? s : s.replace(" ", "T") + "Z");
+  const s = String(value).trim();
+  // Stored formats in owner_orders are mixed: SQLite datetime('now')
+  // UTC-naive "YYYY-MM-DD HH:MM:SS" (stage-1 orders), ISO-Z (gateway /
+  // grace extension), and possibly offset ISO. A naive value is UTC —
+  // never local time — so append Z whenever no timezone designator is
+  // present, with or without the T separator. Date.parse on a T-naive
+  // string would otherwise read it as local time and shift expiry by
+  // the server offset, keeping expired orders eligible.
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s);
+  const iso = s.includes("T") ? s : s.replace(" ", "T");
+  return Date.parse(hasTz ? iso : iso + "Z");
 }
 function isSchemaMissing(err) {
   return /no such (table|column)/i.test(String(err?.message || err || ""));
@@ -414,9 +423,17 @@ async function fireConfirmedSideEffects(env, order) {
 export async function autoConfirmOrder(env, order, {
   source = "localproof_notification", label = AUTO_CONFIRM_LABEL,
   utrHash = null, utrMasked = null, confirmedBy = "auto:localproof_notification",
-  fromStatuses = ["pending"]
+  fromStatuses = ["pending"], eligibleAt = null
 } = {}) {
   const placeholders = fromStatuses.map(() => "?").join(",");
+  // Last-line guard, enforced in the UPDATE itself so no caller bug can
+  // confirm an expired order (device 2027-01-02: a 10:39 IST credit
+  // confirmed the expired 09:33 order instead of the live 10:38 one).
+  // Eligibility is judged at eligibleAt — the notification observed_at
+  // for ingest, so an offline-queued credit still confirms the order
+  // that was live when the money landed; now for link/auto-link paths.
+  const eligibleIso = Number.isFinite(parseDbTime(eligibleAt))
+    ? new Date(parseDbTime(eligibleAt)).toISOString() : new Date().toISOString();
   const update = env.DB.prepare(
     `UPDATE owner_orders
         SET status='confirmed', confirmed_at=datetime('now'), confirmed_by=?,
@@ -425,8 +442,9 @@ export async function autoConfirmOrder(env, order, {
             observed_at=COALESCE(observed_at, datetime('now')),
             updated_at=datetime('now')
       WHERE id=? AND merchant_id=? AND status IN (${placeholders})
-        AND COALESCE(mode,'live')='live' AND archived_at IS NULL`
-  ).bind(confirmedBy, source, label, utrHash, utrMasked, order.id, order.merchant_id, ...fromStatuses);
+        AND COALESCE(mode,'live')='live' AND archived_at IS NULL
+        AND datetime(expires_at) > datetime(?)`
+  ).bind(confirmedBy, source, label, utrHash, utrMasked, order.id, order.merchant_id, ...fromStatuses, eligibleIso);
   const isTest = (order.mode || "live") === "test";
   const statements = isTest ? [update] : [
     update,
@@ -455,15 +473,22 @@ export async function autoConfirmOrder(env, order, {
   const side = await fireConfirmedSideEffects(env, fresh || order);
   return { confirmed: true, order: fresh, label, bank_verified: false, ...side };
 }
-async function markObserved(env, order, { utrHash = null, utrMasked = null, observationId = null } = {}) {
+async function markObserved(env, order, { utrHash = null, utrMasked = null, observationId = null, observedAt = null, allowExpired = false } = {}) {
+  // Never resurrect an order that was already expired when the credit
+  // was observed: an expired pending order stays untouched so the
+  // credit can only land on a live order (or the unmatched inbox).
+  const observedIso = Number.isFinite(parseDbTime(observedAt))
+    ? new Date(parseDbTime(observedAt)).toISOString() : new Date().toISOString();
   const res = await env.DB.prepare(
     `UPDATE owner_orders
         SET status='observed_paid', observed_at=COALESCE(observed_at, datetime('now')),
             observation_id=COALESCE(?, observation_id),
             utr_hash=COALESCE(utr_hash, ?), utr_masked=COALESCE(utr_masked, ?),
             updated_at=datetime('now')
-      WHERE id=? AND merchant_id=? AND status='pending'`
-  ).bind(observationId, utrHash, utrMasked, order.id, order.merchant_id).run();
+      WHERE id=? AND merchant_id=? AND status='pending'
+        AND (? = 1 OR datetime(expires_at) > datetime(?))`
+  ).bind(observationId, utrHash, utrMasked, order.id, order.merchant_id,
+    allowExpired ? 1 : 0, observedIso).run();
   const changed = Number(res.meta?.changes || 0) === 1;
   if (changed) {
     const fresh = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(order.id).first();
@@ -608,7 +633,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       const hinted = await env.DB.prepare(
         "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1").bind(hintOrderId, merchantId).first().catch(() => null);
       if (hinted && hinted.status === "pending") {
-        await markObserved(env, hinted, {});
+        await markObserved(env, hinted, { observedAt });
         observedOrder = hinted.id;
       }
     }
@@ -681,16 +706,36 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     }
   }
 
+  // Candidates: ONLY pending, live, unarchived orders still unexpired AT
+  // observed_at (not at sync time, and never an expired order — device
+  // 2027-01-02 10:43 IST: the expired 09:33 \u20B91 order was confirmed by
+  // the 10:39 credit meant for the live 10:38 order). Ordering is by
+  // parsed instant, newest first: created_at text ordering is unsafe
+  // because the table mixes UTC-naive "YYYY-MM-DD HH:MM:SS" (stage-1)
+  // with ISO-Z (gateway/grace), and "…T…" sorts above "… …" as text
+  // whatever the actual time. datetime() normalises both in SQL, and
+  // the JS re-filter/re-sort below is the authoritative check.
+  const observedIso = Number.isFinite(observedMs)
+    ? new Date(observedMs).toISOString() : new Date().toISOString();
   const candidatesRows = await env.DB.prepare(
-    `SELECT * FROM owner_orders
+    `SELECT rowid AS _rowid, * FROM owner_orders
       WHERE merchant_id=? AND COALESCE(mode,'live')='live' AND status='pending'
         AND archived_at IS NULL AND payable_amount_minor=?
         AND datetime(expires_at) > datetime(?)
-      ORDER BY created_at DESC, rowid DESC LIMIT 20`
-  ).bind(merchantId, amountMinor,
-    Number.isFinite(observedMs) ? new Date(observedMs).toISOString() : new Date().toISOString()
+      ORDER BY datetime(created_at) DESC, rowid DESC LIMIT 20`
+  ).bind(merchantId, amountMinor, observedIso
   ).all().catch(() => ({ results: [] }));
-  let candidates = candidatesRows.results || [];
+  const liveAtObserved = (c) => {
+    const expiresMs = parseDbTime(c.expires_at);
+    const atMs = Number.isFinite(observedMs) ? observedMs : Date.now();
+    return c.status === "pending" && (c.mode || "live") === "live" &&
+      !c.archived_at && Number.isFinite(expiresMs) && expiresMs > atMs;
+  };
+  const byNewest = (a, b) =>
+    (parseDbTime(b.created_at) - parseDbTime(a.created_at)) ||
+    (Number(b._rowid || 0) - Number(a._rowid || 0));
+  let candidates = (candidatesRows.results || []).filter(liveAtObserved).sort(byNewest);
+  let hintUsable = false;
 
   // Hinted order with a different amount: mismatch -> observed review only.
   if (hintOrderId) {
@@ -705,7 +750,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
         "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'amount_mismatch',?)"
       ).bind(crypto.randomUUID(), merchantId, hintOrderId, utrHash || await sha256Hex(evidenceId),
         JSON.stringify({ source, expected_minor: Number(hinted.payable_amount_minor), claimed_minor: amountMinor, utr_masked: utrMasked })).run().catch(() => {});
-      if (hinted.status === "pending") await markObserved(env, hinted, { utrHash, utrMasked });
+      if (hinted.status === "pending") await markObserved(env, hinted, { utrHash, utrMasked, observedAt });
       await recordBankMatch(env, merchantId, {
         orderId: hintOrderId, source: notificationSource ? "notification" : source,
         amountMinor, utrHash, utrMasked, status: "review", detail: { reason: "amount_mismatch" }
@@ -715,7 +760,15 @@ export async function ingestEvidence(env, merchantId, input = {}) {
         amount_mismatch: true, recorded: true
       });
     }
-    candidates = [hinted];
+    // A hint is only honoured while that order is live at observed_at.
+    // A stale hint (expired / confirmed / archived / test order, e.g.
+    // the previously viewed order after a fresh one was created) must
+    // never take the credit: fall back to newest-live candidate
+    // selection so the current order confirms instead.
+    if (liveAtObserved(hinted)) {
+      hintUsable = true;
+      candidates = [hinted];
+    }
   }
 
   // No-UTR notification with several pending orders of the same exact
@@ -725,13 +778,13 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   // order created after observed_at can never take this credit. With a
   // UTR the old rule stands: multiple candidates stay ambiguous review.
   let selectedByNewest = false;
-  if (candidates.length >= 1 && !utrHash && !hintOrderId && notificationSource) {
+  if (candidates.length >= 1 && !utrHash && !hintUsable && notificationSource) {
     const eligible = candidates
       .filter((c) => {
         const createdMs = parseDbTime(c.created_at);
         return Number.isFinite(observedMs) && Number.isFinite(createdMs) && createdMs <= observedMs;
       })
-      .sort((a, b) => parseDbTime(b.created_at) - parseDbTime(a.created_at));
+      .sort(byNewest);
     if (eligible.length > 0) {
       selectedByNewest = candidates.length > 1;
       candidates = [eligible[0]];
@@ -786,7 +839,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,'duplicate_utr',?)"
     ).bind(crypto.randomUUID(), merchantId, order.id, utrHash,
       JSON.stringify({ source, reason: "order_has_different_utr", utr_masked: utrMasked })).run().catch(() => {});
-    await markObserved(env, order, {});
+    await markObserved(env, order, { observedAt });
     return finish("duplicate_utr", {
       status: 409, duplicate_utr: true, order_id: order.id, order_status: "observed_paid",
       error: "Order already carries a different UTR", code: "duplicate_utr"
@@ -798,7 +851,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
          AND status IN ('pending','observed_paid') LIMIT 1`
     ).bind(merchantId, utrHash, order.id).first().catch(() => null);
     if (otherClaim) {
-      await markObserved(env, order, {});
+      await markObserved(env, order, { observedAt });
       return finish("duplicate_utr", {
         status: 409, duplicate_utr: true, order_id: order.id, order_status: "observed_paid",
         error: "This UTR is already claimed on another open order", code: "duplicate_utr"
@@ -813,13 +866,13 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   const expiresMs = parseDbTime(order.expires_at);
   const effectiveMs = Number.isFinite(observedMs) ? observedMs : Date.now();
   if (trusted && order.status === "pending" && (order.mode || "live") === "live" &&
-      !order.archived_at && Number.isFinite(expiresMs) && effectiveMs <= expiresMs) {
+      !order.archived_at && Number.isFinite(expiresMs) && effectiveMs < expiresMs) {
     if (utrHash) {
       autoEligible = true; autoReason = "exact_amount_unique_utr";
     } else {
       const createdMs = parseDbTime(order.created_at);
       const inWindow = Number.isFinite(observedMs) && Number.isFinite(createdMs) &&
-        createdMs <= observedMs && observedMs <= expiresMs;
+        createdMs <= observedMs && observedMs < expiresMs;
       if (inWindow) {
         autoEligible = true;
         autoReason = Number(order.offset_paise || 0) > 0
@@ -832,7 +885,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   }
 
   if (autoEligible) {
-    const result = await autoConfirmOrder(env, order, { utrHash, utrMasked });
+    const result = await autoConfirmOrder(env, order, { utrHash, utrMasked, eligibleAt: observedAt });
     if (result.confirmed) {
       await recordBankMatch(env, merchantId, {
         orderId: order.id, source: "notification", amountMinor, utrHash, utrMasked,
@@ -847,7 +900,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     // Fall through to observed review if the confirm race was lost.
   }
 
-  await markObserved(env, order, { utrHash, utrMasked });
+  await markObserved(env, order, { utrHash, utrMasked, observedAt });
   await recordBankMatch(env, merchantId, {
     orderId: order.id, source: notificationSource ? "notification" : source,
     amountMinor, utrHash, utrMasked, status: "matched",
@@ -873,7 +926,7 @@ export async function attemptAutoLinkUnmatched(env, order) {
       `SELECT * FROM owner_unmatched_credits
         WHERE merchant_id=? AND status='open' AND direction='credit' AND amount_minor=?
           AND datetime(created_at) >= datetime('now','-7 days')
-        ORDER BY created_at ASC LIMIT 5`
+        ORDER BY datetime(created_at) ASC, rowid ASC LIMIT 5`
     ).bind(order.merchant_id, Number(order.payable_amount_minor)).all();
     const open = rows.results || [];
     if (open.length === 0) return null;
@@ -910,7 +963,7 @@ export async function attemptAutoLinkUnmatched(env, order) {
       if (credit.utr_hash) autoEligible = true;
       else {
         const observedMs = parseDbTime(credit.observed_at || credit.created_at);
-        const recent = Number.isFinite(observedMs) && Date.now() - observedMs <= 60 * 60 * 1000;
+        const recent = Number.isFinite(observedMs) && Date.now() - observedMs <= 60 * 60 * 1000 && observedMs - Date.now() <= 5 * 60 * 1000;
         if (recent) autoEligible = true;
       }
     }
@@ -1441,7 +1494,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         }
         // Accepting a mismatch moves to observed review only; the owner
         // still confirms explicitly. Never auto-confirms.
-        if (order.status === "pending") await markObserved(env, order, {});
+        if (order.status === "pending") await markObserved(env, order, { allowExpired: true });
         await env.DB.prepare(
           "UPDATE owner_utr_reviews SET status='resolved' WHERE merchant_id=? AND order_id=? AND reason='amount_mismatch' AND status='open'"
         ).bind(merchantId, orderId).run().catch(() => {});
@@ -1672,7 +1725,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         }
       }
       if (order.status === "pending") {
-        await markObserved(env, order, { utrHash: credit.utr_hash, utrMasked: credit.utr_masked });
+        await markObserved(env, order, { utrHash: credit.utr_hash, utrMasked: credit.utr_masked, allowExpired: true });
       }
       return respond({ ok: true, unmatched_credit_id: credit.id, order_id: order.id,
         order_status: "observed_paid", duplicate_utr: Boolean(dup), bank_verified: false });
@@ -2675,7 +2728,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
             `SELECT * FROM owner_orders WHERE merchant_id=? AND payable_amount_minor=?
                AND COALESCE(mode,'live')='live' AND status IN ('pending','observed_paid','confirmed')
                AND datetime(created_at) >= datetime('now','-30 days')
-              ORDER BY created_at DESC LIMIT 5`
+              ORDER BY datetime(created_at) DESC, rowid DESC LIMIT 5`
           ).bind(merchantId, amountMinor).all().catch(() => ({ results: [] }));
           candidates = byAmount.results || [];
         }
@@ -2698,7 +2751,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
           // Statement CSV auto-matches and ticks, but never auto-confirms:
           // CSV provenance is not bank-authenticated.
           if (order.status === "pending") {
-            await markObserved(env, order, { utrHash, utrMasked: rawUtr ? maskUtr(rawUtr) : null });
+            await markObserved(env, order, { utrHash, utrMasked: rawUtr ? maskUtr(rawUtr) : null, allowExpired: true });
             observed++;
           }
           results.push({ amount_minor: amountMinor, order_id: order.id, outcome: "matched" });
@@ -2747,7 +2800,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
            updated_at=datetime('now') WHERE id=?`
       ).bind(order.id, row.id).run();
       if (order.status === "pending") {
-        await markObserved(env, order, { utrHash: row.utr_hash, utrMasked: row.utr_masked });
+        await markObserved(env, order, { utrHash: row.utr_hash, utrMasked: row.utr_masked, allowExpired: true });
       }
       return respond({ ok: true, bank_match_id: row.id, order_id: order.id, ticked: true,
         order_status: order.status === "pending" ? "observed_paid" : order.status,

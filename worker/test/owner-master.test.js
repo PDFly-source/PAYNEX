@@ -383,6 +383,68 @@ test("device flow 2027-01-02 10:39 IST: Android alias route confirms viewed orde
   assert.equal(unmatched.data.reason, "no_matching_order");
 });
 
+test("device 2027-01-02 10:43 IST screenshot: expired 09:33 order never takes 10:39 credit, newest 10:38 confirms", async () => {
+  const { db, call, createOrder, orderRow } = await setup();
+  const oldOrder = await createOrder(100);
+  const current = await createOrder(100);
+  // Production storage formats: stage-1 orders store created_at/expires_at
+  // as SQLite datetime('now') UTC-naive "YYYY-MM-DD HH:MM:SS" (no T, no Z),
+  // while the phone sends observed_at as an ISO-Z Instant. IST = UTC+05:30.
+  // Old: created 09:33 IST, expired 10:03 IST. Current: created 10:38 IST,
+  // expires 11:08 IST. Credit observed 10:39 IST, no UTR.
+  const setTimes = (id, created, expires) => db.sqlite.prepare(
+    "UPDATE owner_orders SET status='pending', created_at=?, expires_at=? WHERE id=?"
+  ).run(created, expires, id);
+  setTimes(oldOrder.id, "2027-01-02 04:03:00", "2027-01-02 04:33:00");
+  setTimes(current.id, "2027-01-02 05:08:00", "2027-01-02 05:38:00");
+  const res = await call("/api/v1/owner/local-proof/evidence", {
+    method: "POST",
+    body: { amount_minor: 100, utr: "", app_package: "indwin.c3.shareapp",
+      app_label: "Slice", observed_at: "2027-01-02T05:09:00.000Z",
+      source: "notification_listener", auto_confirm: true, test: false,
+      bank_verified: false }
+  });
+  assert.equal(res.data.outcome, "auto_confirmed", JSON.stringify(res.data));
+  assert.equal(res.data.order_id, current.id,
+    "10:39 credit must confirm the 10:38 order, not the expired 09:33 order");
+  assert.equal(orderRow(current.id).status, "confirmed");
+  assert.equal(orderRow(current.id).bank_verified, 0);
+  // Expired old order is untouched: never confirmed, never observed.
+  assert.equal(orderRow(oldOrder.id).status, "pending");
+  assert.equal(orderRow(oldOrder.id).confirmation_label, null);
+  assert.equal(orderRow(oldOrder.id).observed_at, null);
+});
+
+test("stale hint + mixed time formats: expired hinted order cannot steal credit from newest live order", async () => {
+  const { db, call, createOrder, orderRow } = await setup();
+  const oldOrder = await createOrder(100);
+  const current = await createOrder(100);
+  // Mixed formats in one table: gateway/grace rows are ISO-Z, stage-1 rows
+  // are UTC-naive. Text ORDER BY created_at would rank "…T…" above "… …"
+  // regardless of the actual instant, so ordering must be by parsed time.
+  db.sqlite.prepare(
+    "UPDATE owner_orders SET status='pending', created_at=?, expires_at=? WHERE id=?"
+  ).run("2027-01-02T04:03:00.000Z", "2027-01-02T04:33:00.000Z", oldOrder.id);
+  db.sqlite.prepare(
+    "UPDATE owner_orders SET status='pending', created_at=?, expires_at=? WHERE id=?"
+  ).run("2027-01-02 05:08:00", "2027-01-02 05:38:00", current.id);
+  // Evidence still hints the stale (expired at observed_at) old order, as a
+  // viewed-order hint can after the owner created a fresh order.
+  const res = await call("/api/v1/owner/local-proof/evidence", {
+    method: "POST",
+    body: { amount_minor: 100, utr: "", order_id: oldOrder.id,
+      app_package: "net.one97.paytm", app_label: "Paytm",
+      observed_at: "2027-01-02T05:09:00.000Z",
+      source: "notification_listener", auto_confirm: true, test: false,
+      bank_verified: false }
+  });
+  assert.equal(res.data.outcome, "auto_confirmed", JSON.stringify(res.data));
+  assert.equal(res.data.order_id, current.id);
+  assert.equal(orderRow(current.id).status, "confirmed");
+  assert.equal(orderRow(oldOrder.id).status, "pending");
+  assert.equal(orderRow(oldOrder.id).confirmation_label, null);
+});
+
 test("trusted packages migration: old default without Slice and empty list upgrade to defaults", async () => {
   const { db, call } = await setup();
   db.sqlite.prepare(

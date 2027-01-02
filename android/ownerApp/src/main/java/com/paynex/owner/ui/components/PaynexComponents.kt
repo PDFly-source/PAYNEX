@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -559,6 +560,9 @@ fun StatusPill(status: String, autoConfirmed: Boolean = false) {
 
     Row(
         modifier = Modifier
+            // Cap the pill so a long label ("Auto-confirmed \u2022 Notification
+            // matched") ellipsises instead of crushing sibling columns.
+            .widthIn(max = 190.dp)
             .clip(PaynexTokens.RadiusPill)
             .background(
                 Brush.horizontalGradient(
@@ -592,7 +596,8 @@ fun StatusPill(status: String, autoConfirmed: Boolean = false) {
             color = tint,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

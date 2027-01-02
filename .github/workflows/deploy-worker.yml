@@ -56,7 +56,7 @@ jobs:
             if ! jq -e --arg name "$secret" '.result[]? | select(.name == $name)' /tmp/paynex-staging-secrets.json >/dev/null; then
               echo "::error::Missing required staging Worker secret: $secret"
               exit 1
-            fi
+                  fi
           done
           echo "Required staging Worker secret names are present (values not read)."
       - name: Export staging D1 backup before migrations
@@ -98,9 +98,9 @@ jobs:
           schema="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('merchants') WHERE name = 'upi_account_type'" --json --env staging)"
             if printf '%s' "$schema" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
             echo "upi_account_type already exists; skipping previously applied migration."
-          else
+                else
             npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0012_merchant_upi_account_type.sql --env staging
-          fi
+                fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Apply merchant attestation separation migration
@@ -143,9 +143,9 @@ jobs:
         run: |
           if npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --command "SELECT direction FROM localproof_observations LIMIT 0" --env staging --json >/dev/null 2>&1; then
             echo "LocalProof direction column already exists."
-          else
+                else
             npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0029_localproof_observation_direction.sql --env staging
-          fi
+                fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Verify merchant attestation staging schema
@@ -241,7 +241,7 @@ jobs:
             out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('${tbl}') WHERE name='${col}'" --json)"
             if ! printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then
               npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "ALTER TABLE ${tbl} ADD COLUMN ${col} ${def}"
-            fi
+                  fi
           }
           add_col_if_missing owner_payment_links upi_id "TEXT NOT NULL DEFAULT ''"
           add_col_if_missing owner_payment_links payee_name "TEXT NOT NULL DEFAULT ''"

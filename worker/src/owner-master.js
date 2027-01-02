@@ -37,7 +37,8 @@
  */
 import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
 import {
-  SCREENSHOT_UTR_LABEL, SCREENSHOT_UTR_RISK_NOTE, MERCHANT_INTENT_NOTICE,
+  SCREENSHOT_UTR_LABEL, SCREENSHOT_UTR_RISK_NOTE, VERIFICATION_PRIORITY,
+  VERIFICATION_PRIORITY_NOTE, VERIFICATION_WAITING_COPY, MERCHANT_INTENT_NOTICE,
   MERCHANT_INTENT_SETUP_GUIDE, normalizeUtr, isValidUtr12, extractOcrFields,
   payeeMatches, merchantConfigStatus, summarizeIntentTests,
   PROVIDER_LINK_PAYMENT_QUESTION
@@ -47,7 +48,7 @@ import {
   MCC_RE, ORGID_RE, SIGN_RE
 } from "./providers/upi-intent.js";
 
-export { SCREENSHOT_UTR_LABEL, SCREENSHOT_UTR_RISK_NOTE };
+export { SCREENSHOT_UTR_LABEL, SCREENSHOT_UTR_RISK_NOTE, VERIFICATION_PRIORITY, VERIFICATION_PRIORITY_NOTE, VERIFICATION_WAITING_COPY };
 
 export const AUTO_CONFIRM_LABEL = "Auto-confirmed Notification matched";
 export const AUTO_CONFIRM_RISK_NOTE =
@@ -101,6 +102,20 @@ function maskUtr(utr) {
   const clean = text(utr, 30);
   if (clean.length <= 4) return "****";
   return "*".repeat(clean.length - 4) + clean.slice(-4);
+}
+/** Append-only audit for every verification/notification outcome.
+ * Never stores a raw UTR (masked only) or raw notification/OCR text. */
+async function auditVerification(env, merchantId, {
+  actor = "system", action, orderId = null, metadata = {}
+} = {}) {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO audit_logs
+         (id,merchant_id,actor,action,resource_type,resource_id,metadata_json)
+       VALUES (?,?,?,?,?,?,?)`
+    ).bind(crypto.randomUUID(), merchantId, actor, action,
+      "owner_order", orderId, JSON.stringify(metadata || {})).run();
+  } catch { /* audit table absent on old schema: verification tables still record */ }
 }
 function parseDbTime(value) {
   if (!value) return NaN;
@@ -189,6 +204,9 @@ export function defaultSettings(merchantId = OWNER_MERCHANT_ID) {
     auto_confirm_screenshot_utr_enabled: true,
     screenshot_utr_risk_note: SCREENSHOT_UTR_RISK_NOTE,
     screenshot_utr_label: SCREENSHOT_UTR_LABEL,
+    verification_priority: VERIFICATION_PRIORITY,
+    verification_priority_note: VERIFICATION_PRIORITY_NOTE,
+    verification_waiting_copy: VERIFICATION_WAITING_COPY,
     merchant_intent: {
       enabled: false, vpa: null, name: null, mcc: null, orgid: null, sign: null,
       provider: null, verified_at: null,
@@ -256,6 +274,9 @@ function settingsView(row) {
         ? true : Boolean(row.auto_confirm_screenshot_utr_enabled),
     screenshot_utr_risk_note: SCREENSHOT_UTR_RISK_NOTE,
     screenshot_utr_label: SCREENSHOT_UTR_LABEL,
+    verification_priority: VERIFICATION_PRIORITY,
+    verification_priority_note: VERIFICATION_PRIORITY_NOTE,
+    verification_waiting_copy: VERIFICATION_WAITING_COPY,
     merchant_intent: {
       enabled: Boolean(row.merchant_intent_enabled),
       vpa: row.merchant_vpa || null,
@@ -576,33 +597,63 @@ async function recordBankMatch(env, merchantId, {
     JSON.stringify(detail || {})).run().catch(() => {});
   return id;
 }
+/**
+ * GLOBAL duplicate-UTR block (owner priority/fraud hardening): a UTR
+ * already consumed ANYWHERE — confirmed owner/gateway order (any
+ * merchant row, owner is singleton), ledger, auto-confirmed evidence
+ * or verification, matched bank tick, auto-confirmed screenshot, or
+ * the legacy personal-collection lane — can never confirm again.
+ * Same-order consumption is not a duplicate (cross-proof idempotency
+ * is handled by callers). Open (pending/observed) claims are checked
+ * separately by callers so a review claim does not permanently burn
+ * a UTR before any confirmation exists.
+ */
 async function duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId = null, exceptEvidenceId = null } = {}) {
   if (!utrHash) return null;
   const confirmed = await env.DB.prepare(
-    "SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND status='confirmed' LIMIT 1"
-  ).bind(merchantId, utrHash).first().catch(() => null);
-  if (confirmed && confirmed.id !== exceptOrderId) return { kind: "confirmed_order", id: confirmed.id };
-  const evidence = await env.DB.prepare(
-    "SELECT id,order_id FROM owner_evidence WHERE merchant_id=? AND utr_hash=? AND outcome IN ('auto_confirmed','observed','linked') ORDER BY created_at ASC LIMIT 1"
-  ).bind(merchantId, utrHash).first().catch(() => null);
-  if (evidence && evidence.id !== exceptEvidenceId &&
-      (!exceptOrderId || (evidence.order_id && evidence.order_id !== exceptOrderId))) {
-    return { kind: "evidence", id: evidence.id, order_id: evidence.order_id || null };
+    `SELECT id,merchant_id,payable_amount_minor,confirmation_label,confirmed_at
+       FROM owner_orders WHERE utr_hash=? AND status='confirmed' LIMIT 1`
+  ).bind(utrHash).first().catch(() => null);
+  if (confirmed && confirmed.id !== exceptOrderId) {
+    return { kind: "confirmed_order", id: confirmed.id, order_id: confirmed.id,
+      amount_minor: Number(confirmed.payable_amount_minor),
+      confirmation_label: confirmed.confirmation_label || null,
+      confirmed_at: confirmed.confirmed_at || null };
   }
-  const observation = await env.DB.prepare(
-    "SELECT id FROM localproof_observations WHERE merchant_id=? AND utr_hash=? LIMIT 1"
-  ).bind(merchantId, utrHash).first().catch(() => null);
-  // A device observation is the very event being ingested in the
-  // LocalProof hook, so it only counts when a *different* evidence row
-  // already consumed this UTR (handled above).
-  void observation;
+  const checks = [
+    ["ledger", `SELECT id,order_id FROM owner_ledger_entries WHERE utr_hash=? LIMIT 1`],
+    ["evidence", `SELECT id,order_id FROM owner_evidence
+       WHERE utr_hash=? AND outcome IN ('auto_confirmed','linked') ORDER BY created_at ASC LIMIT 1`],
+    ["verification", `SELECT id,order_id FROM owner_payment_verifications
+       WHERE utr_hash=? AND outcome='auto_confirmed' ORDER BY created_at ASC LIMIT 1`],
+    ["bank_match", `SELECT id,order_id FROM owner_bank_matches
+       WHERE utr_hash=? AND status='matched' ORDER BY created_at ASC LIMIT 1`],
+    ["screenshot", `SELECT id,order_id FROM owner_screenshot_proofs
+       WHERE utr_hash=? AND verification_status='auto_confirmed' ORDER BY created_at ASC LIMIT 1`],
+    ["personal_order", `SELECT id,NULL AS order_id FROM personal_collection_orders
+       WHERE utr_hash=? AND status='confirmed' LIMIT 1`]
+  ];
+  for (const [kind, sql] of checks) {
+    const row = await env.DB.prepare(sql).bind(utrHash).first().catch(() => null);
+    if (!row) continue;
+    if (kind === "evidence" && row.id === exceptEvidenceId) continue;
+    if (exceptOrderId && row.order_id && row.order_id === exceptOrderId) continue;
+    // A consumed UTR with no order link still blocks globally.
+    return { kind, id: row.id, order_id: row.order_id || null };
+  }
+  void merchantId;
   return null;
 }
 
 // ------------------------------------------- Screenshot/UTR verification
 /**
- * Dedicated Screenshot/UTR verification (owner decision 2027-01-02:
- * automatic). Auto-confirms ONLY when ALL hold:
+ * UTR (priority 2) / Screenshot (priority 3) verification. Priority 1
+ * is the trusted notification in ingestEvidence — instant, no UTR
+ * wait. UTR is used only when notification fails; screenshot OCR only
+ * when UTR has a problem. Any one proof confirms exactly once; a
+ * later proof for an already-confirmed order is idempotent
+ * (already_confirmed) or suspicious review (different UTR/amount),
+ * never a second ledger/webhook. Auto-confirms ONLY when ALL hold:
  *  - toggle auto_confirm_screenshot_utr_enabled ON (default ON, risk
  *    note in settings/checkout/app; OFF sends everything to review)
  *  - order is live, pending/observed_paid, unexpired, unarchived
@@ -642,6 +693,17 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
   const paidAt = text(input.paid_at || input.extracted_paid_at || ocr?.paid_at || "", 40) || null;
   const screenshotId = text(input.screenshot_id || "", 64) || null;
   const ocrEngine = text(input.ocr_engine || (ocr ? "client_text" : ""), 40) || null;
+  const ocrFailed = Boolean(input.ocr_failed || ocr?.failed);
+  const ocrSuccess = input.ocr_success === true || ocr?.success === true;
+  const hasOcrEvidence = Boolean(ocr || ocrEngine ||
+    input.extracted_amount_minor !== undefined ||
+    input.extracted_payee_vpa || input.extracted_payee_name ||
+    input.extracted_paid_at);
+  // A screenshot file with a typed UTR but no OCR fields is UTR proof
+  // (priority 2) with an attachment — never pretend OCR read it.
+  // Screenshot proof (priority 3) requires real OCR evidence.
+  const proofKind = isScreenshot && (hasOcrEvidence || !utr) ? "screenshot" : "utr";
+  const priorityRank = proofKind === "screenshot" ? 3 : 2;
 
   let order = input.order || null;
   if (!order && input.order_id) {
@@ -676,8 +738,11 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
   }
 
   const payeeMatch = order ? payeeMatches(order, { payeeVpa, payeeName }) : null;
-  const effectiveAmount = extractedAmount ?? claimedAmount ??
-    (order ? Number(order.payable_amount_minor) : null);
+  // No fallback to the order amount: the payer/OCR must state the
+  // exact paid amount. Guessing it from the order would let anyone
+  // with the checkout link confirm with an invented UTR alone.
+  const effectiveAmount = proofKind === "screenshot"
+    ? extractedAmount : (claimedAmount ?? extractedAmount);
 
   const record = async (outcome, reason) => {
     const id = crypto.randomUUID();
@@ -706,6 +771,16 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
         payeeVpa, payeeName, paidAt, ocrEngine, screenshotId, merchantId)
         .run().catch(() => {});
     }
+    await auditVerification(env, merchantId, {
+      actor: source.startsWith("checkout") ? "checkout" : "owner",
+      action: "payment.verification." + outcome,
+      orderId: order?.id || null,
+      metadata: { source, proof_kind: proofKind, priority_rank: priorityRank,
+        verification_id: id, reason: reason || null,
+        utr_masked: utr ? maskUtr(utr) : null,
+        amount_minor: effectiveAmount, payee_match: payeeMatch,
+        screenshot_id: screenshotId, bank_verified: false }
+    });
     return id;
   };
   const review = async (outcome, reason, httpStatus, extra = {}) => {
@@ -714,15 +789,23 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
       await markObserved(env, order, { utrHash: null, utrMasked: null, allowExpired: true })
         .catch(() => {});
     }
-    if (order && utrHash && outcome !== "screenshot_stored_review") {
+    if (outcome !== "screenshot_stored_review" && (utrHash || screenshotId)) {
+      // Suspicious-review queue: every non-confirming proof attempt
+      // (duplicate, mismatch, fake-screenshot signals, replay with a
+      // different UTR) is owner-visible with the audit trail.
       await env.DB.prepare(
         "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,?,?)"
-      ).bind(crypto.randomUUID(), merchantId, order.id, utrHash,
+      ).bind(crypto.randomUUID(), merchantId, order?.id || null,
+        utrHash || await sha256Hex("screenshot:" + screenshotId),
         outcome === "duplicate_utr" ? "duplicate_utr"
-          : outcome === "amount_mismatch" ? "amount_mismatch" : "screenshot_utr_review",
-        JSON.stringify({ source, reason, utr_masked: utr ? maskUtr(utr) : null,
+          : outcome === "amount_mismatch" ? "amount_mismatch"
+          : "suspicious_" + outcome,
+        JSON.stringify({ suspicious: true, source, proof_kind: proofKind,
+          priority_rank: priorityRank, reason,
+          utr_masked: utr ? maskUtr(utr) : null, screenshot_id: screenshotId,
           expected_minor: order ? Number(order.payable_amount_minor) : null,
-          claimed_minor: effectiveAmount, payee_match: payeeMatch }))
+          claimed_minor: effectiveAmount, payee_match: payeeMatch,
+          bank_verified: false }))
         .run().catch(() => {});
     }
     const fresh = order
@@ -737,67 +820,189 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
       confirmation_label: fresh?.confirmation_label || null,
       utr_masked: utr ? maskUtr(utr) : null,
       amount_minor: effectiveAmount, payee_match: payeeMatch,
-      screenshot_id: screenshotId,
+      screenshot_id: screenshotId, proof_kind: proofKind,
+      priority_rank: priorityRank, verification_priority: VERIFICATION_PRIORITY,
       candidate_order_ids: ambiguousCandidates || undefined,
       bank_verified: false, ...extra
     };
   };
 
+  const alreadyConfirmed = async (reason) => {
+    const verificationId = await record("already_confirmed", reason);
+    return {
+      http_status: 200, outcome: "already_confirmed", recorded: true,
+      auto_confirmed: /auto-confirmed/i.test(order.confirmation_label || ""),
+      already_confirmed: true, duplicate_proof: true,
+      verification_id: verificationId, proof_kind: proofKind,
+      priority_rank: priorityRank, verification_priority: VERIFICATION_PRIORITY,
+      order_id: order.id, order_reference: order.reference, status: "confirmed",
+      order_status: "confirmed", confirmation_label: order.confirmation_label || null,
+      confirmation_source: order.confirmation_source || null,
+      utr_masked: utr ? maskUtr(utr) : (order.utr_masked || null),
+      amount_minor: Number(order.payable_amount_minor),
+      bank_verified: false,
+      note: "Already confirmed by an earlier proof (notification first, then UTR, " +
+        "then screenshot). Ledger/webhook/receipt were issued exactly once — " +
+        "this duplicate proof changed nothing. Bank verified: No."
+    };
+  };
+
+  // Cross-proof exactly-once: order already confirmed by ANY proof.
+  if (order && order.status === "confirmed") {
+    if (effectiveAmount !== null &&
+        effectiveAmount !== Number(order.payable_amount_minor)) {
+      return review("amount_mismatch", "already_confirmed_amount_mismatch", 409, {
+        code: "amount_mismatch", already_confirmed: true, suspicious: true,
+        error: "Order already confirmed; this proof amount does not match — suspicious review"
+      });
+    }
+    if (utrHash && order.utr_hash && order.utr_hash !== utrHash) {
+      return review("duplicate_utr", "already_confirmed_different_utr", 409, {
+        code: "already_confirmed_different_utr", already_confirmed: true,
+        suspicious: true,
+        error: "Order already confirmed with a different UTR; this proof is blocked " +
+          "and sent to suspicious review. No second ledger/webhook."
+      });
+    }
+    if (utrHash && !order.utr_hash) {
+      const consumedElsewhere = await duplicateUtrOwner(
+        env, merchantId, utrHash, { exceptOrderId: order.id });
+      if (consumedElsewhere) {
+        return review("duplicate_utr", "duplicate_utr", 409, {
+          code: "duplicate_utr", duplicate_utr: true, already_confirmed: true,
+          suspicious: true,
+          error: "This UTR was already consumed on another order; blocked and " +
+            "sent to suspicious review"
+        });
+      }
+    }
+    // Notification (no UTR) confirmed first, or same UTR replay, or a
+    // screenshot arriving after confirmation: same payment, idempotent.
+    // An OWNER-authenticated late UTR is bound to the order+ledger so
+    // it is globally blocked afterwards and a different UTR becomes
+    // suspicious; an unauthenticated checkout caller never binds one
+    // (must not burn a UTR by attaching it post-hoc).
+    if (source.startsWith("owner_") && utrHash && !order.utr_hash) {
+      await env.DB.prepare(
+        `UPDATE owner_orders SET utr_hash=?, utr_masked=?, updated_at=datetime('now')
+          WHERE id=? AND status='confirmed' AND utr_hash IS NULL`
+      ).bind(utrHash, maskUtr(utr), order.id).run().catch(() => {});
+      await env.DB.prepare(
+        `UPDATE owner_ledger_entries SET utr_hash=?
+          WHERE order_id=? AND utr_hash IS NULL`
+      ).bind(utrHash, order.id).run().catch(() => {});
+      order = { ...order, utr_hash: utrHash, utr_masked: maskUtr(utr) };
+    }
+    return alreadyConfirmed(order.utr_hash && utrHash
+      ? "already_confirmed_same_utr" : "already_confirmed_earlier_proof");
+  }
+
   // Screenshot stored but no UTR readable yet: owner-app OCR review.
   if (!utr) {
     if (isScreenshot && screenshotId) {
       return review("screenshot_stored_review", "screenshot_stored_for_owner_ocr_review", 202, {
-        note: "Screenshot stored. The owner app will OCR it and verify the UTR/amount/payee; " +
-          "nothing is confirmed until that match succeeds. Bank verified: No."
+        note: "Screenshot stored (priority 3). The owner app will OCR it and verify " +
+          "UTR/amount/payee/success; nothing is confirmed until that match succeeds. " +
+          "If the notification or UTR confirms first, this screenshot is only a duplicate. " +
+          "Bank verified: No."
       });
     }
     return { http_status: 400, outcome: "invalid", code: "invalid_utr",
       error: "Enter the 12-digit UTR from the payment success screen",
-      bank_verified: false };
+      proof_kind: proofKind, priority_rank: priorityRank, bank_verified: false };
   }
-  if (ocr?.failed) {
+  if (ocrFailed) {
     return review("review", "ocr_says_payment_failed", 422, {
-      code: "payment_failed_evidence",
-      error: "The screenshot text says the payment failed/declined; sent to owner review"
+      code: "payment_failed_evidence", suspicious: true,
+      error: "The screenshot says the payment failed/declined; sent to suspicious review"
     });
   }
   if (!order) {
     return review("review",
       ambiguousCandidates?.length ? "ambiguous_exact_amount" : "no_matching_order", 202, {
         note: ambiguousCandidates?.length
-          ? "Several open orders match this exact amount; owner review needed. Bank verified: No."
+          ? "Several open orders match this exact amount; select the exact order. Bank verified: No."
           : "No open live order matches this exact amount; owner review needed. Bank verified: No."
       });
   }
   if ((order.mode || "live") === "test") {
     return { http_status: 400, outcome: "invalid", code: "test_mode",
-      error: "Screenshot/UTR verification is not accepted for test orders; no real payment exists",
+      error: "UTR/screenshot verification is not accepted for test orders; no real payment exists",
       bank_verified: false };
   }
-  // Idempotent replay: this order already confirmed by this UTR.
-  if (order.status === "confirmed" && order.utr_hash === utrHash) {
-    const verificationId = await record("already_confirmed", "already_confirmed_same_utr");
-    return {
-      http_status: 200, outcome: "already_confirmed", recorded: true,
-      auto_confirmed: /screenshot\/utr/i.test(order.confirmation_label || ""),
-      already_confirmed: true, verification_id: verificationId,
-      order_id: order.id, order_reference: order.reference, status: "confirmed",
-      order_status: "confirmed", confirmation_label: order.confirmation_label || null,
-      utr_masked: maskUtr(utr), amount_minor: Number(order.payable_amount_minor),
-      bank_verified: false,
-      note: "Already confirmed with this UTR. Ledger/webhook/receipt were issued exactly once."
-    };
+  // Unbound paste ambiguity vs cross-proof: a same-amount order was
+  // notification-confirmed minutes ago and another same-amount order
+  // is open — this UTR may be that same payment. Require the exact
+  // order to be selected instead of guessing a second confirmation.
+  if (!input.order && !input.order_id) {
+    const recent = await env.DB.prepare(
+      `SELECT id FROM owner_orders WHERE merchant_id=? AND id<>?
+         AND status='confirmed' AND payable_amount_minor=?
+         AND confirmation_source='localproof_notification'
+         AND datetime(confirmed_at) >= datetime('now','-15 minutes') LIMIT 1`
+    ).bind(merchantId, order.id, Number(order.payable_amount_minor))
+      .first().catch(() => null);
+    if (recent) {
+      return review("review", "ambiguous_cross_proof_select_order", 202, {
+        code: "select_exact_order", suspicious: true,
+        note: "A same-amount payment was just notification-confirmed (priority 1). " +
+          "Select the exact order before using UTR/screenshot so the same payment " +
+          "cannot confirm twice. Bank verified: No."
+      });
+    }
+  }
+  // Rate limit verify attempts per order: guessing UTRs / fake
+  // screenshots is capped. Idempotent already-confirmed replays above
+  // are exempt. Window counts recorded non-confirming attempts.
+  const attempts = await env.DB.prepare(
+    `SELECT COUNT(*) AS c FROM owner_payment_verifications
+      WHERE merchant_id=? AND order_id=?
+        AND outcome IN ('review','duplicate_utr','amount_mismatch',
+                        'payee_mismatch','time_mismatch','invalid')
+        AND datetime(created_at) >= datetime('now','-15 minutes')`
+  ).bind(merchantId, order.id).first().catch(() => null);
+  if (attempts && Number(attempts.c) >= 8) {
+    await auditVerification(env, merchantId, {
+      actor: source.startsWith("checkout") ? "checkout" : "owner",
+      action: "payment.verification.rate_limited", orderId: order.id,
+      metadata: { source, proof_kind: proofKind, priority_rank: priorityRank,
+        attempts_15m: Number(attempts.c), bank_verified: false }
+    });
+    return { http_status: 429, outcome: "rate_limited", code: "rate_limited",
+      error: "Too many verification attempts for this order. Wait 15 minutes; " +
+        "the notification (priority 1) can still confirm instantly.",
+      retry_after_seconds: 900, proof_kind: proofKind,
+      priority_rank: priorityRank, order_id: order.id,
+      order_status: order.status, bank_verified: false };
   }
   if (!["pending", "observed_paid"].includes(order.status)) {
     return review("review", "order_" + order.status, 409, {
       code: "invalid_state",
-      error: "Order cannot accept screenshot/UTR verification in status " + order.status
+      error: "Order cannot accept UTR/screenshot verification in status " + order.status
     });
   }
   if (parseDbTime(order.expires_at) <= Date.now()) {
     return review("review", "order_expired", 410, {
       code: "order_expired",
-      error: "Order has expired; screenshot/UTR verification refused and sent to owner review"
+      error: "Order has expired; UTR/screenshot verification refused and sent to owner review"
+    });
+  }
+  if (effectiveAmount === null) {
+    return review("review",
+      proofKind === "screenshot" ? "screenshot_amount_not_readable" : "amount_required",
+      422, {
+        code: "amount_required",
+        error: proofKind === "screenshot"
+          ? "Screenshot OCR could not read the exact amount; sent to review. " +
+            "Paste the UTR + exact amount (priority 2) instead."
+          : "Exact paid amount is required with the UTR (priority 2)"
+      });
+  }
+  if (claimedAmount !== null && extractedAmount !== null &&
+      claimedAmount !== extractedAmount) {
+    return review("amount_mismatch", "claimed_vs_extracted_amount_mismatch", 422, {
+      code: "amount_mismatch", amount_mismatch: true, suspicious: true,
+      error: "Typed amount and screenshot amount differ; sent to suspicious review"
     });
   }
   if (effectiveAmount !== Number(order.payable_amount_minor)) {
@@ -806,57 +1011,87 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
       error: "Paid amount does not match the order exact amount; sent to owner review"
     });
   }
-  if (payeeMatch === false) {
-    return review("payee_mismatch", "payee_mismatch", 422, {
-      code: "payee_mismatch",
-      error: "Payee UPI ID/name does not match this order; sent to owner review"
+  if (!isValidUtr12(utr)) {
+    return review("invalid", "utr_not_12_digits", 400, {
+      code: "invalid_utr",
+      error: "UTR must be exactly 12 digits (priority 2, only if notification failed)"
     });
   }
-  if (isScreenshot && payeeMatch === null) {
+  if (payeeMatch === false) {
+    return review("payee_mismatch", "payee_mismatch", 422, {
+      code: "payee_mismatch", suspicious: true,
+      error: "Payee UPI ID/name does not match this order; sent to suspicious review"
+    });
+  }
+  if (proofKind === "screenshot" && payeeMatch === null) {
     return review("review", "payee_not_readable", 202, {
-      note: "Screenshot stored but payee could not be read; owner OCR review needed. Bank verified: No."
+      note: "Screenshot stored but payee could not be read by OCR; owner review " +
+        "needed, or paste the UTR (priority 2). Bank verified: No."
+    });
+  }
+  if (proofKind === "screenshot" && !ocrSuccess) {
+    return review("review", "screenshot_success_not_readable", 202, {
+      code: "success_not_readable", suspicious: true,
+      note: "Screenshot OCR did not read a payment-success marker; fake/edited " +
+        "screenshot risk — sent to review. Paste the UTR (priority 2) or wait " +
+        "for the notification (priority 1). Bank verified: No."
     });
   }
   if (paidAt) {
     const paidMs = parseDbTime(paidAt);
     const createdMs = parseDbTime(order.created_at);
     const expiresMs = parseDbTime(order.expires_at);
-    if (Number.isFinite(paidMs) &&
-        ((Number.isFinite(createdMs) && paidMs < createdMs - 5 * 60000) ||
-         paidMs > Date.now() + 5 * 60000 ||
-         (Number.isFinite(expiresMs) && paidMs > expiresMs + 5 * 60000))) {
+    if (!Number.isFinite(paidMs) ||
+        (Number.isFinite(createdMs) && paidMs < createdMs - 5 * 60000) ||
+        paidMs > Date.now() + 5 * 60000 ||
+        (Number.isFinite(expiresMs) && paidMs > expiresMs + 5 * 60000)) {
       return review("time_mismatch", "paid_at_outside_order_window", 422, {
-        code: "time_mismatch",
-        error: "Screenshot payment time is outside this order's window; sent to owner review"
+        code: "time_mismatch", suspicious: true,
+        error: "Payment time is outside this order's window; sent to suspicious review"
       });
     }
   }
-  if (!isValidUtr12(utr)) {
-    return review("invalid", "utr_not_12_digits", 400, {
-      code: "invalid_utr",
-      error: "UTR must be exactly 12 digits for screenshot/UTR verification"
-    });
+  // Duplicate screenshot image (same SHA-256) already used to confirm
+  // or attached to a different order: replay/fake-screenshot block.
+  if (screenshotId) {
+    const shot = await env.DB.prepare(
+      "SELECT sha256_hex FROM owner_screenshot_proofs WHERE id=? AND merchant_id=? LIMIT 1"
+    ).bind(screenshotId, merchantId).first().catch(() => null);
+    if (shot?.sha256_hex) {
+      const dupShot = await env.DB.prepare(
+        `SELECT id,order_id,verification_status FROM owner_screenshot_proofs
+          WHERE merchant_id=? AND sha256_hex=? AND id<>?
+            AND (verification_status='auto_confirmed'
+                 OR (order_id IS NOT NULL AND order_id<>?))
+          ORDER BY created_at ASC LIMIT 1`
+      ).bind(merchantId, shot.sha256_hex, screenshotId, order.id)
+        .first().catch(() => null);
+      if (dupShot) {
+        return review("duplicate_screenshot", "duplicate_screenshot_image", 409, {
+          code: "duplicate_screenshot", duplicate_screenshot: true, suspicious: true,
+          error: "This exact screenshot image was already used; duplicate blocked " +
+            "and sent to suspicious review"
+        });
+      }
+    }
   }
-  // Duplicate UTR anywhere else blocks auto-confirm (unique UTR rule).
+  // Global duplicate UTR anywhere else blocks auto-confirm.
   const dup = await duplicateUtrOwner(env, merchantId, utrHash, { exceptOrderId: order.id });
-  const dupVerification = await env.DB.prepare(
-    `SELECT id,order_id FROM owner_payment_verifications
-      WHERE merchant_id=? AND utr_hash=? AND outcome='auto_confirmed'
-        AND (order_id IS NULL OR order_id<>?) LIMIT 1`
-  ).bind(merchantId, utrHash, order.id).first().catch(() => null);
   const dupOpenClaim = await env.DB.prepare(
-    `SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND id<>?
+    `SELECT id FROM owner_orders WHERE utr_hash=? AND id<>?
        AND status IN ('pending','observed_paid') LIMIT 1`
-  ).bind(merchantId, utrHash, order.id).first().catch(() => null);
-  if (dup || dupVerification || dupOpenClaim) {
+  ).bind(utrHash, order.id).first().catch(() => null);
+  if (dup || dupOpenClaim) {
     return review("duplicate_utr", "duplicate_utr", 409, {
-      code: "duplicate_utr", duplicate_utr: true,
-      error: "This UTR has already been used; duplicate blocked and sent to owner review"
+      code: "duplicate_utr", duplicate_utr: true, suspicious: true,
+      error: "This UTR has already been used; duplicate blocked globally and " +
+        "sent to suspicious review"
     });
   }
   if (!settings.auto_confirm_screenshot_utr_enabled) {
     return review("review", "auto_confirm_screenshot_utr_off", 202, {
-      note: "Screenshot/UTR recorded for owner review (auto-confirm toggle is OFF). Bank verified: No."
+      note: "UTR/screenshot recorded for owner review (auto-confirm toggle is OFF). " +
+        "Notification priority 1 is unaffected. Bank verified: No."
     });
   }
 
@@ -878,7 +1113,7 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
     `INSERT INTO owner_evidence
        (id,merchant_id,source,amount_minor,direction,utr_hash,utr_masked,observed_at,order_id,outcome,detail_json)
      VALUES (?,?,?,?,?,'credit',?,?,?,?,'auto_confirmed',?)`
-  ).bind(crypto.randomUUID(), merchantId, isScreenshot ? "screenshot" : "utr_claim",
+  ).bind(crypto.randomUUID(), merchantId, proofKind === "screenshot" ? "screenshot" : "utr_claim",
     Number(order.payable_amount_minor), utrHash, maskUtr(utr),
     paidAt || new Date().toISOString(), order.id,
     JSON.stringify({ verification_id: verificationId, label: SCREENSHOT_UTR_LABEL,
@@ -897,6 +1132,8 @@ export async function submitPaymentVerification(env, merchantId, input = {}) {
     confirmation_label: SCREENSHOT_UTR_LABEL,
     utr_masked: maskUtr(utr), amount_minor: Number(order.payable_amount_minor),
     payee_match: payeeMatch, screenshot_id: screenshotId,
+    proof_kind: proofKind, priority_rank: priorityRank,
+    verification_priority: VERIFICATION_PRIORITY,
     webhook: result.webhook || null,
     bank_verified: false,
     note: SCREENSHOT_UTR_LABEL + ". Bank verified: No."
@@ -1024,14 +1261,28 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     const reason = rest.reason || rest.auto_confirm_reason ||
       extra.detail?.reason || rest.code ||
       (outcome === "unmatched" ? "no_matching_order" : outcome);
+    await auditVerification(env, merchantId, {
+      actor: notificationSource ? "notification" : "system",
+      action: "payment.evidence." + outcome,
+      orderId: outcomeOrderId || null,
+      metadata: { source, source_package: sourcePackage, trusted_package: trusted,
+        priority_rank: notificationSource ? 1 : null, reason,
+        amount_minor: Number.isSafeInteger(amountMinor) ? amountMinor : null,
+        utr_masked: utrMasked, evidence_id: evidenceId, bank_verified: false }
+    });
     return {
       evidence_id: evidenceId, outcome, reason, source, trusted_package: trusted,
       order_reference: orderReference,
       auto_confirm_enabled: settings.auto_confirm_notification_enabled,
       status: rest.order_status || outcome,
       http_status: httpStatus || 202,
-      matched: ["auto_confirmed", "observed", "mismatch_review", "duplicate_notification"].includes(outcome),
+      matched: ["auto_confirmed", "already_confirmed", "observed", "mismatch_review", "duplicate_notification"].includes(outcome),
       auto_confirmed: outcome === "auto_confirmed",
+      already_confirmed: outcome === "already_confirmed",
+      proof_kind: notificationSource ? "notification" : source,
+      priority_rank: notificationSource ? 1 : null,
+      verification_priority: VERIFICATION_PRIORITY,
+      verification_waiting_copy: VERIFICATION_WAITING_COPY,
       bank_verified: false, ...rest
     };
   };
@@ -1044,6 +1295,115 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   }
   if (input.test === true || input.sandbox === true) {
     return finish("sandbox_recorded", { status: 202, recorded: true, order_status: null });
+  }
+  // Time-window guard: a future-dated notification can never confirm.
+  if (Number.isFinite(observedMs) && observedMs > Date.now() + 5 * 60000) {
+    return finish("suspicious_review", {
+      status: 422, recorded: true, suspicious: true,
+      error: "Notification observed_at is in the future; suspicious review",
+      code: "time_mismatch", detail: { reason: "observed_at_in_future" }
+    });
+  }
+  // Payee guard when the parser supplied one (credit notifications
+  // normally carry none — payee is the owner's own account).
+  const notifPayeeVpa = text(input.payee_vpa || input.extracted_payee_vpa || "", 128) || null;
+  const notifPayeeName = text(input.payee_name || input.extracted_payee_name || "", 100) || null;
+  if (hintOrderId && (notifPayeeVpa || notifPayeeName)) {
+    const hintedForPayee = await env.DB.prepare(
+      "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+    ).bind(hintOrderId, merchantId).first().catch(() => null);
+    if (hintedForPayee &&
+        payeeMatches(hintedForPayee, { payeeVpa: notifPayeeVpa, payeeName: notifPayeeName }) === false) {
+      return finish("suspicious_review", {
+        status: 422, recorded: true, suspicious: true,
+        order_id: hintedForPayee.id, order_status: hintedForPayee.status,
+        error: "Notification payee does not match this order; suspicious review",
+        code: "payee_mismatch", detail: { reason: "payee_mismatch" }
+      });
+    }
+  }
+
+  // Cross-proof exactly-once (priority 1 arriving late): the same
+  // payment may already have confirmed by UTR (2) or screenshot (3)
+  // while this notification was queued. It must NEVER create an
+  // unmatched credit (which could auto-link a later order) or confirm
+  // a second same-amount order, and never double-ledger/webhook.
+  if (hintOrderId) {
+    const hinted = await env.DB.prepare(
+      "SELECT * FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+    ).bind(hintOrderId, merchantId).first().catch(() => null);
+    if (hinted && hinted.status === "confirmed") {
+      const samePayment = Number(hinted.payable_amount_minor) === amountMinor &&
+        (!utrHash || !hinted.utr_hash || hinted.utr_hash === utrHash);
+      if (samePayment) {
+        return finish("already_confirmed", {
+          status: 200, recorded: true, duplicate_proof: true,
+          order_id: hinted.id, order_status: "confirmed",
+          confirmation_label: hinted.confirmation_label || null,
+          detail: { reason: "already_confirmed_earlier_proof" }
+        });
+      }
+      await env.DB.prepare(
+        "INSERT INTO owner_utr_reviews (id,merchant_id,order_id,utr_hash,reason,detail_json) VALUES (?,?,?,?,?,?)"
+      ).bind(crypto.randomUUID(), merchantId, hinted.id,
+        utrHash || await sha256Hex(evidenceId), "suspicious_already_confirmed",
+        JSON.stringify({ suspicious: true, source, source_package: sourcePackage,
+          utr_masked: utrMasked, expected_minor: Number(hinted.payable_amount_minor),
+          claimed_minor: amountMinor, bank_verified: false })).run().catch(() => {});
+      return finish("suspicious_review", {
+        status: 409, recorded: true, suspicious: true, already_confirmed: true,
+        order_id: hinted.id, order_status: "confirmed",
+        confirmation_label: hinted.confirmation_label || null,
+        error: "Order already confirmed; this notification does not match it — suspicious review",
+        code: "already_confirmed_mismatch",
+        detail: { reason: "already_confirmed_mismatch" }
+      });
+    }
+  }
+  if (utrHash && !hintOrderId) {
+    const confirmedByUtr = await env.DB.prepare(
+      `SELECT * FROM owner_orders WHERE utr_hash=? AND status='confirmed' LIMIT 1`
+    ).bind(utrHash).first().catch(() => null);
+    if (confirmedByUtr &&
+        Number(confirmedByUtr.payable_amount_minor) === amountMinor) {
+      return finish("already_confirmed", {
+        status: 200, recorded: true, duplicate_proof: true,
+        order_id: confirmedByUtr.id, order_status: "confirmed",
+        confirmation_label: confirmedByUtr.confirmation_label || null,
+        detail: { reason: "already_confirmed_same_utr" }
+      });
+    }
+  }
+  if (!utrHash && notificationSource && !hintOrderId && Number.isFinite(observedMs)) {
+    // No-UTR notification for a payment already confirmed by UTR /
+    // screenshot minutes ago (observed before that confirmation, or
+    // within 2 minutes after it): same money, duplicate proof. A
+    // genuinely later credit (observed well after) still matches its
+    // own pending order normally.
+    const recentRows = await env.DB.prepare(
+      `SELECT * FROM owner_orders WHERE merchant_id=? AND status='confirmed'
+         AND payable_amount_minor=? AND confirmation_source='screenshot_utr'
+         AND datetime(confirmed_at) >= datetime('now','-30 minutes')
+       ORDER BY datetime(confirmed_at) DESC LIMIT 5`
+    ).bind(merchantId, amountMinor).all().catch(() => ({ results: [] }));
+    const recent = (recentRows.results || []).find((row) => {
+      const confirmedMs = parseDbTime(row.confirmed_at);
+      const createdMs = parseDbTime(row.created_at);
+      const expiresMs = parseDbTime(row.expires_at);
+      return Number.isFinite(confirmedMs) &&
+        observedMs >= confirmedMs - 15 * 60000 &&
+        observedMs <= confirmedMs + 2 * 60000 &&
+        (!Number.isFinite(createdMs) || createdMs <= observedMs) &&
+        (!Number.isFinite(expiresMs) || observedMs < expiresMs);
+    });
+    if (recent) {
+      return finish("already_confirmed", {
+        status: 200, recorded: true, duplicate_proof: true,
+        order_id: recent.id, order_status: "confirmed",
+        confirmation_label: recent.confirmation_label || null,
+        detail: { reason: "already_confirmed_cross_proof_no_utr_notification" }
+      });
+    }
   }
 
   // Duplicate UTR: flag + review, never auto-confirm.
@@ -1113,15 +1473,19 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   // let it confirm or observe a second order. Same-package repeats are
   // NOT deduped here, so two real same-amount credits reported by the
   // same app can still each match an order.
-  if (!utrHash && notificationSource && sourcePackage && Number.isFinite(observedMs)) {
+  if (notificationSource && sourcePackage && Number.isFinite(observedMs)) {
+    // Also covers one app reporting no UTR and another reporting the
+    // UTR for the SAME credit (either direction): prior/current UTR
+    // may be absent, but two different UTRs are distinct credits.
     const priorRows = await env.DB.prepare(
       `SELECT id,order_id,source_package,observed_at,outcome FROM owner_evidence
-        WHERE merchant_id=? AND amount_minor=? AND utr_hash IS NULL
+        WHERE merchant_id=? AND amount_minor=?
+          AND (utr_hash IS NULL OR ? IS NULL)
           AND source IN ('localproof_notification','notification')
-          AND outcome IN ('auto_confirmed','observed','linked')
+          AND outcome IN ('auto_confirmed','observed','linked','already_confirmed')
           AND source_package IS NOT NULL AND source_package<>?
         ORDER BY created_at DESC LIMIT 20`
-    ).bind(merchantId, amountMinor, sourcePackage).all().catch(() => ({ results: [] }));
+    ).bind(merchantId, amountMinor, utrHash, sourcePackage).all().catch(() => ({ results: [] }));
     let prior = (priorRows.results || []).find((row) => {
       const priorMs = parseDbTime(row.observed_at);
       return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 10 * 60 * 1000;
@@ -1136,11 +1500,12 @@ export async function ingestEvidence(env, merchantId, input = {}) {
                 u.linked_order_id AS linked_order_id
            FROM owner_evidence e
            JOIN owner_unmatched_credits u ON u.evidence_id=e.id AND u.status='linked'
-          WHERE e.merchant_id=? AND e.amount_minor=? AND e.utr_hash IS NULL
+          WHERE e.merchant_id=? AND e.amount_minor=?
+            AND (e.utr_hash IS NULL OR ? IS NULL)
             AND e.source IN ('localproof_notification','notification')
             AND e.source_package IS NOT NULL AND e.source_package<>?
           ORDER BY e.created_at DESC LIMIT 20`
-      ).bind(merchantId, amountMinor, sourcePackage).all().catch(() => ({ results: [] }));
+      ).bind(merchantId, amountMinor, utrHash, sourcePackage).all().catch(() => ({ results: [] }));
       prior = (linkedRows.results || []).find((row) => {
         const priorMs = parseDbTime(row.observed_at);
         return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 10 * 60 * 1000;
@@ -1360,8 +1725,9 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   await markObserved(env, order, { utrHash, utrMasked, observedAt });
   await recordBankMatch(env, merchantId, {
     orderId: order.id, source: notificationSource ? "notification" : source,
-    amountMinor, utrHash, utrMasked, status: "matched",
-    detail: { observed_only: true, trusted_package: trusted }
+    amountMinor, utrHash, utrMasked, status: "review",
+    detail: { observed_only: true, trusted_package: trusted,
+      note: "Not a bank tick until a proof confirms exactly once" }
   });
   return finish("observed", {
     status: 202, recorded: true, order_id: order.id, order_status: "observed_paid",
@@ -1809,6 +2175,31 @@ export async function storeScreenshotProof(env, merchantId, orderId, body = {}, 
   }
   const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
+  // Replay idempotency: identical image for the same order returns
+  // the existing proof row instead of storing duplicates.
+  if (orderId) {
+    const existing = await env.DB.prepare(
+      `SELECT id,order_id,content_type,size_bytes,sha256_hex,source
+         FROM owner_screenshot_proofs
+        WHERE merchant_id=? AND order_id=? AND sha256_hex=?
+        ORDER BY created_at ASC LIMIT 1`
+    ).bind(merchantId, orderId, digest).first().catch(() => null);
+    if (existing) {
+      return { ok: true, duplicate: true,
+        screenshot: { ...existing, source: existing.source || source } };
+    }
+    // Upload rate limit per order (fake-screenshot / storage abuse).
+    const uploads = await env.DB.prepare(
+      `SELECT COUNT(*) AS c FROM owner_screenshot_proofs
+        WHERE merchant_id=? AND order_id=?
+          AND datetime(created_at) >= datetime('now','-60 minutes')`
+    ).bind(merchantId, orderId).first().catch(() => null);
+    if (uploads && Number(uploads.c) >= 10) {
+      return { ok: false, status: 429, code: "rate_limited",
+        error: "Too many screenshot uploads for this order. Wait an hour; " +
+          "notification (priority 1) or UTR (priority 2) can still confirm." };
+    }
+  }
   const ocr = body.ocr_text ? extractOcrFields(body.ocr_text) : null;
   const utr = normalizeUtr(body.utr || ocr?.utr || "");
   const claimed = body.claimed_amount_minor ?? body.amount_minor ?? ocr?.amount_minor;
@@ -2339,7 +2730,8 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
           payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
           payee_name: body.payee_name || body.extracted_payee_name,
           paid_at: body.paid_at || body.extracted_paid_at,
-          ocr_text: body.ocr_text, ocr_engine: body.ocr_engine || "mlkit_on_device"
+          ocr_text: body.ocr_text, ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
+          ocr_engine: body.ocr_engine || "mlkit_on_device"
         });
         const { http_status, ...verificationView } = verification;
         return respond({
@@ -2362,7 +2754,8 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
           payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
           payee_name: body.payee_name || body.extracted_payee_name,
           paid_at: body.paid_at || body.extracted_paid_at,
-          ocr_text: body.ocr_text, ocr_engine: body.ocr_engine
+          ocr_text: body.ocr_text, ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
+          ocr_engine: body.ocr_engine
         });
         const { http_status, ...verificationView } = verification;
         return respond({ ...verificationView, bank_verified: false }, http_status || 200);
@@ -3321,6 +3714,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         direction: body.direction || "credit", utr: body.utr,
         observed_at: body.observed_at, order_id: body.order_id,
         auto_confirm: body.auto_confirm, test: body.test, sandbox: body.sandbox,
+        payee_vpa: body.payee_vpa, payee_name: body.payee_name,
         dedupe_key: body.dedupe_key
       });
       return respond(result, result.http_status || 202);
@@ -3700,7 +4094,8 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
         payee_name: body.payee_name || body.extracted_payee_name,
         paid_at: body.paid_at || body.extracted_paid_at,
-        ocr_text: body.ocr_text, ocr_engine: body.ocr_engine
+        ocr_text: body.ocr_text, ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
+          ocr_engine: body.ocr_engine
       });
       const { http_status, ...verificationView } = verification;
       return respond({ ...verificationView, bank_verified: false }, http_status || 200);
@@ -3734,6 +4129,9 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         auto_confirm_screenshot_utr_enabled: settings.auto_confirm_screenshot_utr_enabled,
         screenshot_utr_risk_note: SCREENSHOT_UTR_RISK_NOTE,
         confirmation_label: SCREENSHOT_UTR_LABEL,
+        verification_priority: VERIFICATION_PRIORITY,
+        verification_priority_note: VERIFICATION_PRIORITY_NOTE,
+        verification_waiting_copy: VERIFICATION_WAITING_COPY,
         bank_verified: false
       });
     }
@@ -3913,7 +4311,8 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
           payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
           payee_name: body.payee_name || body.extracted_payee_name,
           paid_at: body.paid_at || body.extracted_paid_at,
-          ocr_text: body.ocr_text, ocr_engine: body.ocr_engine
+          ocr_text: body.ocr_text, ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
+          ocr_engine: body.ocr_engine
         });
         const { http_status, ...verificationView } = verification;
         return respond({ found: true, ...verificationView, bank_verified: false },

@@ -48,7 +48,8 @@ function createD1() {
     "0045_master_settings.sql",
     "0046_master_orders_evidence.sql",
     "0047_screenshot_utr_merchant_intent.sql",
-    "0048_merchant_sign_intent_tests.sql"
+    "0048_merchant_sign_intent_tests.sql",
+    "0049_verification_priority_fraud.sql"
   ]) sqlite.exec(readMigration(name));
   const normalize = (args) => args.map((v) => (v === undefined ? null : v));
   return {
@@ -211,6 +212,9 @@ test("settings defaults: screenshot/UTR toggle ON with risk note, merchant OFF +
   assert.equal(res.data.settings.auto_confirm_screenshot_utr_enabled, true);
   assert.match(res.data.settings.screenshot_utr_risk_note, /fake or edited screenshot/);
   assert.equal(res.data.settings.screenshot_utr_label, SCREENSHOT_UTR_LABEL);
+  assert.deepEqual(res.data.settings.verification_priority.map((x) => x.kind),
+    ["notification", "utr", "screenshot"]);
+  assert.match(res.data.settings.verification_waiting_copy, /notification first/);
   assert.equal(res.data.settings.merchant_intent.enabled, false);
   assert.ok(res.data.settings.merchant_intent_setup_guide.length >= 5);
   assert.match(res.data.settings.merchant_intent_notice, /verified merchant/);
@@ -358,10 +362,15 @@ test("checkout link UTR + screenshot verify; merchant mode order/checkout/test i
   const linkPage = await call(`/pay/${token}`, { auth: false });
   assert.equal(linkPage.status, 200);
   assert.match(linkPage.text, /id="alreadyPaidBtn"/);
-  assert.match(linkPage.text, /Already paid\? Upload screenshot \/ Paste UTR/);
+  assert.match(linkPage.text, /Notification didn't confirm\? Paste UTR \/ Screenshot/);
+  assert.match(linkPage.text, /1\) Notification confirms instantly first/);
   const claim = await call(`/api/v1/checkout/${token}/claim`, { method: "POST", auth: false });
   assert.equal(claim.status, 201, JSON.stringify(claim.data));
-  assert.match(claim.data.verify_html, /Already paid\? Upload screenshot \/ Paste UTR/);
+  assert.match(claim.data.verify_html, /1\. Waiting for notification/);
+  assert.match(claim.data.verify_html, /2\. Notification didn't confirm\? Paste UTR/);
+  assert.match(claim.data.verify_html, /3\. UTR problem\? Upload screenshot/);
+  assert.deepEqual(claim.data.verification_priority.map((x) => x.kind),
+    ["notification", "utr", "screenshot"]);
   assert.match(claim.data.verify_html, /12-digit UTR/);
   assert.match(claim.data.verify_html, /id="pxShotInput"/);
   assert.match(claim.data.verify_html, /Verify \u2014 auto-match/);
@@ -426,7 +435,7 @@ test("checkout link UTR + screenshot verify; merchant mode order/checkout/test i
   const page = await call(`/c/${checkoutToken}`, { auth: false });
   assert.equal(page.status, 200);
   assert.match(page.text, /Pay with your UPI app \(merchant payment\)/);
-  assert.match(page.text, /Already paid\? Upload screenshot \/ Paste UTR/);
+  assert.match(page.text, /1\. Waiting for notification/);
   assert.match(page.text, /id="pxUtrInput"/);
   assert.match(page.text, /id="pxShotInput"/);
   assert.match(page.text, /Verify \u2014 auto-match/);
@@ -567,4 +576,153 @@ test("no business UPI: personal test matrix + QR import endpoints", async () => 
   const settings = await call("/api/v1/owner/master/settings");
   assert.equal(settings.data.settings.merchant_intent.enabled, false);
   assert.equal(settings.data.settings.merchant_intent.vpa, null);
+});
+
+test("priority cross-proof: notification/UTR/screenshot any one confirms exactly once", async () => {
+  const { db, call, createOrder, orderRow, ledgerCount } = await setup();
+  const notify = (body) => call("/api/v1/owner/local-proof/evidence", {
+    method: "POST",
+    body: { source: "localproof_notification", direction: "credit",
+      observed_at: new Date().toISOString(), ...body }
+  });
+  const unmatched = () => db.sqlite.prepare(
+    "SELECT COUNT(*) AS c FROM owner_unmatched_credits WHERE status='open'").get().c;
+
+  // 1) Notification first (no UTR) -> UTR paste + screenshot are
+  // idempotent duplicates; a different UTR is suspicious review.
+  const a = await createOrder(31000);
+  const n1 = await notify({ source_package: "net.one97.paytm",
+    amount_minor: 31000, order_id: a.id });
+  assert.equal(n1.data.outcome, "auto_confirmed", JSON.stringify(n1.data));
+  assert.equal(n1.data.priority_rank, 1);
+  assert.equal(orderRow(a.id).confirmation_label, "Auto-confirmed Notification matched");
+  const utrAfter = await call("/api/v1/owner/verify-payment", {
+    method: "POST", body: { order_id: a.id, utr: "710000000001", amount_minor: 31000 }
+  });
+  assert.equal(utrAfter.status, 200, JSON.stringify(utrAfter.data));
+  assert.equal(utrAfter.data.outcome, "already_confirmed");
+  assert.equal(utrAfter.data.priority_rank, 2);
+  const shotAfter = await call(`/api/v1/owner/master/orders/${a.id}/screenshot`, {
+    method: "POST",
+    body: { filename: "proof.png", content_type: "image/png", data_base64: PNG_1X1,
+      ocr_engine: "mlkit_on_device",
+      ocr_text: "Payment Successful Paid to Example Owner owner@upi ₹310.00 UTR 710000000001" }
+  });
+  assert.equal(shotAfter.data.verification.outcome, "already_confirmed",
+    JSON.stringify(shotAfter.data));
+  const diffUtr = await call("/api/v1/owner/verify-payment", {
+    method: "POST", body: { order_id: a.id, utr: "710000000099", amount_minor: 31000 }
+  });
+  assert.equal(diffUtr.status, 409);
+  assert.equal(diffUtr.data.code, "already_confirmed_different_utr");
+  assert.equal(ledgerCount(a.id), 1);
+  assert.equal(unmatched(), 0);
+
+  // 2) UTR confirms (notification failed) -> delayed no-UTR
+  // notification is the same payment: already_confirmed, and it must
+  // NOT confirm the second same-amount pending order or go unmatched.
+  const b = await createOrder(32000);
+  const utrFirst = await call("/api/v1/owner/verify-payment", {
+    method: "POST", body: { order_id: b.id, utr: "710000000002", amount_minor: 32000 }
+  });
+  assert.equal(utrFirst.data.auto_confirmed, true);
+  assert.equal(utrFirst.data.confirmation_label, SCREENSHOT_UTR_LABEL);
+  const c = await createOrder(32000);
+  const lateNotify = await notify({ source_package: "indwin.c3.shareapp",
+    amount_minor: 32000 });
+  assert.equal(lateNotify.data.outcome, "already_confirmed",
+    JSON.stringify(lateNotify.data));
+  assert.equal(lateNotify.data.order_id, b.id);
+  assert.equal(orderRow(c.id).status, "pending");
+  assert.equal(ledgerCount(b.id), 1);
+  assert.equal(ledgerCount(c.id), 0);
+  assert.equal(unmatched(), 0);
+  // Same-UTR notification replay also idempotent.
+  const sameUtrNotify = await notify({ source_package: "net.one97.paytm",
+    amount_minor: 32000, utr: "710000000002" });
+  assert.equal(sameUtrNotify.data.outcome, "already_confirmed");
+  assert.equal(ledgerCount(b.id), 1);
+
+  // 3) Screenshot OCR confirms -> notification with same UTR duplicate.
+  const d = await createOrder(33000);
+  const shotFirst = await call(`/api/v1/owner/master/orders/${d.id}/screenshot`, {
+    method: "POST",
+    body: { filename: "proof2.png", content_type: "image/png", data_base64: PNG_1X1,
+      ocr_engine: "mlkit_on_device",
+      ocr_text: "Payment Successful Paid to Example Owner owner@upi ₹330.00 UTR 710000000003" }
+  });
+  // Same 1x1 image as order A screenshot: duplicate-image block would
+  // fire, so this must instead be a fresh image in real use. Assert
+  // the fraud control, then confirm D by UTR for the notify check.
+  assert.equal(shotFirst.data.verification.outcome, "duplicate_screenshot",
+    JSON.stringify(shotFirst.data));
+  const dUtr = await call("/api/v1/owner/verify-payment", {
+    method: "POST", body: { order_id: d.id, utr: "710000000003", amount_minor: 33000 }
+  });
+  assert.equal(dUtr.data.auto_confirmed, true);
+  const dNotify = await notify({ source_package: "net.one97.paytm",
+    amount_minor: 33000, utr: "710000000003", order_id: d.id });
+  assert.equal(dNotify.data.outcome, "already_confirmed");
+  assert.equal(ledgerCount(d.id), 1);
+
+  // Audit log + suspicious review recorded, raw UTR never in audit.
+  const audits = db.sqlite.prepare(
+    "SELECT action,metadata_json FROM audit_logs WHERE action LIKE 'payment.%'").all();
+  assert.ok(audits.length >= 6, JSON.stringify(audits));
+  assert.ok(!audits.some((r) => /7100000000/.test(r.metadata_json || "")));
+  const suspicious = db.sqlite.prepare(
+    "SELECT COUNT(*) AS c FROM owner_utr_reviews WHERE status='open'").get().c;
+  assert.ok(suspicious >= 2);
+});
+
+test("fraud controls: amount required, screenshot success, rate limit", async () => {
+  const { call, createOrder, orderRow, ledgerCount } = await setup();
+  // UTR alone (no exact amount stated) never confirms.
+  const a = await createOrder(34000);
+  const noAmount = await call("/api/v1/owner/verify-payment", {
+    method: "POST", body: { order_id: a.id, utr: "720000000001" }
+  });
+  assert.equal(noAmount.status, 422);
+  assert.equal(noAmount.data.code, "amount_required");
+  assert.equal(orderRow(a.id).status, "observed_paid");
+  assert.equal(ledgerCount(a.id), 0);
+
+  // Screenshot OCR without a success marker -> review, never confirm.
+  const b = await createOrder(35000);
+  const noSuccess = await call(`/api/v1/owner/master/orders/${b.id}/screenshot`, {
+    method: "POST",
+    body: { filename: "proof.png", content_type: "image/png", data_base64: PNG_1X1,
+      ocr_engine: "mlkit_on_device",
+      ocr_text: "Paid to Example Owner owner@upi ₹350.00 UTR 720000000002" }
+  });
+  assert.equal(noSuccess.data.verification.outcome, "review",
+    JSON.stringify(noSuccess.data));
+  assert.equal(noSuccess.data.verification.reason, "screenshot_success_not_readable");
+  assert.equal(ledgerCount(b.id), 0);
+  // ocr_failed flag from the owner app is honoured server-side.
+  const failedFlag = await call("/api/v1/owner/verify-payment", {
+    method: "POST",
+    body: { order_id: b.id, utr: "720000000003", amount_minor: 35000,
+      extracted_amount_minor: 35000, extracted_payee_vpa: "owner@upi",
+      ocr_engine: "mlkit_on_device", ocr_failed: true }
+  });
+  assert.equal(failedFlag.data.reason, "ocr_says_payment_failed");
+  assert.equal(ledgerCount(b.id), 0);
+
+  // Rate limit: 8 failed attempts in 15 min -> 429, even for the
+  // correct UTR; notification priority 1 remains available.
+  const c = await createOrder(36000);
+  for (let i = 0; i < 8; i++) {
+    const miss = await call("/api/v1/owner/verify-payment", {
+      method: "POST",
+      body: { order_id: c.id, utr: "73000000000" + i, amount_minor: 1 }
+    });
+    assert.equal(miss.status, 422, JSON.stringify(miss.data));
+  }
+  const limited = await call("/api/v1/owner/verify-payment", {
+    method: "POST", body: { order_id: c.id, utr: "730000000099", amount_minor: 36000 }
+  });
+  assert.equal(limited.status, 429, JSON.stringify(limited.data));
+  assert.equal(limited.data.code, "rate_limited");
+  assert.equal(ledgerCount(c.id), 0);
 });

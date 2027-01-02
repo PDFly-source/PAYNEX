@@ -1,5 +1,5 @@
 import { buildUpiIntent, buildIntentForOrder, simplifyUpiIntent, upiOpenVariantsFromIntent } from "./providers/upi-intent.js";
-import { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_RISK_NOTE } from "./verify-intent.js";
+import { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_RISK_NOTE, VERIFICATION_PRIORITY, VERIFICATION_PRIORITY_NOTE, VERIFICATION_WAITING_COPY } from "./verify-intent.js";
 import { CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_INTENT_NOTICE, checkoutSuccessHtml, checkoutPrimaryHtml, checkoutFallbackHtml, checkoutVerifyHtml } from "./checkout-ui.js";
 import { verifyNativeOwnerAccess, sha256Hex, getOwnerAllowlistEmail } from "./native-owner-auth.js";
 import { enqueueConfirmedWebhook, generateQrSvg } from "./gateway.js";
@@ -397,8 +397,8 @@ ${CHECKOUT_SUCCESS_CSS}
     </div>
     <div id="stage">
       <button class="btn" id="claimBtn">Proceed to Pay ${amountText}</button>
-      <button class="btn" id="alreadyPaidBtn" style="background:linear-gradient(135deg,#A6E22E,#00D0FF);color:#04101E;min-height:56px">Already paid? Upload screenshot / Paste UTR</button>
-      <div class="muted" style="margin-top:8px;text-align:center">Paid already? Tap above — paste your 12-digit UTR or upload the payment screenshot and it auto-matches.</div>
+      <button class="btn" id="alreadyPaidBtn" style="background:linear-gradient(135deg,#A6E22E,#00D0FF);color:#04101E;min-height:56px">Notification didn't confirm? Paste UTR / Screenshot</button>
+      <div class="muted" style="margin-top:8px;text-align:center">1) Notification confirms instantly first. 2) Paste UTR only if it fails. 3) Screenshot only if the UTR has a problem.</div>
     </div>
     <div id="msg" class="muted" style="margin-top:12px">Money goes directly to the owner's UPI account. PAYNEX never holds funds.</div>
     ${checkoutSuccessHtml()}
@@ -437,9 +437,8 @@ async function claimOrder() {
     qrWrap.innerHTML = data.qr_svg;
     stage.appendChild(qrWrap);
   }
-  // Screenshot/UTR verify DIRECTLY under the QR (owner report
-  // 2027-01-02: it was buried below every pay option + guidance and
-  // payers never saw it). Primary pay paths follow below it.
+  // Verification priority DIRECTLY under the QR: 1 notification
+  // waiting, 2 UTR, 3 screenshot. Primary pay paths follow below.
   const verifyWrap = document.createElement("div");
   verifyWrap.innerHTML = data.verify_html || "";
   if (verifyWrap.firstElementChild) stage.appendChild(verifyWrap.firstElementChild);
@@ -482,7 +481,7 @@ async function claimOrder() {
         window.showPaynexSuccess("\u20B9" + amountText, label);
         return;
       }
-      if (ok) setMsg(d.note || "Recorded. Waiting for confirmation (Bank verified: No).", "ok");
+      if (ok) setMsg(d.note || "Recorded. Waiting — 1) notification first, 2) UTR, 3) screenshot (Bank verified: No).", "ok");
       else setMsg(d.error || "Failed", "err");
     }
   });
@@ -516,7 +515,7 @@ async function claimOrder() {
           return;
         }
         if (d.status === "observed_paid") {
-          setMsg("Payment observed. Awaiting confirmation \u2014 this is not bank verified.", "ok");
+          setMsg("Payment observed. Waiting — 1) notification first, 2) UTR if it fails, 3) screenshot if UTR has a problem. Bank verified: No.", "ok");
         }
         if (["cancelled", "rejected", "expired"].includes(d.status)) {
           setMsg("This payment is " + d.status + ".", "err");
@@ -692,6 +691,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         verify_html: checkoutVerifyHtml({
           amountText: (Number(created.body.order.payable_amount_minor) / 100).toFixed(2)
         }),
+        verification_priority: VERIFICATION_PRIORITY,
+        verification_priority_note: VERIFICATION_PRIORITY_NOTE,
+        verification_waiting_copy: VERIFICATION_WAITING_COPY,
         qr_svg: qrSvg,
         status: "pending",
         bank_verified: false,
@@ -720,6 +722,8 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         expires_at: order.expires_at,
         observed_at: order.observed_at || null,
         confirmed_at: order.confirmed_at || null,
+        verification_priority: VERIFICATION_PRIORITY,
+        verification_waiting_copy: VERIFICATION_WAITING_COPY,
         rejected_at: order.rejected_at || null,
         bank_verified: false
       }, 200, origin);
@@ -753,9 +757,10 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
           order, source: "checkout_screenshot", screenshot_id: stored.screenshot.id,
           utr: body.utr, amount_minor: body.amount_minor,
           extracted_amount_minor: body.extracted_amount_minor,
-          payee_vpa: body.payee_vpa || (body.utr ? order.upi_id : null),
+          payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
           payee_name: body.payee_name,
           paid_at: body.paid_at, ocr_text: body.ocr_text,
+          ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
           ocr_engine: body.ocr_engine
         });
         const { http_status, webhook, ...view } = verification;
@@ -767,9 +772,10 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         order, source: "checkout_utr", utr: body.utr,
         amount_minor: body.amount_minor,
         extracted_amount_minor: body.extracted_amount_minor,
-        payee_vpa: body.payee_vpa || order.upi_id,
+        payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
         payee_name: body.payee_name,
         paid_at: body.paid_at, ocr_text: body.ocr_text,
+        ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
         ocr_engine: body.ocr_engine
       });
       const { http_status, webhook, ...view } = verification;

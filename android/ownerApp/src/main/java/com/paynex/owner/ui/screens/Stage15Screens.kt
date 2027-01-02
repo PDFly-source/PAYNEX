@@ -69,7 +69,7 @@ enum class MoreSection(val title: String, val subtitle: String) {
     Customize("Customize", "AMOLED, accent, glass, layout, branding"),
     Customers("Customers", "VIP / block"),
     Unmatched("Unmatched Inbox", "Payments needing a match"),
-    VerifyUtr("Screenshot / UTR Verify", "OCR + 12-digit UTR auto-confirm"),
+    VerifyUtr("UTR / Screenshot Verify", "Notification first, then UTR, then screenshot OCR"),
     MerchantIntent("Merchant Intent Mode", "Merchant VPA no-block UPI intent")
 }
 

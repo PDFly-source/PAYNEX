@@ -24,8 +24,8 @@
  *    animation always plays.
  */
 
-import { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_LABEL } from "./verify-intent.js";
-export { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_LABEL };
+import { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_LABEL, VERIFICATION_PRIORITY, VERIFICATION_PRIORITY_NOTE, VERIFICATION_WAITING_COPY } from "./verify-intent.js";
+export { MERCHANT_INTENT_NOTICE, SCREENSHOT_UTR_LABEL, VERIFICATION_PRIORITY, VERIFICATION_PRIORITY_NOTE, VERIFICATION_WAITING_COPY };
 
 export const CHECKOUT_INTENT_NOTICE =
   "Open UPI App may be blocked: since 1 April 2024 NPCI does not allow " +
@@ -283,28 +283,30 @@ export function checkoutFallbackHtml({ upiId, payeeName, amountText, variants, m
 }
 
 /**
- * Screenshot/UTR verification block: payer pastes the 12-digit UTR +
- * exact paid amount (auto-confirms on exact amount + unique UTR +
- * payee match when the owner toggle is ON), or uploads the payment
- * screenshot (stored; owner app OCRs and verifies it — this page does
- * no OCR and the server does none either). Wired by
+ * Verification priority block: 1 notification waiting (instant),
+ * 2 UTR paste only if notification fails, 3 screenshot only if UTR
+ * has a problem (stored; owner app OCRs — this page/server do no
+ * OCR). Wired by
  * window.wirePaynexVerify in CHECKOUT_SUCCESS_JS.
  */
 export function checkoutVerifyHtml({ amountText }) {
-  return `<section class="px-verify" id="pxVerify" aria-label="Already paid? Upload screenshot or paste UTR to verify">
-    <h3>Already paid? Upload screenshot / Paste UTR</h3>
-    <p>Paste the 12-digit UTR (reference number) from your UPI app success screen \u2014 it auto-matches and confirms automatically as \u201c${escHtml(SCREENSHOT_UTR_LABEL)}\u201d on an exact amount + unique UTR match. You can also upload your payment screenshot. Bank verified: No.</p>
+  return `<section class="px-verify" id="pxVerify" aria-label="Payment confirmation priority: notification first, then UTR, then screenshot">
+    <h3>1. Waiting for notification — instant confirmation</h3>
+    <p>${escHtml(VERIFICATION_WAITING_COPY)} As soon as the owner's UPI/bank credit notification matches, this page confirms automatically — you do not need to paste a UTR or upload a screenshot. Bank verified: No.</p>
+    <h3 style="margin-top:16px;font-size:17px">2. Notification didn't confirm? Paste UTR</h3>
+    <p>Only if the notification fails: paste the 12-digit UTR (reference number) from your UPI app success screen with the exact amount — it auto-matches as \u201c${escHtml(SCREENSHOT_UTR_LABEL)}\u201d on an exact amount + unique UTR match.</p>
     <label for="pxUtrInput">Paste 12-digit UTR<input type="text" id="pxUtrInput" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="e.g. 412345678901"></label>
     <label for="pxUtrAmount">Exact amount paid (\u20B9)<input type="number" id="pxUtrAmount" inputmode="decimal" step="0.01" min="0" value="${escHtml(amountText)}"></label>
+    <h3 style="margin-top:16px;font-size:17px">3. UTR problem? Upload screenshot</h3>
+    <p>Only if the UTR has a problem: upload the payment success screenshot. It is stored and OCR-verified in the owner app (UTR + exact amount + payee + success must read clearly).</p>
     <label class="px-shot" for="pxShotInput">\uD83D\uDCF7 Upload payment screenshot</label>
     <input type="file" id="pxShotInput" accept="image/png,image/jpeg,image/webp">
     <div class="px-shot-name" id="pxShotName" aria-live="polite"></div>
     <button class="px-verify-btn" type="button" id="pxUtrBtn">Verify \u2014 auto-match</button>
     <div class="px-verify-result" id="pxVerifyResult" role="status" aria-live="polite"></div>
-    <p class="px-warn">Screenshot + UTR together verifies instantly. Screenshot alone is stored and OCR-verified in the owner app. Use only your real payment screenshot/UTR \u2014 a fake screenshot or invented UTR may be rejected on owner review and can get this checkout blocked.</p>
+    <p class="px-warn">Any one proof confirms exactly once — if the notification confirms first, UTR/screenshot are only duplicates and never double-confirm. Duplicate UTR/screenshot, replay and repeated attempts are blocked and reviewed. Use only your real payment UTR/screenshot.</p>
   </section>`;
 }
-
 /**
  * Client JS (no template literals inside, safe to embed in a page
  * template). Defines:
@@ -650,7 +652,7 @@ export const CHECKOUT_SUCCESS_JS = `
           ". Payment confirmed. Bank verified: No."));
       } else if (ok) {
         resultEl.textContent = data.note ||
-          "Recorded. Waiting for confirmation (Bank verified: No).";
+          "Recorded. Waiting — 1) notification first, 2) UTR, 3) screenshot (Bank verified: No).";
       } else {
         resultEl.textContent = (data && data.error) ||
           "Could not verify. Check the 12-digit UTR and exact amount, then try again.";
@@ -676,7 +678,7 @@ export const CHECKOUT_SUCCESS_JS = `
       var utr = cleanUtr();
       var file = shotInput && shotInput.files && shotInput.files[0];
       if (!file && !/^\d{12}$/.test(utr)) {
-        report({ error: "Paste the exact 12-digit UTR from your UPI app, or upload your payment screenshot." }, false);
+        report({ error: "Notification confirms first. If it failed, paste the exact 12-digit UTR; upload a screenshot only if the UTR has a problem." }, false);
         if (utrInput) utrInput.focus();
         return;
       }
@@ -694,9 +696,7 @@ export const CHECKOUT_SUCCESS_JS = `
         if (!url) throw new Error("verify url missing");
         var body = {
           utr: utr || undefined,
-          amount_minor: amountMinor(),
-          payee_vpa: opts.payeeVpa || undefined,
-          payee_name: opts.payeeName || undefined
+          amount_minor: amountMinor()
         };
         if (file) {
           var shot = await readScreenshot(file);
@@ -731,8 +731,8 @@ export const CHECKOUT_SUCCESS_JS = `
         shotName.textContent = file
           ? "Screenshot selected: " + file.name +
             (/^\d{12}$/.test(cleanUtr())
-              ? " \u2014 tap Verify to auto-match now."
-              : " \u2014 paste the 12-digit UTR too for instant auto-match, or tap Verify to send it for owner OCR.")
+              ? " \u2014 tap Verify to auto-match now (UTR priority 2)."
+              : " \u2014 screenshot is priority 3: tap Verify to send it for owner OCR, or paste the UTR (priority 2) if you have it.")
           : "";
       }
     });

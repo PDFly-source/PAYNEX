@@ -20,12 +20,33 @@ import java.time.ZoneOffset
  */
 object VerifyIntentCore {
     const val SCREENSHOT_UTR_LABEL = "Auto-confirmed • Screenshot/UTR matched"
+    /** Owner priority: 1 notification instant, 2 UTR only if it fails,
+     * 3 screenshot OCR only if UTR has a problem. Any one confirms
+     * exactly once; later proofs never double-ledger/webhook. */
+    val VERIFICATION_PRIORITY: List<Pair<String, String>> = listOf(
+        "1. Notification (instant)" to
+            "Trusted UPI/bank credit notification auto-confirms first — no UTR needed, no waiting.",
+        "2. UTR ID (only if notification fails)" to
+            "Paste the 12-digit UTR + exact amount only when the notification did not confirm.",
+        "3. Screenshot (only if UTR has a problem)" to
+            "Upload the screenshot last; OCR must read UTR + exact amount + payee + success."
+    )
+    const val VERIFICATION_PRIORITY_NOTE =
+        "Verification priority: 1) Notification first — instant auto-confirm, no waiting " +
+            "for UTR. 2) UTR ID second — only if the notification fails. 3) Screenshot " +
+            "third — only if the UTR has a problem. Any one proof confirms exactly once. " +
+            "Bank verified: No."
+    const val VERIFICATION_WAITING_COPY =
+        "Waiting for payment confirmation — 1) notification first (instant), " +
+            "2) UTR ID if the notification fails, 3) screenshot if the UTR has a problem."
     const val SCREENSHOT_UTR_RISK_NOTE =
-        "Screenshot/UTR auto-confirm is ON: exact amount + unique 12-digit UTR + " +
-            "payee match confirms automatically. A fake/edited screenshot or an " +
-            "invented UTR from anyone with the checkout link can confirm an order " +
-            "you were not paid for. Bank verified stays No — this is not bank " +
-            "verification. Turn it OFF to send every screenshot/UTR to review."
+        "Priority: notification first (instant), UTR second only if notification fails, " +
+            "screenshot third only if UTR has a problem. UTR/screenshot auto-confirm is ON: " +
+            "exact amount + unique 12-digit UTR (screenshot also OCR payee + success) " +
+            "confirms automatically. A fake/edited screenshot or invented UTR can confirm " +
+            "an unpaid order — duplicate UTR/screenshot, replay, mismatch and repeated " +
+            "attempts are blocked, rate-limited and sent to suspicious review. Bank " +
+            "verified stays No. Turn it OFF to send every UTR/screenshot to review."
     const val MERCHANT_INTENT_NOTICE =
         "No business UPI ID needed: personal QR-first is your system (scan / " +
             "save QR + gallery, copy UPI+amount, pay to mobile, notification + " +
@@ -52,10 +73,8 @@ object VerifyIntentCore {
             "NPCI disallows app-to-app intent to a personal VPA since 1 Apr 2024, " +
                 "so some apps block it. Run the \u20B91 test matrix per installed app; " +
                 "PAYNEX puts apps that accepted first and blocked apps last.",
-        "4. Automatic confirmation" to
-            "Trusted UPI/bank credit notification (exact amount + unique UTR, or " +
-                "strict no-UTR match) auto-confirms; screenshot/UTR verify is the " +
-                "backup. bank_verified stays No — honest labels, no fake verification."
+        "4. Automatic confirmation (priority order)" to
+            VERIFICATION_PRIORITY_NOTE
     )
 
     val PROVIDER_LINK_PAYMENT_QUESTION =

@@ -380,9 +380,29 @@ The Android client also calls these; all are served with the same semantics:
   `paise_mode:"exact|unique_offset"`.
 
 
-## Screenshot/UTR verification + Merchant Intent Mode (migration 0047)
+## Verification priority + Merchant Intent Mode (migrations 0047/0049)
 
-### Screenshot/UTR auto-confirm
+**Owner priority (2027-01-02): 1) Notification first — instant
+auto-confirm, no waiting for UTR. 2) UTR ID second — only when the
+notification fails. 3) Screenshot third — only when the UTR has a
+problem; OCR must read UTR + exact amount + payee + success.**
+Any one proof confirms **exactly once**: the same payment arriving
+again by another proof (notification+UTR+screenshot, any order) is
+`already_confirmed`/duplicate and never double-ledgers or
+double-webhooks; a different UTR/amount after confirmation is
+suspicious review. Settings/checkout/status responses carry
+`verification_priority`, `verification_priority_note` and
+`verification_waiting_copy`; Collect/checkout waiting UI shows the
+same 1→2→3 order. Fraud controls: global duplicate-UTR block
+(orders/ledger/evidence/verifications/bank-matches/screenshots/
+personal lane), duplicate screenshot SHA-256 block, exact
+amount/payee/time-window checks, screenshot success-marker
+requirement, 8 failed attempts/15 min/order rate limit (429;
+notification still confirms), 10 screenshot uploads/hour/order,
+suspicious-review queue (`owner_utr_reviews`) and an append-only
+audit log (`audit_logs`, masked UTR only) for every outcome.
+
+### UTR/screenshot auto-confirm (priority 2/3)
 
 Toggle `auto_confirm_screenshot_utr_enabled` in master settings,
 **default ON** (owner decision). Settings responses include
@@ -392,17 +412,17 @@ confirm an unpaid order — that risk is shown wherever the toggle
 lives. OFF sends every submission to observed review.
 
 Auto-confirm requires ALL of: toggle ON; pending/observed **live**
-unexpired order; UTR exactly 12 digits; UTR unique (not confirmed,
-auto-confirmed or claimed on another open order — duplicate UTR is
-blocked to review); exact amount; payee VPA/name match when
-supplied/extracted (screenshot sources require readable payee);
-extracted paid-at inside the order window (±5 min) when readable;
-OCR does not say payment failed. Confirmation goes through the same
+unexpired order; UTR exactly 12 digits; UTR globally unique;
+**stated** exact amount (never guessed from the order — UTR proof
+needs typed/extracted amount, screenshot proof needs OCR amount);
+payee VPA/name match when supplied/extracted (screenshot proof
+requires readable payee + success marker + no failed marker);
+extracted paid-at inside the order window (±5 min) when readable. Confirmation goes through the same
 exactly-once path as notification auto-confirm (one ledger entry, one
 gateway webhook, receipt from the order) with label
 **`Auto-confirmed • Screenshot/UTR matched`**,
 `confirmation_source:"screenshot_utr"`, `bank_verified:false`.
-Same order + same UTR replay is idempotent `already_confirmed`.
+Cross-proof replay is idempotent `already_confirmed` (see priority above).
 
 OCR: **server does no OCR** and checkout does no OCR (no Tesseract).
 Owner app runs ML Kit on-device text recognition and sends extracted

@@ -24,13 +24,38 @@
  */
 
 export const SCREENSHOT_UTR_LABEL = "Auto-confirmed • Screenshot/UTR matched";
+export const NOTIFICATION_LABEL = "Auto-confirmed Notification matched";
+/** Owner priority (2027-01-02, after UTR-paste device proof):
+ * 1 notification instant, 2 UTR only if notification fails,
+ * 3 screenshot OCR only if UTR has a problem. Any ONE confirms,
+ * exactly once; later proofs of the same payment are idempotent. */
+export const VERIFICATION_PRIORITY = [
+  { rank: 1, kind: "notification", label: "1. Notification (instant)",
+    detail: "Trusted UPI/bank credit notification auto-confirms first — no UTR needed, no waiting." },
+  { rank: 2, kind: "utr", label: "2. UTR ID (only if notification fails)",
+    detail: "Paste the 12-digit UTR + exact amount only when the notification did not confirm." },
+  { rank: 3, kind: "screenshot", label: "3. Screenshot (only if UTR has a problem)",
+    detail: "Upload the payment screenshot last; OCR must read UTR + exact amount + payee + success." }
+];
+export const VERIFICATION_PRIORITY_NOTE =
+  "Verification priority: 1) Notification first — instant auto-confirm, no waiting for UTR. " +
+  "2) UTR ID second — only if the notification fails. 3) Screenshot third — only if the UTR " +
+  "has a problem; OCR reads the UTR/amount/payee. Any one proof confirms exactly once; " +
+  "the same payment arriving again by another proof never double-confirms, double-ledgers " +
+  "or double-webhooks. Bank verified: No.";
+export const VERIFICATION_WAITING_COPY =
+  "Waiting for payment confirmation — 1) notification first (instant), " +
+  "2) UTR ID if the notification fails, 3) screenshot if the UTR has a problem.";
 export const SCREENSHOT_UTR_RISK_NOTE =
-  "Screenshot/UTR auto-confirm is ON: a payment confirms automatically when a " +
-  "12-digit UTR matches a pending live order's exact amount, is unique, and the " +
-  "payee matches. A fake or edited screenshot, or an invented UTR from anyone " +
-  "with the checkout link, can confirm an order you were not paid for. " +
-  "bank_verified stays false — this is not bank verification. Turn " +
-  "auto_confirm_screenshot_utr_enabled off to send every screenshot/UTR to " +
+  "Priority: notification first (instant), UTR second only if notification fails, " +
+  "screenshot third only if UTR has a problem. Screenshot/UTR auto-confirm is ON: a " +
+  "payment confirms automatically when a unique 12-digit UTR matches a pending live " +
+  "order's exact amount (and, for screenshots, OCR payee + success). A fake or edited " +
+  "screenshot, or an invented UTR from anyone with the checkout link, can confirm an " +
+  "order you were not paid for — duplicate UTR/screenshot, replay, amount/payee/time " +
+  "mismatch and repeated attempts are blocked, rate-limited and sent to suspicious " +
+  "review with an audit log. bank_verified stays false — this is not bank verification. " +
+  "Turn auto_confirm_screenshot_utr_enabled off to send every UTR/screenshot to " +
   "Observed Review instead.";
 
 export const MERCHANT_INTENT_NOTICE =

@@ -231,17 +231,19 @@ export function handleWebhook(body) {
    in client code.
 
 
-## Hosted checkout: screenshot/UTR verify + Merchant Intent Mode
+## Hosted checkout: verification priority + Merchant Intent Mode
 
-Hosted checkout (`/c/:token`) shows a verify block: payer types the
-12-digit UTR + exact amount, or uploads a payment screenshot
-(downscaled in-browser; no client/server OCR). With a typed UTR the
-server verifies immediately and may auto-confirm with label
+Hosted checkout (`/c/:token`) waiting state is **1) notification
+first (instant), 2) UTR ID only if the notification fails, 3)
+screenshot only if the UTR has a problem** (downscaled in-browser;
+no client/server OCR; screenshot-only uploads queue for owner-app
+OCR). UTR/screenshot may auto-confirm with label
 `Auto-confirmed • Screenshot/UTR matched`, `bank_verified:false`
-(exact amount + unique UTR + payee match; duplicate/mismatch go to
-owner review). Screenshot-only uploads are stored for owner-app
-on-device OCR review. The `order.confirmed` webhook fires exactly
-once through the same path as notification auto-confirm.
+(stated exact amount + globally unique UTR; screenshot also OCR
+payee+success; duplicate/replay/mismatch/rate-limit go to
+suspicious review with audit log). Any one proof confirms exactly
+once — later proofs of the same payment never double-ledger or
+double-webhook; the `order.confirmed` webhook fires once.
 
 When the owner enables Merchant Intent Mode, new live orders snapshot
 `collection_mode:"merchant_intent"` and checkout uses the merchant

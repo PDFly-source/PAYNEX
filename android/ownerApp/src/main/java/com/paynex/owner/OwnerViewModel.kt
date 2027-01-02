@@ -961,7 +961,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             res.optBoolean("auto_confirmed", false) ->
                 "${label.ifBlank { VerifyIntentCore.SCREENSHOT_UTR_LABEL }} • Bank verified: No"
             res.optBoolean("already_confirmed", false) ->
-                "Already confirmed (same UTR) • Bank verified: No"
+                "Already confirmed by an earlier proof — exactly once, no double ledger/webhook • Bank verified: No"
             outcome == "screenshot_stored_review" ->
                 "Screenshot stored for OCR review — not confirmed yet"
             else -> "Sent to review: ${reason.ifBlank { outcome }} • Bank verified: No"
@@ -995,6 +995,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                     fields.payeeName?.let { body.put("extracted_payee_name", it) }
                     fields.paidAtIso?.let { body.put("extracted_paid_at", it) }
                     if (fields.failed) body.put("ocr_failed", true)
+                    if (fields.success) body.put("ocr_success", true)
                     body.put("ocr_engine", ScreenshotOcr.ENGINE)
                 }
                 if (!screenshotId.isNullOrBlank()) body.put("screenshot_id", screenshotId)
@@ -1033,6 +1034,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 fields.payeeName?.let { body.put("extracted_payee_name", it) }
                 fields.paidAtIso?.let { body.put("extracted_paid_at", it) }
                 if (fields.failed) body.put("ocr_failed", true)
+                if (fields.success) body.put("ocr_success", true)
                 val (_, res) = withValidToken {
                     PaynexApi.postOrderScreenshot(_ui.value.baseUrl, it, orderId, body)
                 }

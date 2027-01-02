@@ -122,6 +122,12 @@ class VerifyIntentCoreTest {
             VerifyIntentCore.SCREENSHOT_UTR_LABEL
         )
         assertTrue(VerifyIntentCore.SCREENSHOT_UTR_RISK_NOTE.contains("fake"))
+        assertEquals(
+            listOf("1. Notification (instant)",
+                "2. UTR ID (only if notification fails)",
+                "3. Screenshot (only if UTR has a problem)"),
+            VerifyIntentCore.VERIFICATION_PRIORITY.map { it.first })
+        assertTrue(VerifyIntentCore.VERIFICATION_WAITING_COPY.contains("notification first"))
         assertTrue(VerifyIntentCore.MERCHANT_INTENT_NOTICE.contains("No business UPI ID needed"))
         assertEquals(5, VerifyIntentCore.MERCHANT_SETUP_GUIDE.size)
         assertEquals(4, VerifyIntentCore.PERSONAL_FIRST_GUIDE.size)

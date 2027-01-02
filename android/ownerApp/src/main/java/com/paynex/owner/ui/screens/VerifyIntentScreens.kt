@@ -94,8 +94,12 @@ fun ScreenshotUtrVerifyCard(state: OwnerUiState, vm: OwnerViewModel, order: Orde
                 fields.amountMinor?.let {
                     amount = String.format(java.util.Locale.US, "%.2f", it / 100.0)
                 }
-                if (!fields.utr.isNullOrBlank() && !fields.failed) {
-                    // OCR found the UTR: auto-match right away, no extra tap.
+                if (!fields.utr.isNullOrBlank() && !fields.failed && fields.success &&
+                    fields.amountMinor != null &&
+                    (!fields.payeeVpa.isNullOrBlank() || !fields.payeeName.isNullOrBlank())
+                ) {
+                    // Screenshot priority 3: OCR read UTR+amount+payee+
+                    // success — auto-match right away, no extra tap.
                     ocrStatus = "OCR found UTR ${fields.utr} • amount " +
                         "${fields.amountMinor?.let { OwnerCore.formatMinor(it) } ?: "not found"} " +
                         "— auto-matching…"
@@ -106,7 +110,8 @@ fun ScreenshotUtrVerifyCard(state: OwnerUiState, vm: OwnerViewModel, order: Orde
                         "${fields.amountMinor?.let { OwnerCore.formatMinor(it) } ?: "not found"} • " +
                         "payee ${fields.payeeVpa ?: fields.payeeName ?: "not found"}" +
                         (if (fields.failed) " • screenshot says payment FAILED" else "") +
-                        ". Paste the 12-digit UTR, or upload the screenshot for review."
+                        ". Screenshot OCR incomplete — paste the 12-digit UTR (priority 2), " +
+                        "or upload the screenshot for review (priority 3)."
                 }
             } catch (e: Exception) {
                 ocrStatus = "OCR failed: ${e.message}. You can still paste the 12-digit UTR."
@@ -122,17 +127,21 @@ fun ScreenshotUtrVerifyCard(state: OwnerUiState, vm: OwnerViewModel, order: Orde
             .padding(2.dp)
     ) {
         Text(
-            "Already paid? Upload screenshot / Paste UTR",
+            "1. Waiting for notification — instant",
             style = MaterialTheme.typography.titleLarge,
             color = c.confirmed, fontWeight = FontWeight.ExtraBold
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "Paste the 12-digit UTR and it auto-matches this " +
-                "${OwnerCore.formatMinor(order.payableAmountMinor)} order, or upload the " +
-                "payment screenshot — OCR reads the UTR and auto-matches. " +
-                "Exact amount + unique UTR confirms automatically. Bank verified: No.",
+            VerifyIntentCore.VERIFICATION_WAITING_COPY +
+                " This ${OwnerCore.formatMinor(order.payableAmountMinor)} order confirms " +
+                "automatically when the credit notification matches — no UTR needed.",
             fontSize = 13.sp, color = c.textSecondary
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "2. Notification didn't confirm? Paste UTR",
+            fontWeight = FontWeight.ExtraBold, color = c.textPrimary
         )
         Spacer(Modifier.height(12.dp))
         Field15(
@@ -162,6 +171,12 @@ fun ScreenshotUtrVerifyCard(state: OwnerUiState, vm: OwnerViewModel, order: Orde
             }
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "3. UTR problem? Upload screenshot",
+            fontWeight = FontWeight.ExtraBold, color = c.textPrimary
+        )
+        Spacer(Modifier.height(6.dp))
         GhostSmallButton("📷 Upload payment screenshot (OCR auto-match)", {
             picker.launch("image/*")
         }, Modifier.fillMaxWidth())
@@ -242,11 +257,11 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
     }
 
     SectionCard(
-        "Screenshot / UTR auto-confirm",
-        "Exact amount + unique 12-digit UTR + payee match • bank_verified stays No"
+        "Verification priority: notification → UTR → screenshot",
+        VerifyIntentCore.VERIFICATION_PRIORITY_NOTE
     ) {
         ToggleRow(
-            "Auto-confirm screenshot/UTR",
+            "Auto-confirm UTR/screenshot (priority 2/3)",
             "ON by default — matches confirm automatically, no manual tap",
             settings.autoConfirmScreenshotUtrEnabled,
             { vm.setScreenshotUtrAutoConfirm(it) }
@@ -261,8 +276,8 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
         )
     }
 
-    SectionCard("Already paid? Upload screenshot / Paste UTR",
-        "Pick the pending order — paste UTR or upload screenshot and it auto-matches") {
+    SectionCard("2. Paste UTR — only if notification fails",
+        "Pick the pending order. Screenshot (priority 3) is below, only if the UTR has a problem.") {
         if (openOrders.isEmpty()) {
             Text(
                 "No pending live orders loaded. Create a Collect/payment-link order first, " +
@@ -303,6 +318,12 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
             )
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "3. UTR problem? Upload screenshot",
+            fontWeight = FontWeight.ExtraBold, color = c.textPrimary
+        )
+        Spacer(Modifier.height(6.dp))
         GhostSmallButton("📷 Upload payment screenshot (OCR auto-match)", {
             picker.launch("image/*")
         }, Modifier.fillMaxWidth())

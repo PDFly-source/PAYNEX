@@ -135,9 +135,15 @@ test("checkout JS: QR save/share + copy delegation, white-backed PNG", () => {
   assert.match(CHECKOUT_SUCCESS_JS, /AbortError/);
 });
 
-test("verify block: prominent Already-paid section, UTR+amount prefilled, screenshot, one Verify", () => {
+test("verify block: notification first, UTR second, screenshot third, one Verify", () => {
   const html = checkoutVerifyHtml({ amountText: "1.07" });
-  assert.match(html, /Already paid\? Upload screenshot \/ Paste UTR/);
+  assert.match(html, /1\. Waiting for notification/);
+  assert.match(html, /2\. Notification didn't confirm\? Paste UTR/);
+  assert.match(html, /3\. UTR problem\? Upload screenshot/);
+  assert.ok(html.indexOf("1. Waiting for notification") <
+    html.indexOf("2. Notification didn't confirm"));
+  assert.ok(html.indexOf("2. Notification didn't confirm") <
+    html.indexOf("3. UTR problem"));
   assert.match(html, /id="pxVerify"/);
   assert.match(html, /Paste 12-digit UTR/);
   assert.match(html, /id="pxUtrInput"/);

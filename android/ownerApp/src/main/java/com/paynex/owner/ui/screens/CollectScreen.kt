@@ -486,7 +486,9 @@ fun CollectScreen(
 
                     when (activeOrder.status) {
                         "observed_paid" -> HonestBanner(
-                            "Observed paid — not confirmed yet. Check your bank/UPI app, then confirm from Orders. Bank verified: No.",
+                            "Observed paid — waiting: 1) notification first (instant), " +
+                                "2) UTR if it fails, 3) screenshot if UTR has a problem. " +
+                                "Bank verified: No.",
                             c.observed
                         )
                         "confirmed" -> HonestBanner(
@@ -505,9 +507,9 @@ fun CollectScreen(
                                     "Open UPI App is the primary route; QR is fallback. " +
                                     "Auto-confirms on notification or screenshot/UTR match."
                             else
-                                "Bank verified: No • Exact amount. Auto-confirms when the " +
-                                    "Paytm/Slice credit notification matches, or paste the " +
-                                    "UTR / upload the screenshot above to auto-match.",
+                                "Bank verified: No • Exact amount. Waiting: 1) Paytm/Slice " +
+                                    "notification first (instant), 2) UTR above only if it " +
+                                    "fails, 3) screenshot only if UTR has a problem.",
                             c.pending
                         )
                     }

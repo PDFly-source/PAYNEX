@@ -448,9 +448,9 @@ fun MoreScreen(
         // cards and never seen).
         StaggerIn(1) {
             PaynexSolidCard {
-                Eyebrow15("Already paid? Verify payment", c.confirmed)
+                Eyebrow15("Notification first, then UTR, then screenshot", c.confirmed)
                 Spacer(Modifier.height(6.dp))
-                HubRow(Icons.Rounded.PhotoCamera, "Screenshot / UTR Verify",
+                HubRow(Icons.Rounded.PhotoCamera, "UTR / Screenshot Verify",
                     "Upload screenshot (OCR) or paste 12-digit UTR — auto-matches",
                     badge = if (settings.autoConfirmScreenshotUtrEnabled) "AUTO ON" else "REVIEW") {
                     onOpenSection(MoreSection.VerifyUtr)

@@ -1430,8 +1430,8 @@ async function renderCheckoutPage(env, token, order) {
   const statusLine = pausedLive
     ? "Collection is temporarily paused by the owner. Please try again later."
     : {
-    pending: "Waiting for payment. It auto-confirms on a notification match, or verify below with your 12-digit UTR / screenshot.",
-    observed_paid: "Payment observed. Awaiting confirmation — this is not bank verified.",
+    pending: "Waiting for payment confirmation — 1) notification first (instant), 2) UTR ID if the notification fails, 3) screenshot if the UTR has a problem.",
+    observed_paid: "Payment observed. Waiting — 1) notification first, 2) UTR, 3) screenshot. Bank verified: No.",
     confirmed: order.confirmation_label
       ? order.confirmation_label + ". Thank you!"
       : "Payment confirmed by the owner. Thank you!",
@@ -1477,7 +1477,7 @@ async function renderCheckoutPage(env, token, order) {
     ${order.cancel_url && payable ? `<a class="btn secondary" href="/api/v1/gateway/checkout/${esc(token)}/return?to=cancel">Cancel and return</a>` : ""}
     <div class="foot">${isTest
       ? "Test orders never reach the owner's ledger or webhooks."
-      : "Money goes directly to the owner's UPI account. PAYNEX never holds funds and cannot bank-verify this payment; it auto-confirms on a notification or screenshot/UTR match, or by the owner."}</div>
+      : "Money goes directly to the owner's UPI account. PAYNEX never holds funds and cannot bank-verify this payment; it auto-confirms by notification first, then UTR, then screenshot — any one exactly once — or by the owner."}</div>
     ${isTest ? "" : checkoutSuccessHtml()}`;
 
   const script = `<script>
@@ -1550,7 +1550,7 @@ window.wirePaynexVerify({
       await pollStatus(true);
       return;
     }
-    if (ok) setStatus(data.note || "Recorded. Waiting for confirmation (Bank verified: No).", "ok");
+    if (ok) setStatus(data.note || "Recorded. Waiting — 1) notification first, 2) UTR, 3) screenshot (Bank verified: No).", "ok");
     else setStatus(data.error || "Could not verify. Please check and try again.", "err");
   }
 });
@@ -1577,7 +1577,7 @@ async function pollStatus(immediate) {
         }
         return;
       }
-      if (data.status === "observed_paid") setStatus("Payment observed. Awaiting confirmation — this is not bank verified.");
+      if (data.status === "observed_paid") setStatus("Payment observed. Waiting — 1) notification first, 2) UTR, 3) screenshot. Bank verified: No.");
       if (["cancelled","rejected","expired"].includes(data.status)) {
         setStatus("This payment is " + data.status + ".", "err");
         return;
@@ -1664,9 +1664,10 @@ async function handlePublicCheckoutRequest(request, env, origin, json, path) {
           order, source: "checkout_utr", utr: body.utr,
           amount_minor: body.amount_minor,
           extracted_amount_minor: body.extracted_amount_minor,
-          payee_vpa: body.payee_vpa || order.upi_id,
+          payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
           payee_name: body.payee_name,
           paid_at: body.paid_at, ocr_text: body.ocr_text,
+          ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
           ocr_engine: body.ocr_engine
         });
       const { http_status, webhook, ...view } = verification;
@@ -1692,9 +1693,10 @@ async function handlePublicCheckoutRequest(request, env, origin, json, path) {
         order, source: "checkout_screenshot", screenshot_id: stored.screenshot.id,
         utr: body.utr, amount_minor: body.amount_minor,
         extracted_amount_minor: body.extracted_amount_minor,
-        payee_vpa: body.payee_vpa || (body.utr ? order.upi_id : null),
+        payee_vpa: body.payee_vpa || body.extracted_payee_vpa,
         payee_name: body.payee_name,
         paid_at: body.paid_at, ocr_text: body.ocr_text,
+        ocr_failed: body.ocr_failed, ocr_success: body.ocr_success,
         ocr_engine: body.ocr_engine
       });
       const { http_status, webhook, ...view } = verification;

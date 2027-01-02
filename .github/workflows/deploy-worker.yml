@@ -280,6 +280,20 @@ jobs:
           out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name='archived_at';" --json)"
           echo "$out"
           if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0046 already applied (owner_orders.archived_at exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --file=./migrations/0046_master_orders_evidence.sql; fi
+      - name: Apply screenshot/UTR + merchant intent migration 0047 (guarded, apply once)
+        working-directory: worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          settings_out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_settings') WHERE name IN ('auto_confirm_screenshot_utr_enabled','merchant_intent_enabled','merchant_vpa','merchant_name','merchant_mcc','merchant_orgid','merchant_provider','merchant_verified_at','merchant_last_test_at','merchant_last_test_status');")"
+          echo "$settings_out"
+          orders_out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name IN ('collection_mode','merchant_mcc','merchant_orgid');")"
+          echo "$orders_out"
+          proofs_out="$(npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --env staging --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_screenshot_proofs') WHERE name IN ('source','utr_hash','extracted_amount_minor','extracted_payee_vpa','extracted_payee_name','extracted_paid_at','ocr_engine','verification_status');")"
+          echo "$proofs_out"
+          if printf '%s' "$settings_out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*10\b' && printf '%s' "$orders_out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*3\b' && printf '%s' "$proofs_out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*8\b'; then echo "0047 already applied (owner_settings 10/10, owner_orders 3/3, owner_screenshot_proofs 8/8), skipping"; else echo "Applying migration 0047..."; npx wrangler@4.173.0 d1 execute paynex-v2-staging --remote --file=./migrations/0047_screenshot_utr_merchant_intent.sql --env staging; fi
       - name: Verify master schema
         working-directory: worker
         shell: bash

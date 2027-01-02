@@ -353,9 +353,22 @@ test("checkout link UTR + screenshot verify; merchant mode order/checkout/test i
   const token = link.data.payment_link?.token || link.data.token ||
     (link.data.url || "").split("/pay/")[1];
   assert.ok(token, JSON.stringify(link.data));
+  // Payment-link page shows the Already-paid entry BEFORE Proceed
+  // is tapped (no dead inputs: it claims, then scrolls to verify).
+  const linkPage = await call(`/pay/${token}`, { auth: false });
+  assert.equal(linkPage.status, 200);
+  assert.match(linkPage.text, /id="alreadyPaidBtn"/);
+  assert.match(linkPage.text, /Already paid\? Upload screenshot \/ Paste UTR/);
   const claim = await call(`/api/v1/checkout/${token}/claim`, { method: "POST", auth: false });
   assert.equal(claim.status, 201, JSON.stringify(claim.data));
+  assert.match(claim.data.verify_html, /Already paid\? Upload screenshot \/ Paste UTR/);
   assert.match(claim.data.verify_html, /12-digit UTR/);
+  assert.match(claim.data.verify_html, /id="pxShotInput"/);
+  assert.match(claim.data.verify_html, /Verify \u2014 auto-match/);
+  // Amount prefilled with the exact payable amount.
+  assert.match(claim.data.verify_html,
+    new RegExp('id="pxUtrAmount"[^>]*value="' +
+      (Number(claim.data.payable_amount_minor) / 100).toFixed(2) + '"'));
   assert.equal(claim.data.collection_mode, "personal_qr");
   const verify = await call(
     `/api/v1/checkout/orders/${claim.data.public_token}/utr-claim`,
@@ -413,7 +426,16 @@ test("checkout link UTR + screenshot verify; merchant mode order/checkout/test i
   const page = await call(`/c/${checkoutToken}`, { auth: false });
   assert.equal(page.status, 200);
   assert.match(page.text, /Pay with your UPI app \(merchant payment\)/);
-  assert.match(page.text, /Verify with UTR \/ screenshot/);
+  assert.match(page.text, /Already paid\? Upload screenshot \/ Paste UTR/);
+  assert.match(page.text, /id="pxUtrInput"/);
+  assert.match(page.text, /id="pxShotInput"/);
+  assert.match(page.text, /Verify \u2014 auto-match/);
+  // Verify section sits DIRECTLY under the QR, above the pay options.
+  assert.ok(page.text.indexOf('id="pxVerify"') > page.text.indexOf("qr-wrap"),
+    "verify block under QR");
+  assert.ok(page.text.indexOf('id="pxVerify"') <
+    page.text.indexOf("Pay with your UPI app (merchant payment)"),
+    "verify block above primary pay options, not buried below them");
   assert.doesNotMatch(page.text, /Open UPI App \(may be blocked\)/);
 
   const gwVerify = await call(`/api/v1/gateway/checkout/${checkoutToken}/utr-claim`, {

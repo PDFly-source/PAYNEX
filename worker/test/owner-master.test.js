@@ -463,12 +463,17 @@ test("trusted packages migration: old default without Slice and empty list upgra
   settings = await call("/api/v1/owner/master/settings");
   assert.ok(settings.data.settings.trusted_notification_packages.includes("indwin.c3.shareapp"));
 
-  // An owner-customised list is respected exactly.
+  // Core packages are ALWAYS trusted (union): a stored customised list
+  // omitting Slice must never silently downgrade a Slice credit to
+  // observed-only (2027-01-02 13:48 IST failure). Extras are kept; the
+  // off switch is auto_confirm_notification_enabled.
   db.sqlite.prepare(
     "UPDATE owner_settings SET trusted_notification_packages_json=? WHERE id='owner'")
-    .run(JSON.stringify(["net.one97.paytm"]));
+    .run(JSON.stringify(["net.one97.paytm", "com.example.bank"]));
   settings = await call("/api/v1/owner/master/settings");
-  assert.deepEqual(settings.data.settings.trusted_notification_packages, ["net.one97.paytm"]);
+  assert.ok(settings.data.settings.trusted_notification_packages.includes("indwin.c3.shareapp"));
+  assert.ok(settings.data.settings.trusted_notification_packages.includes("com.google.android.apps.nbu.paisa.user"));
+  assert.ok(settings.data.settings.trusted_notification_packages.includes("com.example.bank"));
 });
 
 test("unmatched auto-links a later order; trusted+UTR auto-confirms it", async () => {
@@ -942,4 +947,108 @@ test("checker fixes: test-mode owner order, link extend_minutes, ledger-entry ba
   assert.equal(typeof stats.data.expired_count, "number");
   assert.equal(typeof stats.data.rejected_count, "number");
   assert.ok("confirmation_source" in stats.data.recent_orders[0]);
+});
+
+test("13:48 IST regression: Slice+Paytm Rs1, multiple pending, newest (expiry +59m) confirms once, exact resend deduped", async () => {
+  const { db, call, createOrder, orderRow } = await setup();
+  const older = await createOrder(100);
+  const newest = await createOrder(100);
+  const now = Date.now();
+  const setTimes = (id, createdMs, expiresMs) => db.sqlite.prepare(
+    "UPDATE owner_orders SET created_at=?, expires_at=? WHERE id=?")
+    .run(new Date(createdMs).toISOString(), new Date(expiresMs).toISOString(), id);
+  setTimes(older.id, now - 30 * 60 * 1000, now + 30 * 60 * 1000);
+  // Paid 13:48, order expiry 14:47: created ~13:47, live at observed.
+  setTimes(newest.id, now - 60 * 1000, now + 59 * 60 * 1000);
+  // Exact Android payloads for: Slice "You've got ₹1 from MRINMOY KUMAR
+  // DAS in your slice bank a/c xx8753. Avl. Bal..." and Paytm "Received
+  // ₹1 from Mrinmoy Kuma... Deposited in your Slice Small Finance Bank
+  // Ltd - 8753" (both parse to 100 paise, no UTR; parser tests cover text).
+  const sliceBody = { amount_minor: 100, utr: "", app_package: "indwin.c3.shareapp",
+    app_label: "Slice", observed_at: new Date(now).toISOString(),
+    source: "notification_listener", auto_confirm: true, test: false, bank_verified: false };
+  const slice = await call("/api/v1/owner/local-proof/evidence", { method: "POST", body: sliceBody });
+  assert.equal(slice.data.outcome, "auto_confirmed", JSON.stringify(slice.data));
+  assert.equal(slice.data.order_id, newest.id);
+  const paytm = await call("/api/v1/owner/local-proof/evidence", { method: "POST",
+    body: { ...sliceBody, app_package: "net.one97.paytm", app_label: "Paytm",
+      observed_at: new Date(now + 45 * 1000).toISOString() } });
+  assert.equal(paytm.data.outcome, "duplicate_notification", JSON.stringify(paytm.data));
+  // Listener rescan after process death re-sends the exact Slice
+  // notification: idempotent, must not confirm the older Rs1 order.
+  const resend = await call("/api/v1/owner/local-proof/evidence", { method: "POST", body: sliceBody });
+  assert.equal(resend.data.outcome, "duplicate_notification", JSON.stringify(resend.data));
+  assert.equal(resend.data.reason, "exact_notification_resend");
+  assert.equal(orderRow(newest.id).status, "confirmed");
+  assert.equal(orderRow(older.id).status, "pending");
+  assert.equal(db.sqlite.prepare(
+    "SELECT COUNT(*) AS c FROM owner_orders WHERE status='confirmed'").get().c, 1);
+});
+
+test("reconcile self-heal: open Slice+Paytm unmatched pair auto-links newest live order, one confirm", async () => {
+  const { db, call, orderRow } = await setup();
+  const now = Date.now();
+  // Credits arrive while no order is visible to the server -> unmatched.
+  for (const [pkg, label, off] of [["indwin.c3.shareapp", "Slice", 0],
+      ["net.one97.paytm", "Paytm", 60 * 1000]]) {
+    const res = await call("/api/v1/owner/local-proof/evidence", { method: "POST",
+      body: { amount_minor: 100, utr: "", app_package: pkg, app_label: label,
+        observed_at: new Date(now - 10 * 60 * 1000 + off).toISOString(),
+        source: "notification_listener", auto_confirm: true, test: false } });
+    assert.equal(res.data.outcome, "unmatched", JSON.stringify(res.data));
+    assert.equal(res.data.reason, "no_matching_order");
+  }
+  // The live order (created before the credit, expiry after it) exists
+  // by the time the owner opens the app / the worker runs reconcile.
+  db.sqlite.prepare(
+    `INSERT INTO owner_orders (id,merchant_id,reference,upi_id,payee_name,base_amount_minor,
+       offset_paise,payable_amount_minor,status,created_at,expires_at,mode)
+     VALUES ('order-reconcile-1','owner-singleton','PNXREC1','owner@upi','Example Owner',
+       100,0,100,'pending',?,?, 'live')`)
+    .run(new Date(now - 11 * 60 * 1000).toISOString(),
+         new Date(now + 49 * 60 * 1000).toISOString());
+  const rec = await call("/api/v1/owner/local-proof/reconcile", { method: "POST", body: {} });
+  assert.equal(rec.status, 200, JSON.stringify(rec.data));
+  assert.equal(rec.data.confirmed.length, 1, JSON.stringify(rec.data));
+  assert.equal(rec.data.confirmed[0].order_id, "order-reconcile-1");
+  assert.equal(orderRow("order-reconcile-1").status, "confirmed");
+  assert.equal(orderRow("order-reconcile-1").bank_verified, 0);
+  assert.equal(db.sqlite.prepare(
+    "SELECT COUNT(*) AS c FROM owner_unmatched_credits WHERE status='open'").get().c, 0,
+    "both cross-app reports link to the same order");
+  // Idempotent second run.
+  const again = await call("/api/v1/owner/local-proof/reconcile", { method: "POST", body: {} });
+  assert.equal(again.data.confirmed.length, 0);
+});
+
+test("reconcile upgrades observed_paid trusted evidence and reports still-open reasons", async () => {
+  const { call, createOrder, orderRow } = await setup();
+  await call("/api/v1/owner/master/settings", {
+    method: "PATCH", body: { auto_confirm_notification_enabled: false } });
+  const order = await createOrder(500);
+  const ev = await call("/api/v1/owner/local-proof/evidence", { method: "POST",
+    body: { amount_minor: 500, utr: "", app_package: "indwin.c3.shareapp",
+      app_label: "Slice", observed_at: new Date().toISOString(),
+      source: "notification_listener", auto_confirm: true, test: false } });
+  assert.equal(ev.data.outcome, "observed", JSON.stringify(ev.data));
+  assert.equal(ev.data.reason, "auto_confirm_off");
+  assert.equal(orderRow(order.id).status, "observed_paid");
+  // Owner turns auto-confirm back on; next app-open reconcile confirms.
+  await call("/api/v1/owner/master/settings", {
+    method: "PATCH", body: { auto_confirm_notification_enabled: true } });
+  const orphan = await call("/api/v1/owner/local-proof/evidence", { method: "POST",
+    body: { amount_minor: 777, utr: "", app_package: "net.one97.paytm",
+      app_label: "Paytm", observed_at: new Date().toISOString(),
+      source: "notification_listener", auto_confirm: true, test: false } });
+  assert.equal(orphan.data.outcome, "unmatched");
+  const rec = await call("/api/v1/owner/local-proof/reconcile", { method: "POST", body: {} });
+  assert.equal(orderRow(order.id).status, "confirmed", JSON.stringify(rec.data));
+  assert.ok(rec.data.confirmed.some((c) => c.order_id === order.id));
+  assert.ok(rec.data.still_open.some((c) =>
+    c.amount_minor === 777 && c.reason === "no_live_exact_amount_order"),
+    JSON.stringify(rec.data.still_open));
+  // GET unmatched also self-heals and stays readable.
+  const list = await call("/api/v1/owner/unmatched");
+  assert.equal(list.status, 200);
+  assert.ok(Array.isArray(list.data.unmatched));
 });

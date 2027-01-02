@@ -1020,9 +1020,20 @@ private fun UpiAppChooserSheet(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    app.label, fontWeight = FontWeight.Bold, color = c.textPrimary
+                                    app.label +
+                                        if (com.paynex.owner.UpiApps.isRecommended(app.packageName)) {
+                                            "  •  Recommended"
+                                        } else "",
+                                    fontWeight = FontWeight.Bold, color = c.textPrimary
                                 )
-                                if (!app.canHandleIntent) {
+                                if (app.isWallet) {
+                                    Text(
+                                        "Wallet app — may decline paying a personal UPI ID " +
+                                            "(its own security rule; PAYNEX cannot override it). " +
+                                            "Bank UPI apps above are recommended.",
+                                        fontSize = 11.sp, color = c.pending
+                                    )
+                                } else if (!app.canHandleIntent) {
                                     Text(
                                         "Installed — if it does not pre-fill, the system " +
                                             "chooser opens instantly",

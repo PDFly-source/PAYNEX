@@ -46,6 +46,33 @@ class Stage15CoreTest {
     }
 
     @Test
+    fun `13-48 IST exact Slice and Paytm texts parse 1 rupee no utr`() {
+        // Other person paid Rs1 at 13:48; notifications verbatim shapes.
+        val slice = Stage15Core.parseCreditNotificationWithReason(
+            "indwin.c3.shareapp", "slice",
+            "You've got \u20B91 from MRINMOY KUMAR DAS in your slice bank " +
+                "a/c xx8753. Avl. Bal \u20B923.70"
+        )
+        assertNotNull(slice.parsed, slice.ignoreReason ?: "")
+        assertEquals(100L, slice.parsed!!.amountMinor)
+        assertEquals("", slice.parsed.utr)
+        val paytm = Stage15Core.parseCreditNotificationWithReason(
+            "net.one97.paytm", "Paytm",
+            "Received \u20B91 from Mrinmoy Kuma. Deposited in your Slice " +
+                "Small Finance Bank Ltd - 8753"
+        )
+        assertNotNull(paytm.parsed, paytm.ignoreReason ?: "")
+        assertEquals(100L, paytm.parsed!!.amountMinor)
+        assertEquals("", paytm.parsed.utr)
+        // Truncated lock-screen variants still parse the credit amount.
+        val sliceShort = Stage15Core.parseCreditNotification(
+            "indwin.c3.shareapp", "",
+            "You've got \u20B91 from MRINMOY KUMAR DAS in your slice bank a/c xx8753. Avl. Bal..."
+        )
+        assertEquals(100L, sliceShort!!.amountMinor)
+    }
+
+    @Test
     fun `balance amount is never taken as the credit amount`() {
         val parsed = Stage15Core.parseCreditNotification(
             "indwin.c3.shareapp", "Slice",
@@ -204,9 +231,9 @@ class Stage15CoreTest {
             .put("local_proof_apps", org.json.JSONArray())
         val migrated = OwnerSettings.fromJson(legacy)
         assertTrue(migrated.localProofEnabled)
-        assertEquals(
-            setOf("net.one97.paytm", "indwin.c3.shareapp"), migrated.localProofApps
-        )
+        assertEquals(DEFAULT_LOCAL_PROOF_APPS, migrated.localProofApps)
+        assertTrue(migrated.localProofApps.containsAll(
+            listOf("net.one97.paytm", "indwin.c3.shareapp")))
         assertTrue(migrated.localProofMigrationV2)
 
         // Missing keys migrate the same way.
@@ -225,12 +252,36 @@ class Stage15CoreTest {
         assertFalse(ownerOff.localProofEnabled)
         assertTrue(ownerOff.localProofApps.isEmpty())
 
-        // Fresh defaults: enabled, Paytm + Slice.
+        // Fresh defaults: enabled, core four bank UPI apps.
         assertTrue(OwnerSettings().localProofEnabled)
-        assertEquals(
-            setOf("net.one97.paytm", "indwin.c3.shareapp"),
-            OwnerSettings().localProofApps
+        assertEquals(DEFAULT_LOCAL_PROOF_APPS, OwnerSettings().localProofApps)
+        assertEquals(4, DEFAULT_LOCAL_PROOF_APPS.size)
+    }
+
+    @Test
+    fun `v3 migration unions core apps once then owner toggles stick`() {
+        // v2-migrated document missing Slice + LocalProof OFF: the
+        // 13:48 failure shape. v3 unions core four and enables once.
+        val v2doc = org.json.JSONObject()
+            .put("local_proof_enabled", false)
+            .put("local_proof_migration_v2", true)
+            .put("local_proof_apps", org.json.JSONArray(listOf("com.phonepe.app")))
+        val migrated = OwnerSettings.fromJson(v2doc)
+        assertTrue(migrated.localProofEnabled)
+        assertTrue(migrated.localProofApps.containsAll(DEFAULT_LOCAL_PROOF_APPS))
+        assertTrue(migrated.localProofMigrationV3)
+        // After v3 marker saved, owner turning Slice off sticks.
+        val ownerChoice = OwnerSettings.fromJson(
+            migrated.copy(
+                localProofEnabled = false,
+                localProofApps = setOf("com.phonepe.app")
+            ).toJson()
         )
+        assertFalse(ownerChoice.localProofEnabled)
+        assertEquals(setOf("com.phonepe.app"), ownerChoice.localProofApps)
+        // Known list uses the real Amazon package and includes FamApp.
+        assertTrue(KNOWN_UPI_APPS.any { it.first == "in.amazon.mShop.android.shopping" })
+        assertTrue(KNOWN_UPI_APPS.any { it.first == "com.fampay.in" })
     }
 
     @Test

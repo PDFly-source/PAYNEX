@@ -306,9 +306,26 @@ export async function handleNativeOwnerAuthRequest(request, env, origin = "*") {
       const now = Math.floor(Date.now() / 1000);
 
       const reused = await env.DB.prepare(
-        "SELECT session_id FROM native_owner_refresh_history WHERE token_hash=? LIMIT 1"
+        "SELECT session_id, rotated_at FROM native_owner_refresh_history WHERE token_hash=? LIMIT 1"
       ).bind(oldHash).first().catch(() => null);
       if (reused) {
+        // Concurrent-refresh grace (2027-01-02 auto-confirm failure):
+        // the UI, the notification listener and the periodic worker can
+        // all refresh with the same stored token at once (app open
+        // while a credit flushes). The winner rotates; the losers then
+        // present the just-rotated token. Revoking the whole session
+        // for that race killed every token and queued evidence could
+        // never sync. Within 5 minutes of rotation this is treated as
+        // that race: 401 WITHOUT revoking, and the client re-reads the
+        // stored (winner-saved) refresh token and retries. Reuse after
+        // the grace window is still treated as theft and revokes.
+        const rotatedAt = Number(reused.rotated_at || 0);
+        if (rotatedAt > 0 && now - rotatedAt <= 300) {
+          return response({
+            error: "Refresh token was just rotated by a concurrent refresh; re-read the stored token and retry",
+            code: "refresh_token_rotated_recently"
+          }, 401, origin);
+        }
         await env.DB.prepare(
           "UPDATE native_owner_sessions SET revoked_at=?, revoke_reason='refresh_token_reuse' WHERE id=? AND revoked_at IS NULL"
         ).bind(now, reused.session_id).run().catch(() => {});

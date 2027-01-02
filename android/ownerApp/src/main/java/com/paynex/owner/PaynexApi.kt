@@ -341,6 +341,11 @@ object PaynexApi {
     suspend fun getLocalProofStatus(base: String, accessToken: String) =
         call(base, "/api/v1/owner/local-proof/status", "GET", accessToken = accessToken)
 
+    /** Self-heal: link open unmatched credits to live exact-amount orders. */
+    suspend fun postLocalProofReconcile(base: String, accessToken: String) =
+        call(base, "/api/v1/owner/local-proof/reconcile", "POST",
+            accessToken = accessToken, body = JSONObject())
+
     suspend fun postTelegramNotify(base: String, accessToken: String, body: JSONObject) =
         call(base, "/api/v1/owner/telegram/notify", "POST", accessToken = accessToken, body = body)
 

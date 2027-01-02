@@ -28,7 +28,9 @@ data class DiscoveredUpiApp(
     val label: String,
     val icon: Bitmap?,
     val canHandleIntent: Boolean,
-    val component: ComponentName?
+    val component: ComponentName?,
+    /** Wallet-account app (FamApp/FamX etc): sorted last, may decline. */
+    val isWallet: Boolean = UpiApps.isWalletPackage(packageName, label)
 )
 
 /**
@@ -64,31 +66,68 @@ object UpiApps {
      * label (the installed app's real label wins when available).
      * Keep in sync with the <package> entries in AndroidManifest.xml.
      */
+    // Bank-account UPI apps first (recommended: GPay/PhonePe/Paytm/
+    // slice), wallet-account apps LAST. Device evidence 2027-01-02:
+    // FamX declines paying a personal UPI ID from its wallet account
+    // ("security: sending money from FamX account not permitted") —
+    // that is FamX's own rule and PAYNEX cannot override it, so the
+    // chooser must not put it ahead of bank UPI apps that will work.
     val KNOWN_UPI_APPS: List<Pair<String, String>> = listOf(
         "com.google.android.apps.nbu.paisa.user" to "Google Pay",
         "com.phonepe.app" to "PhonePe",
         "net.one97.paytm" to "Paytm",
-        "in.org.npci.upiapp" to "BHIM",
-        "com.fampay.in" to "FamApp",
         "indwin.c3.shareapp" to "slice",
+        "in.org.npci.upiapp" to "BHIM",
+        "com.sbi.lotusintouch" to "YONO SBI",
         "in.jfs.jiofinance" to "JioFinance",
-        "in.amazon.mShop.android.shopping" to "Amazon Pay",
-        "com.mobikwik_new" to "MobiKwik",
-        "com.freecharge.android" to "Freecharge",
         "com.whatsapp" to "WhatsApp",
         "com.dreamplug.androidapp" to "CRED",
         "com.nextbillion.groww" to "Groww",
-        "com.myairtelapp" to "Airtel Thanks",
-        "com.sbi.lotusintouch" to "YONO SBI"
+        // Wallet-account apps: may decline personal-UPI-ID payments.
+        "com.fampay.in" to "FamApp",
+        "in.amazon.mShop.android.shopping" to "Amazon Pay",
+        "com.mobikwik_new" to "MobiKwik",
+        "com.freecharge.android" to "Freecharge",
+        "com.myairtelapp" to "Airtel Thanks"
     )
+
+    /** Packages whose payment source is a wallet, not a bank account. */
+    val WALLET_PACKAGES: Set<String> = setOf(
+        "com.fampay.in", // FamApp / FamX
+        "in.amazon.mShop.android.shopping", // Amazon Pay wallet
+        "com.mobikwik_new",
+        "com.freecharge.android",
+        "com.myairtelapp" // Airtel Payments Bank wallet flow
+    )
+
+    fun isWalletPackage(packageName: String, label: String = ""): Boolean =
+        packageName in WALLET_PACKAGES ||
+            label.contains("famx", ignoreCase = true) ||
+            label.contains("wallet", ignoreCase = true)
+
+    /** Recommended bank UPI apps shown first with a badge. */
+    val RECOMMENDED_PACKAGES: Set<String> = setOf(
+        "com.google.android.apps.nbu.paisa.user",
+        "com.phonepe.app",
+        "net.one97.paytm",
+        "indwin.c3.shareapp"
+    )
+
+    fun isRecommended(packageName: String): Boolean =
+        packageName in RECOMMENDED_PACKAGES
 
     private val priority: Map<String, Int> =
         KNOWN_UPI_APPS.mapIndexed { index, (pkg, _) -> pkg to index }.toMap()
 
-    /** Sort key: known-app priority first, then label. Pure/testable. */
+    /**
+     * Sort: bank UPI apps first (known priority, then label), wallet
+     * apps always last even when unknown to the known list.
+     * Pure/testable.
+     */
     fun sortApps(apps: List<DiscoveredUpiApp>): List<DiscoveredUpiApp> =
         apps.sortedWith(
-            compareBy<DiscoveredUpiApp> { priority[it.packageName] ?: Int.MAX_VALUE }
+            compareBy<DiscoveredUpiApp> { if (it.isWallet) 1 else 0 }
+                .thenBy { priority[it.packageName] ?: Int.MAX_VALUE }
                 .thenBy { it.label.lowercase() }
         )
 

@@ -52,6 +52,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LocalProofWorker.schedulePeriodic(applicationContext)
         enableEdgeToEdge()
         openCollectQr = intent?.getBooleanExtra(PaynexWidgetProvider.EXTRA_OPEN_COLLECT_QR, false) == true
         setContent {

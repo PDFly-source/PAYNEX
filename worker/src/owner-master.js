@@ -46,7 +46,9 @@ export const DEFAULT_TRUSTED_PACKAGES = [
   "com.phonepe.app",
   "net.one97.paytm",
   "indwin.c3.shareapp",
-  "in.org.npci.upiapp"
+  "in.org.npci.upiapp",
+  "com.fampay.in",
+  "in.jfs.jiofinance"
 ];
 /** Android client alias routes served by this handler (see MASTER-API.md). */
 export const MASTER_ANDROID_ALIAS_ROUTES = [
@@ -59,6 +61,7 @@ export const MASTER_ANDROID_ALIAS_ROUTES = [
   "/api/v1/owner/gateway/webhook-logs",
   "/api/v1/owner/developer/idempotency",
   "/api/v1/owner/local-proof/evidence",
+  "/api/v1/owner/local-proof/reconcile",
   "/api/v1/owner/local-proof/status",
   "/api/v1/owner/telegram/notify",
   "/api/v1/owner/sandbox"
@@ -186,6 +189,14 @@ function settingsView(row) {
       const isOldDefault = trusted.length === OLD_DEFAULT_TRUSTED.length &&
         OLD_DEFAULT_TRUSTED.every((pkg) => trusted.includes(pkg));
       if (trusted.length === 0 || isOldDefault) trusted = [...DEFAULT_TRUSTED_PACKAGES];
+      // Permanent self-heal (2027-01-02 13:48 IST: Slice+Paytm Rs1
+      // notifications arrived, order stayed pending): the core bank/UPI
+      // packages are ALWAYS trusted, unioned with any owner-customised
+      // extras. A stored list that happens to omit Slice/Paytm must
+      // never silently downgrade a real credit to observed-only. The
+      // owner's off switch is auto_confirm_notification_enabled (and
+      // the Android per-app toggles), not omitting a core package here.
+      trusted = [...new Set([...DEFAULT_TRUSTED_PACKAGES, ...trusted])];
     }
   } catch { /* keep defaults */ }
   let extra = {};
@@ -649,11 +660,40 @@ export async function ingestEvidence(env, merchantId, input = {}) {
   }
 
 
+  // Exact-notification idempotency (same package): the SAME posted
+  // notification re-sent after a listener rescan / queue retry / process
+  // death (local dedupe ledger lost) must never confirm a SECOND
+  // same-amount order. Identity = package + amount + observed_at
+  // (phone sends the original postTime with ms) + UTR hash. A genuinely
+  // new credit has a new postTime, so same-app repeat credits still work.
+  if (notificationSource && sourcePackage && input.observed_at) {
+    const exactPrior = await env.DB.prepare(
+      `SELECT id,order_id,outcome FROM owner_evidence
+        WHERE merchant_id=? AND source_package=? AND amount_minor=?
+          AND observed_at=? AND COALESCE(utr_hash,'')=COALESCE(?,'')
+          AND source IN ('localproof_notification','notification')
+          AND outcome IN ('auto_confirmed','observed','linked','unmatched','ambiguous_review')
+        ORDER BY created_at ASC, rowid ASC LIMIT 1`
+    ).bind(merchantId, sourcePackage, amountMinor, String(observedAt), utrHash)
+      .first().catch(() => null);
+    if (exactPrior) {
+      return finish("duplicate_notification", {
+        status: 202, recorded: true, duplicate: true, duplicate_notification: true,
+        order_id: exactPrior.order_id || null, order_status: null,
+        detail: {
+          reason: "exact_notification_resend",
+          duplicate_of_evidence_id: exactPrior.id,
+          duplicate_of_outcome: exactPrior.outcome
+        }
+      });
+    }
+  }
+
   // Cross-app duplicate of the SAME credit (device evidence 2027-01-02:
   // Slice "UPI payment received! You've got \u20B91 ..." and Paytm
   // "Received \u20B91 ... Deposited in Slice ..." both notify one \u20B91
   // credit, neither carries a UTR). A no-UTR notification from a
-  // DIFFERENT package, same exact amount, observed within 3 minutes of
+  // DIFFERENT package, same exact amount, observed within 10 minutes of
   // an already-consumed (auto-confirmed / observed / linked) no-UTR
   // notification is the same money: record it as a duplicate and never
   // let it confirm or observe a second order. Same-package repeats are
@@ -670,7 +710,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     ).bind(merchantId, amountMinor, sourcePackage).all().catch(() => ({ results: [] }));
     let prior = (priorRows.results || []).find((row) => {
       const priorMs = parseDbTime(row.observed_at);
-      return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 3 * 60 * 1000;
+      return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 10 * 60 * 1000;
     }) || null;
     if (!prior) {
       // First report arrived before any order existed, then auto-linked
@@ -689,7 +729,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       ).bind(merchantId, amountMinor, sourcePackage).all().catch(() => ({ results: [] }));
       prior = (linkedRows.results || []).find((row) => {
         const priorMs = parseDbTime(row.observed_at);
-        return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 3 * 60 * 1000;
+        return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 10 * 60 * 1000;
       }) || null;
       if (prior) prior = { ...prior, order_id: prior.linked_order_id || prior.order_id };
     }
@@ -809,7 +849,10 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       status: "unmatched", detail: { unmatched_credit_id: unmatchedId }
     });
     return finish("unmatched", {
-      status: 202, recorded: true, unmatched_credit_id: unmatchedId, order_status: null
+      status: 202, recorded: true, unmatched_credit_id: unmatchedId, order_status: null,
+      detail: { reason: "no_matching_order", observed_at: observedAt,
+        trusted_package: trusted,
+        hint: "Reconcile runs on app open and periodically; a live exact-amount order will auto-link." }
     });
   }
 
@@ -907,7 +950,14 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     detail: { observed_only: true, trusted_package: trusted }
   });
   return finish("observed", {
-    status: 202, recorded: true, order_id: order.id, order_status: "observed_paid"
+    status: 202, recorded: true, order_id: order.id, order_status: "observed_paid",
+    detail: {
+      reason: !notificationSource ? "observed_non_notification_source"
+        : !settings.auto_confirm_notification_enabled ? "auto_confirm_off"
+        : input.auto_confirm === false ? "auto_confirm_off_on_device"
+        : !trusted ? "untrusted_package"
+        : "observed_review"
+    }
   });
 }
 
@@ -935,7 +985,7 @@ export async function attemptAutoLinkUnmatched(env, order) {
     if (open.length > 1) {
       // Only collapse when every extra is a cross-app duplicate of the
       // earliest credit: no UTR, notification source, different
-      // package, observed within 3 minutes (Slice + Paytm pattern).
+      // package, observed within 10 minutes (Slice + Paytm pattern; one app may notify late on lock screen).
       const firstMs = parseDbTime(credit.observed_at || credit.created_at);
       const isDupPair = !credit.utr_hash &&
         ["localproof_notification", "notification"].includes(credit.source) &&
@@ -946,7 +996,7 @@ export async function attemptAutoLinkUnmatched(env, order) {
             extra.source_package && credit.source_package &&
             extra.source_package !== credit.source_package &&
             Number.isFinite(firstMs) && Number.isFinite(extraMs) &&
-            Math.abs(extraMs - firstMs) <= 3 * 60 * 1000;
+            Math.abs(extraMs - firstMs) <= 10 * 60 * 1000;
         });
       if (!isDupPair) return null;
       duplicateCredits = open.slice(1);
@@ -993,6 +1043,213 @@ export async function attemptAutoLinkUnmatched(env, order) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Permanent self-healing reconcile (2027-01-02 13:48 IST failure:
+ * other person paid Rs1, Slice + Paytm notifications arrived, order
+ * expiring 14:47 stayed pending). Called on app open/foreground, by
+ * the periodic Android worker, and before the unmatched list is read.
+ *
+ * For every OPEN unmatched credit and every observed_paid order backed
+ * by trusted notification evidence, re-run matching against the orders
+ * that exist NOW:
+ *  - candidate = pending/observed_paid, live, unarchived, exact amount,
+ *    created before the credit was observed (+5 min clock skew) and
+ *    unexpired at observed_at; newest such order wins. Fallback (same
+ *    rule as attemptAutoLinkUnmatched): a credit observed in the last
+ *    60 minutes may link the newest live order created just after it
+ *    (payer paid, owner created the order moments later).
+ *  - trusted notification + auto-confirm ON -> auto-confirm (label
+ *    "Auto-confirmed Notification matched", bank_verified=false).
+ *  - Slice+Paytm cross-app duplicates of one no-UTR credit (different
+ *    package, <=10 min apart) link together to the same order and
+ *    never confirm a second order.
+ *  - anything that still cannot link stays open WITH a reason, so
+ *    diagnostics can say exactly why instead of silent pending.
+ * Idempotent: linked credits leave 'open', confirmed orders leave
+ * pending/observed_paid, so repeat runs are no-ops.
+ */
+export async function reconcileUnmatched(env, merchantId) {
+  const result = {
+    checked: 0, confirmed: [], linked_observed: [], still_open: [],
+    bank_verified: false
+  };
+  const settings = await getOwnerSettings(env, merchantId);
+  const byNewest = (a, b) =>
+    (parseDbTime(b.created_at) - parseDbTime(a.created_at)) ||
+    (Number(b._rowid || 0) - Number(a._rowid || 0));
+
+  // 1) observed_paid orders with trusted notification evidence that
+  //    only observed at ingest time (package was untrusted then, or
+  //    auto-confirm was off then): upgrade to confirmed now.
+  if (settings.auto_confirm_notification_enabled) {
+    const observedRows = await env.DB.prepare(
+      `SELECT e.id AS evidence_id, e.source_package, e.observed_at AS ev_observed_at,
+              e.utr_hash AS ev_utr_hash, e.utr_masked AS ev_utr_masked, o.*
+         FROM owner_evidence e
+         JOIN owner_orders o ON o.id = e.order_id AND o.merchant_id = e.merchant_id
+        WHERE e.merchant_id=? AND e.outcome='observed'
+          AND e.source IN ('localproof_notification','notification')
+          AND o.status='observed_paid' AND COALESCE(o.mode,'live')='live'
+          AND o.archived_at IS NULL
+        ORDER BY e.created_at DESC LIMIT 50`
+    ).bind(merchantId).all().catch(() => ({ results: [] }));
+    for (const row of observedRows.results || []) {
+      if (!await isTrustedPackage(env, merchantId, settings, row.source_package)) continue;
+      const dup = row.ev_utr_hash
+        ? await duplicateUtrOwner(env, merchantId, row.ev_utr_hash, { exceptOrderId: row.id })
+        : null;
+      if (dup) continue;
+      const conf = await autoConfirmOrder(env, row, {
+        utrHash: row.ev_utr_hash || null, utrMasked: row.ev_utr_masked || null,
+        eligibleAt: row.ev_observed_at, fromStatuses: ["observed_paid"]
+      });
+      if (conf.confirmed) {
+        result.confirmed.push({
+          order_id: row.id, order_reference: row.reference || null,
+          amount_minor: Number(row.payable_amount_minor),
+          reason: "reconcile_observed_trusted_notification"
+        });
+      }
+    }
+  }
+
+  // 2) Open unmatched credits.
+  const creditRows = await env.DB.prepare(
+    `SELECT rowid AS _rowid, * FROM owner_unmatched_credits
+      WHERE merchant_id=? AND status='open' AND direction='credit'
+        AND datetime(created_at) >= datetime('now','-7 days')
+      ORDER BY datetime(created_at) ASC, rowid ASC LIMIT 50`
+  ).bind(merchantId).all().catch(() => ({ results: [] }));
+  const credits = creditRows.results || [];
+  const consumed = new Set();
+  for (const credit of credits) {
+    if (consumed.has(credit.id)) continue;
+    result.checked++;
+    // Ambiguous (UTR + several exact-amount candidates) stays owner
+    // review by the owner's own rule; reconcile reports it, never
+    // silently picks one. No-UTR credits use the newest-live rule.
+    if (credit.reason === "ambiguous_exact_amount") {
+      result.still_open.push({
+        unmatched_id: credit.id, amount_minor: Number(credit.amount_minor),
+        reason: "ambiguous_exact_amount_manual_review"
+      });
+      continue;
+    }
+    const observedMs = parseDbTime(credit.observed_at || credit.created_at);
+    const notificationSource =
+      ["localproof_notification", "notification"].includes(credit.source);
+    const trusted = notificationSource &&
+      settings.auto_confirm_notification_enabled &&
+      await isTrustedPackage(env, merchantId, settings, credit.source_package);
+    const dup = credit.utr_hash
+      ? await duplicateUtrOwner(env, merchantId, credit.utr_hash)
+      : null;
+
+    const orderRows = await env.DB.prepare(
+      `SELECT rowid AS _rowid, * FROM owner_orders
+        WHERE merchant_id=? AND COALESCE(mode,'live')='live'
+          AND status IN ('pending','observed_paid') AND archived_at IS NULL
+          AND payable_amount_minor=?
+        ORDER BY datetime(created_at) DESC, rowid DESC LIMIT 20`
+    ).bind(merchantId, Number(credit.amount_minor)).all().catch(() => ({ results: [] }));
+    const orders = (orderRows.results || []).sort(byNewest);
+    const liveAtObserved = orders.filter((o) => {
+      const createdMs = parseDbTime(o.created_at);
+      const expiresMs = parseDbTime(o.expires_at);
+      return Number.isFinite(observedMs) && Number.isFinite(createdMs) &&
+        Number.isFinite(expiresMs) &&
+        createdMs <= observedMs + 5 * 60 * 1000 && expiresMs > observedMs;
+    });
+    let order = liveAtObserved[0] || null;
+    let reason = "reconcile_newest_live_at_observed";
+    if (!order && Number.isFinite(observedMs) &&
+        Date.now() - observedMs <= 60 * 60 * 1000 && observedMs - Date.now() <= 5 * 60 * 1000) {
+      // Credit landed moments before the order was created.
+      order = orders.find((o) => parseDbTime(o.expires_at) > Date.now()) || null;
+      if (order) reason = "reconcile_recent_credit_newest_live_order";
+    }
+    if (!order) {
+      result.still_open.push({
+        unmatched_id: credit.id, amount_minor: Number(credit.amount_minor),
+        source_package: credit.source_package || null,
+        observed_at: credit.observed_at || null,
+        reason: orders.length === 0 ? "no_live_exact_amount_order"
+          : "no_order_live_at_observed_at"
+      });
+      continue;
+    }
+    if (dup) {
+      result.still_open.push({
+        unmatched_id: credit.id, amount_minor: Number(credit.amount_minor),
+        reason: "duplicate_utr"
+      });
+      continue;
+    }
+    // Claim the credit (and its cross-app duplicate) before confirming,
+    // so a concurrent reconcile cannot double-link it.
+    const claim = await env.DB.prepare(
+      "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, updated_at=datetime('now') WHERE id=? AND status='open'"
+    ).bind(order.id, credit.id).run().catch(() => ({ meta: { changes: 0 } }));
+    if (Number(claim.meta?.changes || 0) !== 1) continue;
+    consumed.add(credit.id);
+    if (!credit.utr_hash && notificationSource) {
+      for (const extra of credits) {
+        if (extra.id === credit.id || consumed.has(extra.id)) continue;
+        const extraMs = parseDbTime(extra.observed_at || extra.created_at);
+        if (!extra.utr_hash &&
+            Number(extra.amount_minor) === Number(credit.amount_minor) &&
+            ["localproof_notification", "notification"].includes(extra.source) &&
+            extra.source_package && credit.source_package &&
+            extra.source_package !== credit.source_package &&
+            Number.isFinite(observedMs) && Number.isFinite(extraMs) &&
+            Math.abs(extraMs - observedMs) <= 10 * 60 * 1000) {
+          await env.DB.prepare(
+            "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, updated_at=datetime('now') WHERE id=? AND status='open'"
+          ).bind(order.id, extra.id).run().catch(() => {});
+          consumed.add(extra.id);
+        }
+      }
+    }
+    if (trusted) {
+      const conf = await autoConfirmOrder(env, order, {
+        utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null,
+        eligibleAt: credit.observed_at || credit.created_at,
+        fromStatuses: ["pending", "observed_paid"]
+      });
+      if (conf.confirmed) {
+        await recordBankMatch(env, merchantId, {
+          orderId: order.id, source: "notification",
+          amountMinor: Number(credit.amount_minor),
+          utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null,
+          status: "matched",
+          detail: { auto_linked_unmatched_id: credit.id, reason, label: AUTO_CONFIRM_LABEL }
+        });
+        result.confirmed.push({
+          unmatched_id: credit.id, order_id: order.id,
+          order_reference: order.reference || null,
+          amount_minor: Number(credit.amount_minor), reason
+        });
+        continue;
+      }
+    }
+    if (order.status === "pending") {
+      await markObserved(env, order, {
+        utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null,
+        observedAt: credit.observed_at || credit.created_at
+      });
+    }
+    result.linked_observed.push({
+      unmatched_id: credit.id, order_id: order.id,
+      order_reference: order.reference || null,
+      amount_minor: Number(credit.amount_minor),
+      reason: !notificationSource ? "observed_non_notification_source"
+        : !settings.auto_confirm_notification_enabled ? "auto_confirm_off"
+        : "untrusted_package"
+    });
+  }
+  return result;
 }
 
 // ------------------------------------------------------------- CSV / PDF
@@ -1116,6 +1373,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
     "collection/pause": "pause",
     "developer/idempotency": "idempotency",
     "local-proof/evidence": "localproof/evidence",
+    "local-proof/reconcile": "localproof/reconcile",
     "local-proof/status": "localproof/status",
     "gateway/webhook-logs": "webhook-logs",
     "devices": "localproof/devices"
@@ -1138,7 +1396,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
      "tags", "export.csv", "export.pdf", "export", "upi-accounts",
      "telegram", "telegram/test", "health/ping", "hmac/test", "webhook-logs",
      "api-logs", "idempotency", "playground", "diagnostics",
-     "localproof/evidence", "localproof/devices", "localproof/evidence/list",
+     "localproof/evidence", "localproof/reconcile", "localproof/devices", "localproof/evidence/list",
      "parser-rules", "parser-rules/test", "bank-match", "bank-match/import-csv",
      "sweep/reminders", "sweep/run", "utr-reviews", "verify-utr", "sandbox",
      "telegram/notify", "localproof/status", "ledger/entries"].includes(sub) ||
@@ -1658,6 +1916,10 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
 
     // ------------------------------------------------------- unmatched
     if (sub === "unmatched" && method === "GET") {
+      // Self-heal on read: app open loads this list, so an open credit
+      // that now has a live exact-amount order links/auto-confirms
+      // before the owner ever sees it as unmatched.
+      const reconciled = await reconcileUnmatched(env, merchantId).catch(() => null);
       const statusFilter = text(url.searchParams.get("status") || "open", 20);
       const rows = await env.DB.prepare(
         `SELECT * FROM owner_unmatched_credits WHERE merchant_id=? AND status=?
@@ -1668,7 +1930,7 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
           ...r, amount_minor: Number(r.amount_minor), duplicate_utr: Boolean(r.duplicate_utr),
           candidate_order_ids: JSON.parse(r.candidate_order_ids_json || "[]"),
           bank_verified: false
-        })), bank_verified: false
+        })), reconciled, bank_verified: false
       });
     }
     if (sub === "unmatched" && method === "POST") {
@@ -2494,6 +2756,10 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
     }
 
     // ------------------------------------------- LocalProof evidence API
+    if (sub === "localproof/reconcile" && method === "POST") {
+      const reconciled = await reconcileUnmatched(env, merchantId);
+      return respond({ ok: true, ...reconciled }, 200);
+    }
     if (sub === "localproof/evidence" && method === "POST") {
       const body = await readJsonBody(request);
       if (!body) return fail("Invalid JSON body", 400, "invalid_body");
@@ -2515,7 +2781,8 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
         device_id: body.device_id, amount_minor: body.amount_minor,
         direction: body.direction || "credit", utr: body.utr,
         observed_at: body.observed_at, order_id: body.order_id,
-        auto_confirm: body.auto_confirm, test: body.test, sandbox: body.sandbox
+        auto_confirm: body.auto_confirm, test: body.test, sandbox: body.sandbox,
+        dedupe_key: body.dedupe_key
       });
       return respond(result, result.http_status || 202);
     }

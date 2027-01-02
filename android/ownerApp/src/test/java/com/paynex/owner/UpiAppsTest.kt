@@ -22,15 +22,18 @@ class UpiAppsTest {
                 app("indwin.c3.shareapp", "slice")
             )
         )
+        // Bank UPI first (GPay, Paytm, slice), unknown bank apps next,
+        // wallet FamApp LAST even though it is a known package: FamX
+        // declines personal-UPI-ID wallet payments by its own rule.
         assertEquals(
             listOf(
                 "com.google.android.apps.nbu.paisa.user",
                 "net.one97.paytm",
-                "com.fampay.in",
                 "indwin.c3.shareapp",
                 "in.jfs.jiofinance",
                 "com.example.alpha",
-                "com.example.zeta"
+                "com.example.zeta",
+                "com.fampay.in"
             ),
             sorted.map { it.packageName }
         )
@@ -53,5 +56,27 @@ class UpiAppsTest {
             )
         )
         assertEquals(known.size, UpiApps.KNOWN_UPI_APPS.size) // no duplicates
+    }
+
+    @Test
+    fun `wallet apps sort last and recommended are bank apps`() {
+        val sorted = UpiApps.sortApps(
+            listOf(
+                app("com.fampay.in", "FamApp"),
+                app("com.mobikwik_new", "MobiKwik"),
+                app("com.phonepe.app", "PhonePe"),
+                app("com.example.walletpay", "Super Wallet"),
+                app("indwin.c3.shareapp", "slice")
+            )
+        )
+        assertEquals(
+            listOf("com.phonepe.app", "indwin.c3.shareapp"),
+            sorted.take(2).map { it.packageName }
+        )
+        assertTrue(sorted.drop(2).all { it.isWallet })
+        assertTrue(UpiApps.isWalletPackage("com.fampay.in", "FamApp"))
+        assertTrue(UpiApps.isRecommended("com.google.android.apps.nbu.paisa.user"))
+        assertTrue(UpiApps.isRecommended("indwin.c3.shareapp"))
+        assertTrue(!UpiApps.isRecommended("com.fampay.in"))
     }
 }

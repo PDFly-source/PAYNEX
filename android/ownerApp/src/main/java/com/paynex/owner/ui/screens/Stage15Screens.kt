@@ -494,6 +494,14 @@ private fun LocalProofSection(state: OwnerUiState, vm: OwnerViewModel) {
             )
             Spacer(Modifier.height(4.dp))
         }
+        Text(
+            "Self-healing: a background worker every 15 minutes rebinds " +
+                "the listener, flushes queued evidence and auto-links " +
+                "unmatched credits — even with the app closed or phone locked. " +
+                "Opening the app does the same immediately.",
+            fontSize = 12.sp, color = c.textMuted
+        )
+        Spacer(Modifier.height(8.dp))
         GhostSmallButton("Rebind listener + sync now", {
             LocalProof.requestRebind(context)
             vm.syncLocalProof()

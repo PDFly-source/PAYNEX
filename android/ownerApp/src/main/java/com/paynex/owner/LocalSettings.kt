@@ -43,8 +43,19 @@ data class PosPreset(val id: String, val label: String, val amountMinor: Long, v
     }
 }
 
-/** Apps observed by default: the owner's Paytm + Slice credit alerts. */
-val DEFAULT_LOCAL_PROOF_APPS: Set<String> = setOf("net.one97.paytm", "indwin.c3.shareapp")
+/**
+ * Core bank/UPI apps observed by default. 2027-01-02 13:48 IST: Slice
+ * + Paytm credit notifications arrived but the order stayed pending —
+ * a saved app list missing the crediting app silently kills
+ * auto-confirm, so the core four are the default and are unioned in
+ * once by the v3 migration below.
+ */
+val DEFAULT_LOCAL_PROOF_APPS: Set<String> = setOf(
+    "com.google.android.apps.nbu.paisa.user", // Google Pay
+    "com.phonepe.app", // PhonePe
+    "net.one97.paytm", // Paytm
+    "indwin.c3.shareapp" // Slice
+)
 
 data class CustomerLocal(
     val key: String,
@@ -91,6 +102,7 @@ data class OwnerSettings(
     val localProofEnabled: Boolean = true,
     val localProofApps: Set<String> = DEFAULT_LOCAL_PROOF_APPS,
     val localProofMigrationV2: Boolean = true,
+    val localProofMigrationV3: Boolean = true,
     val localProofPermissionAutoEnabled: Boolean = false,
     val parserRules: List<ParserRule> = emptyList(),
     val presets: List<PosPreset> = emptyList(),
@@ -138,6 +150,7 @@ data class OwnerSettings(
         put("local_proof_enabled", localProofEnabled)
         put("local_proof_apps", JSONArray(localProofApps.toList()))
         put("local_proof_migration_v2", localProofMigrationV2)
+        put("local_proof_migration_v3", localProofMigrationV3)
         put("local_proof_permission_auto_enabled", localProofPermissionAutoEnabled)
         put("parser_rules", JSONArray().apply { parserRules.forEach { put(it.toJson()) } })
         put("presets", JSONArray().apply { presets.forEach { put(it.toJson()) } })
@@ -199,12 +212,18 @@ data class OwnerSettings(
             // After the marker is saved, the owner's own toggles
             // (including turning everything off) are respected.
             val migrated = o.optBoolean("local_proof_migration_v2", false)
+            val migratedV3 = o.optBoolean("local_proof_migration_v3", false)
             val savedApps = strList("local_proof_apps").toSet()
-            val localProofApps = if (migrated) savedApps
+            // v3 (13:48 IST failure): even a v2-migrated document can
+            // carry a list missing Slice/Paytm (or LocalProof OFF from
+            // an old toggle), so union the core four + enable ONCE.
+            // After the v3 marker is saved, owner toggles stick again.
+            val localProofApps = if (!migratedV3) savedApps + DEFAULT_LOCAL_PROOF_APPS
+                else if (migrated) savedApps
                 else savedApps + DEFAULT_LOCAL_PROOF_APPS
-            val localProofEnabled = if (migrated) {
-                o.optBoolean("local_proof_enabled", true)
-            } else true
+            val localProofEnabled = if (!migratedV3) true
+                else if (migrated) o.optBoolean("local_proof_enabled", true)
+                else true
             return OwnerSettings(
                 collectionPaused = o.optBoolean("collection_paused", false),
                 dailyTargetMinor = o.optLong("daily_target_minor"),
@@ -235,6 +254,7 @@ data class OwnerSettings(
                 localProofEnabled = localProofEnabled,
                 localProofApps = localProofApps,
                 localProofMigrationV2 = true,
+                localProofMigrationV3 = true,
                 localProofPermissionAutoEnabled =
                     o.optBoolean("local_proof_permission_auto_enabled", false),
                 parserRules = (o.optJSONArray("parser_rules")?.let { arr ->
@@ -297,7 +317,9 @@ object LocalSettingsStore {
         // Paytm + Slice / enabled state survives and later owner
         // toggles are the ones that stick.
         val needsMigrationSave = !raw.isNullOrBlank() && try {
-            !JSONObject(raw.orEmpty()).optBoolean("local_proof_migration_v2", false)
+            val doc = JSONObject(raw.orEmpty())
+            !doc.optBoolean("local_proof_migration_v2", false) ||
+                !doc.optBoolean("local_proof_migration_v3", false)
         } catch (_: Exception) { false }
         if (needsMigrationSave) {
             save(context, settings)
@@ -339,12 +361,15 @@ object LocalSettingsStore {
 
 /** Known UPI apps the owner can toggle for LocalProof. Package names only. */
 val KNOWN_UPI_APPS: List<Pair<String, String>> = listOf(
-    "com.phonepe.app" to "PhonePe",
     "com.google.android.apps.nbu.paisa.user" to "Google Pay",
+    "com.phonepe.app" to "PhonePe",
     "net.one97.paytm" to "Paytm",
     "indwin.c3.shareapp" to "Slice",
     "in.org.npci.upiapp" to "BHIM",
-    "com.amazon.mShop.android.shopping" to "Amazon Pay",
+    "in.jfs.jiofinance" to "JioFinance",
+    "com.fampay.in" to "FamApp",
+    // Real Amazon India package (was com.amazon... which never matched).
+    "in.amazon.mShop.android.shopping" to "Amazon Pay",
     "com.mobikwik_new" to "MobiKwik",
     "com.freecharge.android" to "Freecharge",
     "com.whatsapp" to "WhatsApp Pay"
@@ -361,16 +386,25 @@ object LocalProofQueue {
     @Synchronized
     fun readAll(context: Context): List<JSONObject> = readArray(file(context))
 
+    /**
+     * Queue evidence durably. Returns the item, or null when the write
+     * failed — the caller must then NOT mark the notification as seen,
+     * so a rescan can recover it instead of the credit being lost.
+     */
     @Synchronized
-    fun enqueue(context: Context, evidence: JSONObject): JSONObject {
+    fun enqueue(context: Context, evidence: JSONObject): JSONObject? {
         val item = JSONObject(evidence.toString())
         if (OwnerCore.cleanNullableString(item.optString("id", "")).isBlank()) {
             item.put("id", UUID.randomUUID().toString())
         }
         val all = readArray(file(context)).toMutableList()
+        // Same dedupe_key already queued (rescan): keep one copy.
+        val key = OwnerCore.cleanNullableString(item.optString("dedupe_key", ""))
+        if (key.isNotBlank() && all.any {
+                OwnerCore.cleanNullableString(it.optString("dedupe_key", "")) == key
+            }) return item
         all.add(item)
-        writeArray(file(context), all)
-        return item
+        return if (writeArray(file(context), all)) item else null
     }
 
     @Synchronized
@@ -408,10 +442,24 @@ object LocalProofQueue {
         } catch (_: Exception) { emptyList() }
     }
 
-    private fun writeArray(f: File, items: List<JSONObject>) {
-        try {
-            f.writeText(JSONArray().apply { items.forEach { put(it) } }.toString())
-        } catch (_: Exception) { /* queue write failure surfaces via count mismatch in UI */ }
+    /**
+     * Atomic write (tmp + rename): a process kill mid-write used to
+     * truncate the queue file, readArray then returned empty and every
+     * queued credit was silently lost.
+     */
+    private fun writeArray(f: File, items: List<JSONObject>): Boolean {
+        return try {
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.writeText(JSONArray().apply { items.forEach { put(it) } }.toString())
+            if (!tmp.renameTo(f)) {
+                // Some filesystems refuse rename-over; fall back to copy.
+                f.writeText(tmp.readText())
+                tmp.delete()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }
 

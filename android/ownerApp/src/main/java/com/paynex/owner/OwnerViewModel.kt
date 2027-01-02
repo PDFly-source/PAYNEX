@@ -251,6 +251,8 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         prefs.edit().remove("base_url").apply()
+        // Periodic flush+rebind+reconcile even while the app is closed.
+        LocalProofWorker.schedulePeriodic(application)
         bootstrap()
     }
 
@@ -286,7 +288,19 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             try {
-                val res = PaynexApi.postRefresh(_ui.value.baseUrl, refresh)
+                val res = try {
+                    PaynexApi.postRefresh(_ui.value.baseUrl, refresh)
+                } catch (e: PaynexHttpException) {
+                    // Listener/worker refreshed first and saved the new
+                    // token: retry once with the stored one instead of
+                    // treating the race as a dead session.
+                    val storedNow = sessionStore.refreshToken()
+                    if ((e.errorCode == "refresh_token_rotated_recently" || e.statusCode == 401) &&
+                        storedNow.isNotBlank() && storedNow != refresh
+                    ) {
+                        PaynexApi.postRefresh(_ui.value.baseUrl, storedNow)
+                    } else throw e
+                }
                 applyAuthResponse(res)
                 loadProfileAndRoute()
             } catch (e: Exception) {
@@ -1232,17 +1246,22 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     /** App-open self-heal: rebind listener + flush queue + pull orders. */
     fun onAppForeground() {
         val app = getApplication<Application>()
+        LocalProofWorker.schedulePeriodic(app)
         if (LocalProof.isListenerEnabled(app)) LocalProof.requestRebind(app)
         val now = System.currentTimeMillis()
         if (now - lastForegroundHealMs < 15_000) return
         lastForegroundHealMs = now
         viewModelScope.launch {
+            // Flush + server unmatched reconcile: an open Slice/Paytm
+            // credit auto-links to the live order on app open.
             val result = LocalProofSender.flush(app, _ui.value.baseUrl)
             if (result.sent > 0 || result.autoConfirmed > 0) {
                 DiagnosticsLog.log(
                     app,
                     "LocalProof app-open flush: ${result.sent} sent, " +
-                        "${result.autoConfirmed} auto-confirmed, ${result.remaining} queued"
+                        "${result.autoConfirmed} auto-confirmed " +
+                        "(${result.reconciledConfirmed} via reconcile), " +
+                        "${result.remaining} queued"
                 )
             }
             refreshLocalStage15Counts()
@@ -1259,6 +1278,9 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             val msg = buildString {
                 append("LocalProof sync: ${result.sent} sent")
                 if (result.autoConfirmed > 0) append(", ${result.autoConfirmed} auto-confirmed")
+                if (result.reconciledConfirmed > 0) {
+                    append(" (${result.reconciledConfirmed} unmatched auto-linked)")
+                }
                 if (result.review > 0) append(", ${result.review} to review")
                 append(", ${result.remaining} queued")
                 if (result.error != null) append(" • ${result.error}")

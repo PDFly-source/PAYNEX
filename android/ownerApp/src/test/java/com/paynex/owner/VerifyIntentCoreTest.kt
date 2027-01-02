@@ -122,7 +122,7 @@ class VerifyIntentCoreTest {
             VerifyIntentCore.SCREENSHOT_UTR_LABEL
         )
         assertTrue(VerifyIntentCore.SCREENSHOT_UTR_RISK_NOTE.contains("fake"))
-        assertTrue(VerifyIntentCore.MERCHANT_INTENT_NOTICE.contains("cannot"))
+        assertTrue(VerifyIntentCore.MERCHANT_INTENT_NOTICE.contains("No business UPI ID needed"))
         assertEquals(5, VerifyIntentCore.MERCHANT_SETUP_GUIDE.size)
         assertEquals(4, VerifyIntentCore.PERSONAL_FIRST_GUIDE.size)
     }

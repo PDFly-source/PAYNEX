@@ -338,6 +338,13 @@ jobs:
           out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='owner_intent_tests') + (SELECT COUNT(*) FROM pragma_table_info('owner_settings') WHERE name='merchant_sign') + (SELECT COUNT(*) FROM pragma_table_info('owner_orders') WHERE name='merchant_sign') AS present;" --json)"
           echo "$out"
           if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*3\b'; then echo "0048 already applied (owner_intent_tests + owner_settings.merchant_sign + owner_orders.merchant_sign present 3/3), skipping"; else echo "Applying migration 0048 to production D1 (paynex-db)..."; npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0048_merchant_sign_intent_tests.sql; fi
+    - name: Apply verification priority/fraud indexes 0049 idempotent
+            if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
+            working-directory: worker
+            shell: bash
+            env:
+              CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+            run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0049_verification_priority_fraud.sql
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
@@ -416,3 +423,4 @@ jobs:
           set -euo pipefail
           cfg="$(curl --retry 10 --retry-delay 2 --retry-all-errors --fail-with-body --silent --show-error https://paynex-api.sbn50088.workers.dev/api/config)"
           node -e 'const c=JSON.parse(process.argv[1]); if(c.environment!=="production" || c.auth?.google!==true || c.native_auth?.google_enabled!==true || c.native_auth?.admin_key_enabled!==true) { console.error("Production /api/config auth flags wrong", c.environment, c.auth, c.native_auth); process.exit(1); }' "$cfg"
+    

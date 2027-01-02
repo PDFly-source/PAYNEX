@@ -556,19 +556,19 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 local = true
             )
         }
-        val serverUnmatched = try {
+        val serverUnmatched: List<UnmatchedUi>? = try {
             val res = withValidToken { PaynexApi.getUnmatched(_ui.value.baseUrl, it) }
             val arr = res.optJSONArray("unmatched") ?: res.optJSONArray("items")
-            arr?.let { a -> buildList { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
+            arr?.let { a -> buildList<UnmatchedUi> { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
                 add(UnmatchedUi(o.cleanString("id"), o.optLong("amount_minor"),
                     o.cleanString("utr_masked").ifBlank { Stage15Core.maskUtr(o.cleanString("utr")) },
                     o.cleanString("app_label").ifBlank { appLabelForPackage(o.cleanString("source_package").ifBlank { o.cleanString("app_package") }) },
                     o.cleanString("observed_at"))) } } }
         } catch (_: Exception) { null }
-        val serverCustomers = try {
+        val serverCustomers: List<CustomerLocal>? = try {
             val res = withValidToken { PaynexApi.getCustomers(_ui.value.baseUrl, it) }
             val arr = res.optJSONArray("customers") ?: res.optJSONArray("items")
-            arr?.let { a -> buildList { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
+            arr?.let { a -> buildList<CustomerLocal> { for (i in 0 until a.length()) { val o = a.getJSONObject(i)
                 // Flags endpoint keys on customer_ref, never the row id.
                 val key = o.cleanString("customer_ref").ifBlank { o.cleanString("name") }
                     .ifBlank { o.cleanString("id") }

@@ -60,7 +60,7 @@ object ShareExport {
     } catch (_: Exception) { false }
 
     /** Save a bitmap to Pictures/PAYNEX via MediaStore (API 29+ scoped, legacy below). */
-    fun saveBitmapToGallery(context: Context, bitmap: Bitmap, name: String): Boolean = try {
+    fun saveBitmapToGallery(context: Context, bitmap: Bitmap, name: String): Boolean { return try {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -79,7 +79,7 @@ object ShareExport {
             context.contentResolver.update(uri, values, null, null)
         }
         true
-    } catch (_: Exception) { false }
+    } catch (_: Exception) { false } }
 
     private fun paint(color: Int, size: Float, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT): Paint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {

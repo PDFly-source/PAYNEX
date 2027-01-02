@@ -64,7 +64,7 @@ class OwnerCoreTest {
         assertFalse(simple.contains("tr="))
         assertFalse(simple.contains("tn="))
         val full = OwnerCore.buildUpiIntent(
-            "kr69@ptyes", "prasanta kr das", 100L, "PNX263C09F6CD664285A1"
+            "kr69@ptyes", "prasanta kr das", 100L, "PNX263C09F6CD664285A1", "PAYNEX PNX263C09F6CD664285A1"
         )
         assertTrue(full.contains("tr=PNX263C09F6CD664285A1"))
         assertTrue(full.contains("tn="))

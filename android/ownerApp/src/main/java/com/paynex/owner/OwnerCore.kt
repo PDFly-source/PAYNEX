@@ -111,7 +111,8 @@ object OwnerCore {
         val kept = query.split('&').filter { part ->
             part.substringBefore('=') in setOf("pa", "pn", "am", "cu")
         }
-        return if (kept.isEmpty()) intent else "upi://pay?" + kept.joinToString("&")
+        val normalized = kept.map { if (it.startsWith("pa=")) it.replace("@", "%40") else it }
+        return if (normalized.isEmpty()) intent else "upi://pay?" + normalized.joinToString("&")
     }
 
     /**

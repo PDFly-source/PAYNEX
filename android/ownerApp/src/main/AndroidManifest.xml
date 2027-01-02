@@ -22,13 +22,18 @@
             </intent-filter>
         </activity>
 
+        <!-- exported=true is REQUIRED: Android (system uid) binds this
+             service; exported=false leaves permission GRANTED in Settings
+             but the listener never connects (device failure 2027-01-02).
+             The BIND_NOTIFICATION_LISTENER_SERVICE permission still
+             restricts binding to the system. -->
         <!-- LocalProof: owner-consented UPI credit notification observation.
              The owner must explicitly enable this in Android settings and
              toggle which UPI apps may be read inside PAYNEX. -->
         <service
             android:name=".LocalProofListenerService"
             android:label="PAYNEX LocalProof"
-            android:exported="false"
+            android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

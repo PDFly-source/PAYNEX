@@ -118,6 +118,29 @@ class Stage15CoreTest {
     }
 
     @Test
+    fun `all notification extras combine so inbox lines amount is seen`() {
+        // bigText promo must not shadow the real credit in text-lines.
+        val combined = Stage15Core.combineNotificationText(listOf(
+            "Tap to view offers", null, "", "UPI payment received!",
+            "You've got \u20B91 from Prasanta Kumar Das. Avl Bal \u20B922.70",
+            "UPI payment received!"
+        ))
+        val parsed = Stage15Core.parseCreditNotification(
+            "indwin.c3.shareapp", "Slice", combined
+        )
+        assertNotNull(parsed)
+        assertEquals(100L, parsed!!.amountMinor)
+    }
+
+    @Test
+    fun `dedupe key stable for rescan, differs for new credit`() {
+        val a = Stage15Core.notificationDedupeKey("net.one97.paytm", 1000L, 100L, "")
+        assertEquals(a, Stage15Core.notificationDedupeKey("net.one97.paytm", 1000L, 100L, ""))
+        assertTrue(a != Stage15Core.notificationDedupeKey("net.one97.paytm", 2000L, 100L, ""))
+        assertTrue(a != Stage15Core.notificationDedupeKey("indwin.c3.shareapp", 1000L, 100L, ""))
+    }
+
+    @Test
     fun `countdown labels expiry`() {
         val now = Instant.parse("2027-01-02T00:00:00Z")
         assertEquals("10m 0s left", Stage15Core.countdownLabel("2027-01-02T00:10:00Z", now))

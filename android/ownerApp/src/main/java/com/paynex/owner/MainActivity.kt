@@ -42,6 +42,14 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Self-heal on every app open: rebind the notification listener
+        // (APK updates silently unbind it), flush queued evidence, and
+        // pull fresh order status so a confirmed order shows confirmed.
+        vm.onAppForeground()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

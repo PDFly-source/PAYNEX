@@ -71,6 +71,17 @@ fun CollectScreen(
         if (activeOrder != null) activeIdemKey = UUID.randomUUID().toString()
     }
 
+    // Live status: poll while pending so an auto-confirm flips this
+    // screen to Confirmed without leaving/reopening the app.
+    LaunchedEffect(activeOrder?.id, activeOrder?.status) {
+        while (activeOrder != null &&
+            activeOrder.status in listOf("pending", "observed_paid")
+        ) {
+            delay(3000)
+            vm.pollActiveCollectOrder()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()

@@ -559,8 +559,24 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       extra.unmatched_credit_id || null, outcome, extra.duplicate_utr ? 1 : 0,
       JSON.stringify({ trusted_package: trusted, ...(extra.detail || {}) })).run().catch(() => {});
     const { status: httpStatus, ...rest } = extra;
+    // Always tell the client WHICH order and WHY, so device diagnostics
+    // can show "auto_confirmed PNX... (exact_amount_newest_pending_no_utr)"
+    // instead of an anonymous outcome the owner cannot tie to the order
+    // on screen (device failure 2027-01-02).
+    let orderReference = rest.order_reference || null;
+    const outcomeOrderId = rest.order_id || hintOrderId;
+    if (!orderReference && outcomeOrderId) {
+      const row = await env.DB.prepare(
+        "SELECT reference FROM owner_orders WHERE id=? AND merchant_id=? LIMIT 1"
+      ).bind(outcomeOrderId, merchantId).first().catch(() => null);
+      orderReference = row?.reference || null;
+    }
+    const reason = rest.reason || rest.auto_confirm_reason ||
+      extra.detail?.reason || rest.code ||
+      (outcome === "unmatched" ? "no_matching_order" : outcome);
     return {
-      evidence_id: evidenceId, outcome, source, trusted_package: trusted,
+      evidence_id: evidenceId, outcome, reason, source, trusted_package: trusted,
+      order_reference: orderReference,
       auto_confirm_enabled: settings.auto_confirm_notification_enabled,
       status: rest.order_status || outcome,
       http_status: httpStatus || 202,
@@ -670,7 +686,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       WHERE merchant_id=? AND COALESCE(mode,'live')='live' AND status='pending'
         AND archived_at IS NULL AND payable_amount_minor=?
         AND datetime(expires_at) > datetime(?)
-      ORDER BY created_at DESC LIMIT 20`
+      ORDER BY created_at DESC, rowid DESC LIMIT 20`
   ).bind(merchantId, amountMinor,
     Number.isFinite(observedMs) ? new Date(observedMs).toISOString() : new Date().toISOString()
   ).all().catch(() => ({ results: [] }));

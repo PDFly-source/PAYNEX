@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.time.Instant
 
@@ -92,6 +94,29 @@ object LocalProof {
     fun componentName(context: Context): ComponentName =
         ComponentName(context, LocalProofListenerService::class.java)
 
+    // ---- Last-stage diagnostics (shown on the LocalProof screen) ----
+    // Each stage overwrites its own slot so the owner can see exactly
+    // where the chain stopped: seen -> parsed -> queued -> sent -> outcome.
+    fun recordStage(context: Context, stage: String, detail: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("stage_$stage", "${Instant.now()}  $detail").apply()
+    }
+    fun stage(context: Context, stage: String): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("stage_$stage", "") ?: ""
+
+    // ---- Local dedupe ledger (bounded) ----
+    private const val KEY_SEEN_KEYS = "seen_notification_keys"
+    @Synchronized
+    fun alreadyQueued(context: Context, key: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val seen = prefs.getStringSet(KEY_SEEN_KEYS, emptySet()) ?: emptySet()
+        if (key in seen) return true
+        val next = (seen + key).toList().takeLast(200).toSet()
+        prefs.edit().putStringSet(KEY_SEEN_KEYS, next).apply()
+        return false
+    }
+
     fun requestRebind(context: Context) {
         try { NotificationListenerService.requestRebind(componentName(context)) } catch (_: Exception) { }
     }
@@ -109,6 +134,23 @@ class LocalProofListenerService : NotificationListenerService() {
             "LocalProof listener connected: permission=granted enabled=${settings.localProofEnabled} " +
                 "apps=${settings.localProofApps.joinToString(",") { appLabelForPackage(it) }}"
         )
+        // Self-heal: a credit that arrived while the listener was unbound
+        // (APK update, OEM kill) is usually still in the notification
+        // shade. Rescan active notifications; the local dedupe ledger +
+        // server dedupe make this safe to run on every connect.
+        try {
+            val active = activeNotifications ?: emptyArray()
+            var recovered = 0
+            for (sbn in active) {
+                if (handleNotification(sbn, fromRescan = true)) recovered++
+            }
+            if (recovered > 0) DiagnosticsLog.log(
+                applicationContext,
+                "LocalProof rescan recovered $recovered credit(s) from active notifications"
+            )
+        } catch (e: Exception) {
+            DiagnosticsLog.log(applicationContext, "LocalProof rescan failed: ${e.message}")
+        }
         scope.launch { LocalProofSender.flush(applicationContext) }
     }
 
@@ -119,9 +161,16 @@ class LocalProofListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        val notification = sbn?.notification ?: return
-        val pkg = sbn.packageName ?: return
-        if (pkg == packageName) return
+        if (sbn != null && handleNotification(sbn, fromRescan = false)) {
+            scope.launch { LocalProofSender.flush(applicationContext) }
+        }
+    }
+
+    /** Returns true when evidence was queued. */
+    private fun handleNotification(sbn: StatusBarNotification, fromRescan: Boolean): Boolean {
+        val notification = sbn.notification ?: return false
+        val pkg = sbn.packageName ?: return false
+        if (pkg == packageName) return false
         val settings = LocalSettingsStore.load(applicationContext)
         // Diagnostics: every ignored notification from a known UPI app
         // (or an owner-toggled app) records WHY, so a pending order
@@ -135,7 +184,7 @@ class LocalProofListenerService : NotificationListenerService() {
                 applicationContext,
                 "LocalProof ignored ${appLabelForPackage(pkg)}: reason=localproof_disabled"
             )
-            return
+            return false
         }
         if (pkg !in settings.localProofApps) {
             if (relevant) DiagnosticsLog.log(
@@ -143,7 +192,7 @@ class LocalProofListenerService : NotificationListenerService() {
                 "LocalProof ignored ${appLabelForPackage(pkg)}: reason=app_not_enabled " +
                     "(observing ${settings.localProofApps.joinToString(",") { appLabelForPackage(it) }})"
             )
-            return
+            return false
         }
 
         val extras: Bundle = notification.extras ?: run {
@@ -151,33 +200,69 @@ class LocalProofListenerService : NotificationListenerService() {
                 applicationContext,
                 "LocalProof ignored ${appLabelForPackage(pkg)}: reason=no_notification_extras"
             )
-            return
+            return false
         }
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = listOf(
-            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty(),
-            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
-            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
-        ).firstOrNull { it.isNotBlank() }.orEmpty()
+        // ALL text extras, not first-non-blank: Slice/Paytm put the amount
+        // in different slots (text vs bigText vs inbox text-lines), and a
+        // promo bigText must not shadow the real credit text.
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.map { it?.toString().orEmpty() } ?: emptyList()
+        val text = Stage15Core.combineNotificationText(
+            listOf(
+                extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
+                extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()
+            ) + textLines
+        )
+        LocalProof.recordStage(
+            applicationContext, "seen",
+            "${appLabelForPackage(pkg)} notification seen" +
+                if (fromRescan) " (rescan)" else ""
+        )
 
         val result = Stage15Core.parseCreditNotificationWithReason(
             pkg, title, text, settings.parserRules
         )
         val parsed = result.parsed
         if (parsed == null) {
+            LocalProof.recordStage(
+                applicationContext, "parsed",
+                "${appLabelForPackage(pkg)} ignored: ${result.ignoreReason ?: "not_a_credit"}"
+            )
             DiagnosticsLog.log(
                 applicationContext,
                 "LocalProof ignored ${appLabelForPackage(pkg)}: " +
                     "reason=${result.ignoreReason ?: "not_a_credit"}"
             )
-            return
+            return false
+        }
+        LocalProof.recordStage(
+            applicationContext, "parsed",
+            "${OwnerCore.formatMinor(parsed.amountMinor)} from ${appLabelForPackage(pkg)}" +
+                if (parsed.utr.isNotBlank()) " UTR ${Stage15Core.maskUtr(parsed.utr)}" else " (no UTR in notification)"
+        )
+        val dedupeKey = Stage15Core.notificationDedupeKey(
+            pkg, sbn.postTime, parsed.amountMinor, parsed.utr
+        )
+        if (LocalProof.alreadyQueued(applicationContext, dedupeKey)) {
+            DiagnosticsLog.log(
+                applicationContext,
+                "LocalProof duplicate ignored ${OwnerCore.formatMinor(parsed.amountMinor)} from ${appLabelForPackage(pkg)} (already queued)"
+            )
+            return false
         }
         val evidence = JSONObject()
             .put("amount_minor", parsed.amountMinor)
             .put("utr", parsed.utr)
             .put("app_package", pkg)
             .put("app_label", appLabelForPackage(pkg))
-            .put("observed_at", Instant.now().toString())
+            // Original post time, not sync time: a rescanned/queued credit
+            // must match the order that was live when the money landed.
+            .put("observed_at", Instant.ofEpochMilli(sbn.postTime).toString())
             .put("source", "notification_listener")
             .put("auto_confirm", settings.autoConfirmEnabled)
             .put("test", settings.sandboxMode)
@@ -187,8 +272,12 @@ class LocalProofListenerService : NotificationListenerService() {
             applicationContext,
             "LocalProof queued ${OwnerCore.formatMinor(parsed.amountMinor)} from ${appLabelForPackage(pkg)} UTR ${Stage15Core.maskUtr(parsed.utr)}"
         )
+        LocalProof.recordStage(
+            applicationContext, "queued",
+            "${OwnerCore.formatMinor(parsed.amountMinor)} from ${appLabelForPackage(pkg)} queued for server"
+        )
         PaynexWidgetProvider.refresh(applicationContext)
-        scope.launch { LocalProofSender.flush(applicationContext) }
+        return true
     }
 }
 
@@ -196,11 +285,42 @@ class LocalProofListenerService : NotificationListenerService() {
 object LocalProofSender {
     data class FlushResult(val sent: Int, val autoConfirmed: Int, val review: Int, val remaining: Int, val error: String?)
 
-    suspend fun flush(context: Context, baseUrl: String = OwnerCore.DEFAULT_STAGING_BASE): FlushResult {
-        val token = LocalProof.accessToken(context)
+    // One flush at a time: listener + app-open + manual sync racing would
+    // double-send the same queue item.
+    private val flushMutex = Mutex()
+
+    /**
+     * Access tokens live 15 minutes; a credit arriving later used to 401
+     * in the listener and sit queued forever. Refresh (rotating + saving
+     * the new refresh token) exactly like the UI session restore does.
+     */
+    private suspend fun refreshAccessToken(context: Context, baseUrl: String): String {
+        val store = NativeOwnerSessionStore(context)
+        val refresh = store.refreshToken()
+        if (refresh.isBlank()) return ""
+        return try {
+            val res = PaynexApi.postRefresh(baseUrl, refresh)
+            val access = OwnerCore.cleanNullableString(res.optString("access_token", ""))
+            val nextRefresh = OwnerCore.cleanNullableString(res.optString("refresh_token", ""))
+            if (nextRefresh.isNotBlank()) store.saveRefreshToken(nextRefresh)
+            if (access.isNotBlank()) LocalProof.saveAccessToken(context, access)
+            access
+        } catch (e: Exception) {
+            DiagnosticsLog.log(context, "LocalProof token refresh failed: ${e.message}")
+            ""
+        }
+    }
+
+    suspend fun flush(context: Context, baseUrl: String = OwnerCore.DEFAULT_STAGING_BASE): FlushResult =
+        flushMutex.withLock { flushLocked(context, baseUrl) }
+
+    private suspend fun flushLocked(context: Context, baseUrl: String): FlushResult {
+        var token = LocalProof.accessToken(context)
         val queue = LocalProofQueue.readAll(context)
         if (queue.isEmpty()) return FlushResult(0, 0, 0, 0, null)
+        if (token.isBlank()) token = refreshAccessToken(context, baseUrl)
         if (token.isBlank()) {
+            LocalProof.recordStage(context, "sent", "blocked: no valid sign-in token")
             return FlushResult(0, 0, 0, queue.size, "Sign in so queued evidence can sync")
         }
         val settings = LocalSettingsStore.load(context)
@@ -209,7 +329,28 @@ object LocalProofSender {
             val id = OwnerCore.cleanNullableString(item.optString("id", ""))
             try {
                 val body = JSONObject(item.toString()).apply { remove("id") }
-                val res = PaynexApi.postLocalProofEvidence(baseUrl, token, body)
+                val res = try {
+                    PaynexApi.postLocalProofEvidence(baseUrl, token, body)
+                } catch (e: PaynexHttpException) {
+                    if (e.statusCode != 401) throw e
+                    val fresh = refreshAccessToken(context, baseUrl)
+                    if (fresh.isBlank()) throw e
+                    token = fresh
+                    PaynexApi.postLocalProofEvidence(baseUrl, token, body)
+                }
+                LocalProof.recordStage(
+                    context, "sent",
+                    "${OwnerCore.formatMinor(item.optLong("amount_minor"))} sent to server"
+                )
+                LocalProof.recordStage(
+                    context, "outcome",
+                    OwnerCore.cleanNullableString(res.optString("outcome", ""))
+                        .ifBlank { OwnerCore.cleanNullableString(res.optString("status", "unknown")) } +
+                        OwnerCore.cleanNullableString(res.optString("order_reference", ""))
+                            .let { if (it.isBlank()) "" else " $it" } +
+                        OwnerCore.cleanNullableString(res.optString("reason", ""))
+                            .let { if (it.isBlank()) "" else " ($it)" }
+                )
                 LocalProofQueue.remove(context, id)
                 sent++
                 val status = OwnerCore.cleanNullableString(res.optString("status", ""))
@@ -218,7 +359,8 @@ object LocalProofSender {
                 when {
                     res.optBoolean("auto_confirmed", false) || status == "confirmed" -> {
                         auto++
-                        DiagnosticsLog.log(context, "LocalProof auto-confirmed ${OwnerCore.formatMinor(item.optLong("amount_minor"))}")
+                        DiagnosticsLog.log(context, "LocalProof auto-confirmed ${OwnerCore.formatMinor(item.optLong("amount_minor"))} " +
+                            OwnerCore.cleanNullableString(res.optString("order_reference", "")))
                         if (settings.ttsEnabled) {
                             VoiceTts.announceAutoConfirmed(context, item.optLong("amount_minor"), settings)
                         }
@@ -268,6 +410,7 @@ object LocalProofSender {
                     continue
                 }
                 lastError = e.message ?: "Sync failed"
+                LocalProof.recordStage(context, "sent", "failed: $lastError")
                 DiagnosticsLog.log(context, "LocalProof sync failed: $lastError")
                 break // keep the rest queued (offline-safe)
             }

@@ -108,6 +108,31 @@ object Stage15Core {
         return ParseResult(ParsedCredit(minor, utr, appPackage, title.trim()), null)
     }
 
+    /**
+     * Combine EVERY text-bearing notification extra (title, big title,
+     * text, big text, sub/summary/info text, inbox text-lines) into one
+     * parseable string. The old listener took only the FIRST non-blank of
+     * bigText/text/subText: when bigText held a promo/"tap to view" line
+     * (or the amount lived only in EXTRA_TEXT_LINES inbox style), the
+     * credit amount was never seen and the order stayed pending.
+     * Duplicate lines are collapsed so balance figures are not repeated.
+     */
+    fun combineNotificationText(parts: List<String?>): String =
+        parts.map { it?.trim().orEmpty() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(". ")
+
+    /**
+     * Local dedupe key for one posted notification credit. Same package +
+     * post time + amount + UTR seen again (listener reconnect rescan, or
+     * an update re-post) is the same credit and must not queue twice;
+     * a genuinely new credit has a new post time.
+     */
+    fun notificationDedupeKey(
+        appPackage: String, postTimeMs: Long, amountMinor: Long, utr: String
+    ): String = "$appPackage|$postTimeMs|$amountMinor|${utr.trim().uppercase()}"
+
     fun maskUtr(utr: String): String = when {
         utr.length <= 4 -> utr
         else -> "••••" + utr.takeLast(4)

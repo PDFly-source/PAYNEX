@@ -484,6 +484,17 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                         autoConfirmedTodayCount = stats.optInt("auto_confirmed_today_count")
                     ) else cur.dashboard.copy(chartPoints = ptsList ?: cur.dashboard.chartPoints),
                     orders = ordersList ?: cur.orders,
+                    // Collect screen must never show stale Pending after a
+                    // server auto-confirm: sync the active order by id.
+                    activeCollectOrder = cur.activeCollectOrder?.let { active ->
+                        val fresh = (ordersList ?: emptyList()).firstOrNull { it.id == active.id }
+                            ?: (recentList ?: emptyList()).firstOrNull { it.id == active.id }
+                        // List rows carry no UPI intent; keep the QR payload.
+                        fresh?.copy(
+                            upiIntent = fresh.upiIntent.ifBlank { active.upiIntent },
+                            upiOpenIntent = fresh.upiOpenIntent.ifBlank { active.upiOpenIntent }
+                        ) ?: active
+                    },
                     ledgerEntries = ledgerList ?: cur.ledgerEntries,
                     ledgerNetMinor = ledgerSum?.optLong("net_minor") ?: cur.ledgerNetMinor,
                     paymentLinks = linksList ?: cur.paymentLinks,
@@ -621,7 +632,39 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
         refreshAllData()
     }
 
+    /** Poll the Collect order until it confirms/expires (3s cadence). */
+    fun pollActiveCollectOrder() {
+        val active = _ui.value.activeCollectOrder ?: return
+        if (active.status !in listOf("pending", "observed_paid")) return
+        viewModelScope.launch {
+            try {
+                val res = withValidToken { PaynexApi.getOrder(_ui.value.baseUrl, it, active.id) }
+                val parsed = parseOrder(res.getJSONObject("order"))
+                val fresh = parsed.copy(
+                    upiIntent = parsed.upiIntent.ifBlank { active.upiIntent },
+                    upiOpenIntent = parsed.upiOpenIntent.ifBlank { active.upiOpenIntent }
+                )
+                _ui.update { cur ->
+                    cur.copy(
+                        activeCollectOrder = if (cur.activeCollectOrder?.id == fresh.id) fresh
+                            else cur.activeCollectOrder,
+                        orders = cur.orders.map { if (it.id == fresh.id) fresh else it }
+                    )
+                }
+                if (fresh.status == "confirmed" && active.status != "confirmed") {
+                    DiagnosticsLog.log(
+                        getApplication<Application>(),
+                        "Collect order ${fresh.reference} confirmed" +
+                            if (fresh.autoConfirmed) " (auto-confirmed, notification matched)" else ""
+                    )
+                    refreshAllData()
+                }
+            } catch (_: Exception) { /* next poll retries */ }
+        }
+    }
+
     fun createCollectOrder(amountInput: String, note: String, expiryMinutes: Int, idempotencyKey: String = UUID.randomUUID().toString()) {
+        if (_ui.value.loading) return // double-tap must not mint twin orders
         val minor = OwnerCore.parseAmountToMinor(amountInput)
         val err = OwnerCore.orderAmountError(minor)
         if (err != null || minor == null) {
@@ -1180,6 +1223,31 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update { it.copy(stage15 = it.stage15.copy(idempotencyResult =
                     "Server inspector unavailable (${e.message}).\nLocal log lines:\n" +
                         if (local.isEmpty()) "(none yet — create an order/link first)" else local.joinToString("\n"))) }
+            }
+        }
+    }
+
+    private var lastForegroundHealMs = 0L
+
+    /** App-open self-heal: rebind listener + flush queue + pull orders. */
+    fun onAppForeground() {
+        val app = getApplication<Application>()
+        if (LocalProof.isListenerEnabled(app)) LocalProof.requestRebind(app)
+        val now = System.currentTimeMillis()
+        if (now - lastForegroundHealMs < 15_000) return
+        lastForegroundHealMs = now
+        viewModelScope.launch {
+            val result = LocalProofSender.flush(app, _ui.value.baseUrl)
+            if (result.sent > 0 || result.autoConfirmed > 0) {
+                DiagnosticsLog.log(
+                    app,
+                    "LocalProof app-open flush: ${result.sent} sent, " +
+                        "${result.autoConfirmed} auto-confirmed, ${result.remaining} queued"
+                )
+            }
+            refreshLocalStage15Counts()
+            if (_ui.value.route == AppRoute.Main && accessToken.isNotBlank()) {
+                refreshAllData()
             }
         }
     }

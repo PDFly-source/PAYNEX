@@ -352,6 +352,37 @@ test("device failure 2027-01-02: no-UTR Slice \u20B91 confirms newest pending, P
   assert.equal(orderRow(older.id).status, "pending");
 });
 
+test("device flow 2027-01-02 10:39 IST: Android alias route confirms viewed order, returns reference+reason", async () => {
+  const { call, createOrder, orderRow } = await setup();
+  const viewed = await createOrder(100); // expires ~30 min later, like 11:08 IST
+  // Exact Android client route + payload shape (LocalProofSender).
+  const res = await call("/api/v1/owner/local-proof/evidence", {
+    method: "POST",
+    body: { amount_minor: 100, utr: "", app_package: "net.one97.paytm",
+      app_label: "Paytm", observed_at: new Date().toISOString(),
+      source: "notification_listener", auto_confirm: true, test: false,
+      bank_verified: false }
+  });
+  assert.equal(res.data.outcome, "auto_confirmed", JSON.stringify(res.data));
+  assert.equal(res.data.order_id, viewed.id);
+  assert.equal(res.data.order_reference, viewed.reference);
+  assert.ok(res.data.reason, "ingest must always return a reason");
+  assert.equal(orderRow(viewed.id).status, "confirmed");
+  // Collect poll endpoint now reports confirmed for that same order.
+  const poll = await call(`/api/v1/owner/orders/${viewed.id}`);
+  assert.equal(poll.data.order.status, "confirmed", JSON.stringify(poll.data));
+  assert.equal(poll.data.order.reference, viewed.reference);
+  // Unmatched also carries a clear reason, never a bare outcome.
+  const unmatched = await call("/api/v1/owner/local-proof/evidence", {
+    method: "POST",
+    body: { amount_minor: 777, utr: "", app_package: "indwin.c3.shareapp",
+      app_label: "Slice", observed_at: new Date().toISOString(),
+      source: "notification_listener", auto_confirm: true, test: false }
+  });
+  assert.equal(unmatched.data.outcome, "unmatched");
+  assert.equal(unmatched.data.reason, "no_matching_order");
+});
+
 test("trusted packages migration: old default without Slice and empty list upgrade to defaults", async () => {
   const { db, call } = await setup();
   db.sqlite.prepare(

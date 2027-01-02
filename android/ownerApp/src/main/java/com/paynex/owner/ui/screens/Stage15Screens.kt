@@ -464,6 +464,44 @@ private fun LocalProofSection(state: OwnerUiState, vm: OwnerViewModel) {
     }
 
     SectionCard(
+        "Auto-confirm chain (last credit)",
+        "Seen \u2192 parsed \u2192 queued \u2192 sent \u2192 server outcome"
+    ) {
+        val connected = remember(permissionTick) { LocalProof.isListenerConnected(context) }
+        Text(
+            "Listener: " + when {
+                !listenerEnabled -> "permission NOT granted"
+                connected -> "connected"
+                else -> "permission granted but NOT connected \u2014 reopen the app / re-toggle access in Android Settings"
+            },
+            fontSize = 12.sp,
+            color = if (listenerEnabled && connected) c.confirmed else c.error
+        )
+        Spacer(Modifier.height(8.dp))
+        listOf(
+            "seen" to "Last notification seen",
+            "parsed" to "Last parsed",
+            "queued" to "Last queued",
+            "sent" to "Last sent",
+            "outcome" to "Server outcome"
+        ).forEach { (stage, label) ->
+            val value = remember(permissionTick, state.stage15.diagnostics) {
+                LocalProof.stage(context, stage)
+            }
+            Text(
+                "$label: " + value.ifBlank { "never" },
+                fontSize = 12.sp, color = c.textSecondary
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        GhostSmallButton("Rebind listener + sync now", {
+            LocalProof.requestRebind(context)
+            vm.syncLocalProof()
+            permissionTick++
+        }, Modifier.fillMaxWidth())
+    }
+
+    SectionCard(
         "Listener diagnostics",
         "Why a notification was queued, auto-confirmed, or ignored"
     ) {

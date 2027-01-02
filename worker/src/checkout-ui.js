@@ -124,19 +124,42 @@ export const CHECKOUT_SUCCESS_CSS = `
     background:rgba(0,208,255,.09);border:1px solid rgba(0,208,255,.4);font-size:14px;font-weight:700}
   .px-fallback .px-var small{display:block;font-weight:500;color:#A9C1D1;font-size:12px;margin-top:2px}
   .px-fallback .px-var span:last-child{color:#5EDBFF;font-size:18px}
-  .px-verify{margin-top:16px;text-align:left;padding:14px;border-radius:16px;
-    background:linear-gradient(160deg,rgba(0,208,255,.10),rgba(255,255,255,.04));
-    border:1px solid rgba(0,208,255,.4)}
-  .px-verify h3{margin:0 0 4px;font-size:16px;color:#D8F7A8}
-  .px-verify p{margin:0 0 10px;font-size:13px;line-height:1.55;color:#A9C1D1}
-  .px-verify .px-warn{color:#F3E3BC;font-size:12.5px}
-  .px-verify label{display:block;font-size:12.5px;color:#A9C1D1;margin-top:10px}
-  .px-verify input[type=text],.px-verify input[type=number]{width:100%;box-sizing:border-box;
-    padding:12px 14px;border-radius:14px;border:1px solid rgba(0,208,255,.3);
-    background:rgba(3,11,22,.65);color:#fff;font-size:15px;margin-top:6px}
-  .px-verify input[type=file]{width:100%;box-sizing:border-box;margin-top:6px;color:#A9C1D1;font-size:13px}
+  /* Prominent by design (owner report 2027-01-02: payers could not
+     find screenshot/UTR verify). This block sits DIRECTLY under the
+     QR on every checkout — never below the pay options/guidance —
+     with a lime/cyan glass frame, big heading and 54px targets. */
+  .px-verify{margin-top:16px;text-align:left;padding:18px;border-radius:20px;
+    background:linear-gradient(160deg,rgba(166,226,46,.16),rgba(0,208,255,.12) 55%,rgba(255,255,255,.04));
+    border:2px solid rgba(166,226,46,.65);
+    box-shadow:0 0 0 1px rgba(0,208,255,.25),0 14px 34px rgba(0,0,0,.35),0 0 34px rgba(166,226,46,.16),inset 0 1px 0 rgba(255,255,255,.25)}
+  .px-verify h3{margin:0 0 6px;font-size:20px;line-height:1.3;color:#D8F7A8;font-weight:800}
+  .px-verify p{margin:0 0 10px;font-size:13.5px;line-height:1.55;color:#D7E6F2}
+  .px-verify .px-warn{color:#F3E3BC;font-size:12.5px;margin-top:12px}
+  .px-verify label{display:block;font-size:13px;font-weight:700;color:#D8F7A8;margin-top:14px}
+  .px-verify input[type=text],.px-verify input[type=number]{width:100%;box-sizing:border-box;min-height:54px;
+    padding:14px;border-radius:14px;border:1.5px solid rgba(0,208,255,.55);
+    background:rgba(3,11,22,.72);color:#fff;font-size:17px;letter-spacing:.6px;margin-top:6px}
+  .px-verify input[type=text]:focus,.px-verify input[type=number]:focus{outline:2px solid rgba(166,226,46,.8);outline-offset:1px}
+  .px-verify .px-shot{display:flex;align-items:center;justify-content:center;gap:8px;min-height:56px;
+    margin-top:14px;padding:12px;border-radius:14px;cursor:pointer;text-align:center;
+    border:2px dashed rgba(94,219,255,.75);background:rgba(0,208,255,.10);
+    color:#BDEFFF;font-size:15px;font-weight:800}
+  .px-verify .px-shot:active{background:rgba(0,208,255,.22)}
+  .px-verify input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+  .px-verify .px-shot-name{margin-top:8px;font-size:12.5px;color:#D8F7A8;word-break:break-all}
+  .px-verify .px-verify-btn{width:100%;min-height:56px;margin-top:14px;border:0;border-radius:16px;cursor:pointer;
+    background:linear-gradient(135deg,#00D0FF,#A6E22E);color:#04101E;font-weight:800;font-size:17px;
+    box-shadow:0 10px 26px rgba(166,226,46,.28)}
+  .px-verify .px-verify-btn[disabled]{opacity:.55;cursor:wait}
+  .px-verify-result{display:none;margin-top:14px;padding:13px 14px;border-radius:14px;font-size:14px;line-height:1.55}
+  .px-verify-result.show{display:block;animation:px-pop .45s cubic-bezier(.2,1.35,.36,1) both}
+  .px-verify-result.ok{background:rgba(166,226,46,.16);border:1.5px solid rgba(166,226,46,.7);color:#E4FBC0;font-weight:700}
+  .px-verify-result.err{background:rgba(255,107,107,.13);border:1.5px solid rgba(255,107,107,.55);color:#FFD2D2}
+  .px-verify-result .px-tick{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
+    margin-right:8px;border-radius:50%;background:#A6E22E;color:#04101E;font-weight:900;vertical-align:-7px;
+    box-shadow:0 0 18px rgba(166,226,46,.75);animation:px-pop .5s cubic-bezier(.2,1.6,.36,1) both}
   @media (prefers-reduced-motion:reduce){
-    .px-success-card,.px-fallback.show{animation:none}
+    .px-success-card,.px-fallback.show,.px-verify-result.show,.px-verify-result .px-tick{animation:none}
     .px-ring,.px-confetti{display:none}
     .px-success-card::after{animation:none;display:none}
     .px-success.show .px-check path{animation:none;stroke-dashoffset:0}
@@ -268,16 +291,18 @@ export function checkoutFallbackHtml({ upiId, payeeName, amountText, variants, m
  * window.wirePaynexVerify in CHECKOUT_SUCCESS_JS.
  */
 export function checkoutVerifyHtml({ amountText }) {
-  return `<div class="px-verify" id="pxVerify">
-    <h3>Already paid? Verify with UTR / screenshot</h3>
-    <p>Enter the 12-digit UTR (reference number) from your UPI app success screen and the exact amount you paid. On an exact match this confirms automatically as \u201c${escHtml(SCREENSHOT_UTR_LABEL)}\u201d. Bank verified: No.</p>
-    <label>12-digit UTR<input type="text" id="pxUtrInput" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="e.g. 412345678901"></label>
-    <label>Exact amount paid (\u20B9)<input type="number" id="pxUtrAmount" inputmode="decimal" step="0.01" min="0" value="${escHtml(amountText)}"></label>
-    <button class="btn" type="button" id="pxUtrBtn">Verify UTR</button>
-    <label>Or upload payment screenshot<input type="file" id="pxShotInput" accept="image/png,image/jpeg,image/webp"></label>
-    <button class="btn secondary" type="button" id="pxShotBtn">Upload screenshot</button>
-    <p class="px-warn">Use only your real payment screenshot/UTR. A fake screenshot or invented UTR may be rejected on owner review and can get this checkout blocked.</p>
-  </div>`;
+  return `<section class="px-verify" id="pxVerify" aria-label="Already paid? Upload screenshot or paste UTR to verify">
+    <h3>Already paid? Upload screenshot / Paste UTR</h3>
+    <p>Paste the 12-digit UTR (reference number) from your UPI app success screen \u2014 it auto-matches and confirms automatically as \u201c${escHtml(SCREENSHOT_UTR_LABEL)}\u201d on an exact amount + unique UTR match. You can also upload your payment screenshot. Bank verified: No.</p>
+    <label for="pxUtrInput">Paste 12-digit UTR<input type="text" id="pxUtrInput" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="e.g. 412345678901"></label>
+    <label for="pxUtrAmount">Exact amount paid (\u20B9)<input type="number" id="pxUtrAmount" inputmode="decimal" step="0.01" min="0" value="${escHtml(amountText)}"></label>
+    <label class="px-shot" for="pxShotInput">\uD83D\uDCF7 Upload payment screenshot</label>
+    <input type="file" id="pxShotInput" accept="image/png,image/jpeg,image/webp">
+    <div class="px-shot-name" id="pxShotName" aria-live="polite"></div>
+    <button class="px-verify-btn" type="button" id="pxUtrBtn">Verify \u2014 auto-match</button>
+    <div class="px-verify-result" id="pxVerifyResult" role="status" aria-live="polite"></div>
+    <p class="px-warn">Screenshot + UTR together verifies instantly. Screenshot alone is stored and OCR-verified in the owner app. Use only your real payment screenshot/UTR \u2014 a fake screenshot or invented UTR may be rejected on owner review and can get this checkout blocked.</p>
+  </section>`;
 }
 
 /**
@@ -602,72 +627,124 @@ export const CHECKOUT_SUCCESS_JS = `
   }
   window.wirePaynexVerify = function (opts) {
     opts = opts || {};
-    var utrBtn = document.getElementById("pxUtrBtn");
-    var shotBtn = document.getElementById("pxShotBtn");
-    function report(data, ok) { if (opts.onResult) opts.onResult(data || {}, ok); }
-    if (utrBtn && opts.utrUrl) utrBtn.onclick = async function () {
-      var utr = (document.getElementById("pxUtrInput").value || "").replace(/[\s-]/g, "");
-      var amountEl = document.getElementById("pxUtrAmount");
-      var rupees = amountEl ? parseFloat(amountEl.value) : NaN;
-      if (!/^\d{12}$/.test(utr)) {
-        report({ error: "Enter the exact 12-digit UTR from your UPI app." }, false);
+    var verifyBtn = document.getElementById("pxUtrBtn");
+    var utrInput = document.getElementById("pxUtrInput");
+    var shotInput = document.getElementById("pxShotInput");
+    var shotName = document.getElementById("pxShotName");
+    var resultEl = document.getElementById("pxVerifyResult");
+    var busy = false;
+    var lastAutoUtr = "";
+    function showResult(data, ok) {
+      if (!resultEl) return;
+      var confirmed = !!(data && (data.auto_confirmed ||
+        data.status === "confirmed" || data.order_status === "confirmed"));
+      resultEl.className = "px-verify-result show " + (confirmed || ok ? "ok" : "err");
+      resultEl.textContent = "";
+      if (confirmed) {
+        var tick = document.createElement("span");
+        tick.className = "px-tick";
+        tick.textContent = "\u2713";
+        resultEl.appendChild(tick);
+        resultEl.appendChild(document.createTextNode(
+          (data.confirmation_label || "Auto-confirmed \u2022 Screenshot/UTR matched") +
+          ". Payment confirmed. Bank verified: No."));
+      } else if (ok) {
+        resultEl.textContent = data.note ||
+          "Recorded. Waiting for confirmation (Bank verified: No).";
+      } else {
+        resultEl.textContent = (data && data.error) ||
+          "Could not verify. Check the 12-digit UTR and exact amount, then try again.";
+      }
+    }
+    function report(data, ok) {
+      showResult(data || {}, ok);
+      if (opts.onResult) opts.onResult(data || {}, ok);
+    }
+    function cleanUtr() {
+      return utrInput ? (utrInput.value || "").replace(/[\s-]/g, "") : "";
+    }
+    function amountMinor() {
+      var el = document.getElementById("pxUtrAmount");
+      var rupees = el ? parseFloat(el.value) : NaN;
+      return isFinite(rupees) && rupees > 0 ? Math.round(rupees * 100) : undefined;
+    }
+    // One Verify button for every combination: UTR only, screenshot
+    // only (stored for owner-app OCR), or screenshot + UTR (instant
+    // auto-match on exact amount + unique UTR).
+    async function submitVerify() {
+      if (busy) return;
+      var utr = cleanUtr();
+      var file = shotInput && shotInput.files && shotInput.files[0];
+      if (!file && !/^\d{12}$/.test(utr)) {
+        report({ error: "Paste the exact 12-digit UTR from your UPI app, or upload your payment screenshot." }, false);
+        if (utrInput) utrInput.focus();
         return;
       }
-      utrBtn.disabled = true;
-      try {
-        var res = await fetch(opts.utrUrl, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            utr: utr,
-            amount_minor: isFinite(rupees) && rupees > 0 ? Math.round(rupees * 100) : undefined,
-            payee_vpa: opts.payeeVpa || undefined,
-            payee_name: opts.payeeName || undefined
-          })
-        });
-        var data = await res.json().catch(function () { return {}; });
-        report(data, res.ok);
-      } catch (e) {
-        report({ error: "Network error. Please try again." }, false);
-      }
-      utrBtn.disabled = false;
-    };
-    if (shotBtn && opts.screenshotUrl) shotBtn.onclick = async function () {
-      var input = document.getElementById("pxShotInput");
-      var file = input && input.files && input.files[0];
-      if (!file) {
-        report({ error: "Choose your payment screenshot first." }, false);
+      if (utr && !/^\d{12}$/.test(utr)) {
+        report({ error: "UTR must be exactly 12 digits. Check it on your UPI app success screen." }, false);
         return;
       }
-      shotBtn.disabled = true;
+      busy = true;
+      if (verifyBtn) {
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = "Verifying\u2026 auto-matching";
+      }
       try {
-        var shot = await readScreenshot(file);
-        if (!shot || !shot.data_base64) {
-          report({ error: "Could not read that image. Try a PNG/JPEG screenshot." }, false);
-          shotBtn.disabled = false;
-          return;
+        var url = file ? opts.screenshotUrl : opts.utrUrl;
+        if (!url) throw new Error("verify url missing");
+        var body = {
+          utr: utr || undefined,
+          amount_minor: amountMinor(),
+          payee_vpa: opts.payeeVpa || undefined,
+          payee_name: opts.payeeName || undefined
+        };
+        if (file) {
+          var shot = await readScreenshot(file);
+          if (!shot || !shot.data_base64) {
+            report({ error: "Could not read that image. Try a PNG/JPEG screenshot." }, false);
+            return;
+          }
+          body.filename = file.name || "payment-screenshot.jpg";
+          body.content_type = shot.content_type;
+          body.data_base64 = shot.data_base64;
         }
-        var utrEl = document.getElementById("pxUtrInput");
-        var amountEl2 = document.getElementById("pxUtrAmount");
-        var rupees2 = amountEl2 ? parseFloat(amountEl2.value) : NaN;
-        var res = await fetch(opts.screenshotUrl, {
+        var res = await fetch(url, {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            filename: file.name || "payment-screenshot.jpg",
-            content_type: shot.content_type,
-            data_base64: shot.data_base64,
-            utr: utrEl ? utrEl.value.replace(/[\s-]/g, "") || undefined : undefined,
-            amount_minor: isFinite(rupees2) && rupees2 > 0 ? Math.round(rupees2 * 100) : undefined,
-            payee_vpa: opts.payeeVpa || undefined,
-            payee_name: opts.payeeName || undefined
-          })
+          body: JSON.stringify(body)
         });
         var data = await res.json().catch(function () { return {}; });
         report(data, res.ok);
       } catch (e) {
         report({ error: "Network error. Please try again." }, false);
+      } finally {
+        busy = false;
+        if (verifyBtn) {
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = "Verify \u2014 auto-match";
+        }
       }
-      shotBtn.disabled = false;
-    };
+    }
+    if (verifyBtn) verifyBtn.onclick = submitVerify;
+    if (shotInput) shotInput.addEventListener("change", function () {
+      var file = shotInput.files && shotInput.files[0];
+      if (shotName) {
+        shotName.textContent = file
+          ? "Screenshot selected: " + file.name +
+            (/^\d{12}$/.test(cleanUtr())
+              ? " \u2014 tap Verify to auto-match now."
+              : " \u2014 paste the 12-digit UTR too for instant auto-match, or tap Verify to send it for owner OCR.")
+          : "";
+      }
+    });
+    // Paste/type a full 12-digit UTR and it auto-matches immediately
+    // (once per distinct UTR; the Verify button still works manually).
+    if (utrInput) utrInput.addEventListener("input", function () {
+      var utr = cleanUtr();
+      if (/^\d{12}$/.test(utr) && utr !== lastAutoUtr) {
+        lastAutoUtr = utr;
+        setTimeout(submitVerify, 350);
+      }
+    });
   };
 })();
 `;

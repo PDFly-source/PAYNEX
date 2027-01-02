@@ -443,6 +443,21 @@ fun MoreScreen(
             }
         }
 
+        // Screenshot/UTR verify FIRST in More (owner report
+        // 2027-01-02: row was buried below profile/theme/collect
+        // cards and never seen).
+        StaggerIn(1) {
+            PaynexSolidCard {
+                Eyebrow15("Already paid? Verify payment", c.confirmed)
+                Spacer(Modifier.height(6.dp))
+                HubRow(Icons.Rounded.PhotoCamera, "Screenshot / UTR Verify",
+                    "Upload screenshot (OCR) or paste 12-digit UTR — auto-matches",
+                    badge = if (settings.autoConfirmScreenshotUtrEnabled) "AUTO ON" else "REVIEW") {
+                    onOpenSection(MoreSection.VerifyUtr)
+                }
+            }
+        }
+
         StaggerIn(1) {
             PaynexSolidCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -497,11 +512,6 @@ fun MoreScreen(
                     "Notification-matched auto-confirm",
                     badge = if (settings.autoConfirmEnabled) "AUTO ON" else "MANUAL") {
                     onOpenSection(MoreSection.LocalProof)
-                }
-                HubRow(Icons.Rounded.PhotoCamera, "Screenshot / UTR Verify",
-                    "OCR screenshot or paste 12-digit UTR",
-                    badge = if (settings.autoConfirmScreenshotUtrEnabled) "AUTO ON" else "REVIEW") {
-                    onOpenSection(MoreSection.VerifyUtr)
                 }
                 HubRow(Icons.Rounded.Tune, "Parser Rules", "Custom notification parsing") {
                     onOpenSection(MoreSection.ParserRules)

@@ -347,6 +347,11 @@ private fun OrderDetailView(state: OwnerUiState, order: OrderUi, vm: OwnerViewMo
             }
         }
 
+        // Screenshot/UTR verify at the TOP of Order Detail (owner
+        // report 2027-01-02: not visible — only an optional UTR field
+        // in the manual-fallback card at the very bottom).
+        ScreenshotUtrVerifyCard(state = state, vm = vm, order = order)
+
         PaynexSolidCard {
             Eyebrow15("Status Timeline", c.textMuted)
             Spacer(Modifier.height(10.dp))

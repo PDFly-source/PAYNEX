@@ -476,6 +476,14 @@ fun CollectScreen(
                     }
                     Spacer(Modifier.height(16.dp))
 
+                    // Screenshot/UTR verify DIRECTLY under the QR
+                    // (owner report 2027-01-02: not visible — it only
+                    // lived in More). Renders only for pending live orders.
+                    ScreenshotUtrVerifyCard(state = state, vm = vm, order = activeOrder)
+                    if (activeOrder.status == "pending" ||
+                        activeOrder.status == "observed_paid"
+                    ) Spacer(Modifier.height(16.dp))
+
                     when (activeOrder.status) {
                         "observed_paid" -> HonestBanner(
                             "Observed paid — not confirmed yet. Check your bank/UPI app, then confirm from Orders. Bank verified: No.",
@@ -498,7 +506,8 @@ fun CollectScreen(
                                     "Auto-confirms on notification or screenshot/UTR match."
                             else
                                 "Bank verified: No • Exact amount. Auto-confirms when the " +
-                                    "Paytm/Slice credit notification matches.",
+                                    "Paytm/Slice credit notification matches, or paste the " +
+                                    "UTR / upload the screenshot above to auto-match.",
                             c.pending
                         )
                     }

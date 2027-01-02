@@ -1457,7 +1457,8 @@ async function renderCheckoutPage(env, token, order) {
     <div class="amount">₹${esc(amount)}</div>
     <div class="badge">${isTest ? "Test order • No money moves" : merchantIntent ? "Merchant UPI • Bank verified: No" : "Personal UPI • Bank verified: No"}</div>
     ${qrHtml}
-    <div class="info">
+    ${payable && !isTest ? checkoutVerifyHtml({ amountText: amount }) : ""}
+    <div class="info" style="margin-top:14px">
       ${isTest ? "" : `<div>Payee: <strong>${esc(order.payee_name)}</strong></div>
       <div>UPI ID: <strong id="upiIdText">${esc(order.upi_id)}</strong></div>`}
       <div>Reference: <strong>${esc(order.reference)}</strong></div>
@@ -1467,8 +1468,7 @@ async function renderCheckoutPage(env, token, order) {
     ${checkoutPrimaryHtml({ upiId: order.upi_id, payeeName: order.payee_name, amountText: amount, merchantIntent, openIntent, recommendedApps })}
     ${!merchantIntent && openIntent ? `<a class="btn secondary" id="openUpiBtn" href="${esc(openIntent)}">3. Open UPI App (may be blocked)</a>` : ""}
     <div class="guidance">${esc(merchantIntent ? MERCHANT_INTENT_NOTICE : CHECKOUT_GUIDANCE)}</div>
-    ${checkoutFallbackHtml({ upiId: order.upi_id, payeeName: order.payee_name, amountText: amount, variants: openVariants, merchantIntent })}
-    ${checkoutVerifyHtml({ amountText: amount })}` : ""}
+    ${checkoutFallbackHtml({ upiId: order.upi_id, payeeName: order.payee_name, amountText: amount, variants: openVariants, merchantIntent })}` : ""}
     ${payable && isTest ? `
     <button class="btn" type="button" disabled>Open UPI App unavailable in test mode</button>
     <div class="guidance">This is a test checkout. The QR code contains test text only and cannot be paid. No UTR claim is accepted for test orders. Create a live order with a live secret key to collect a real payment.</div>` : ""}

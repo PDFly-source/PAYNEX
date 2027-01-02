@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   CHECKOUT_SUCCESS_CSS, CHECKOUT_SUCCESS_JS, CHECKOUT_FALLBACK_GUIDANCE,
   CHECKOUT_INTENT_NOTICE, checkoutSuccessHtml, checkoutPrimaryHtml,
-  checkoutFallbackHtml, checkoutMobileGuidance
+  checkoutFallbackHtml, checkoutMobileGuidance, checkoutVerifyHtml
 } from "../src/checkout-ui.js";
 import { buildUpiOpenVariants } from "../src/providers/upi-intent.js";
 
@@ -133,4 +133,38 @@ test("checkout JS: QR save/share + copy delegation, white-backed PNG", () => {
   assert.match(CHECKOUT_SUCCESS_JS, /paynex-qr\.png/);
   assert.match(CHECKOUT_SUCCESS_JS, /fillStyle = "#ffffff"/);
   assert.match(CHECKOUT_SUCCESS_JS, /AbortError/);
+});
+
+test("verify block: prominent Already-paid section, UTR+amount prefilled, screenshot, one Verify", () => {
+  const html = checkoutVerifyHtml({ amountText: "1.07" });
+  assert.match(html, /Already paid\? Upload screenshot \/ Paste UTR/);
+  assert.match(html, /id="pxVerify"/);
+  assert.match(html, /Paste 12-digit UTR/);
+  assert.match(html, /id="pxUtrInput"/);
+  // Exact payable amount (incl. paise offset) prefilled.
+  assert.match(html, /id="pxUtrAmount"[^>]*value="1\.07"/);
+  assert.match(html, /Upload payment screenshot/);
+  assert.match(html, /type="file" id="pxShotInput" accept="image\/png,image\/jpeg,image\/webp"/);
+  assert.match(html, /id="pxUtrBtn">Verify \u2014 auto-match</);
+  assert.match(html, /id="pxVerifyResult"/);
+  assert.match(html, /Screenshot\/UTR matched/);
+  assert.match(html, /Bank verified: No/);
+  // Prominent frame, big targets — not a muted footnote.
+  assert.match(CHECKOUT_SUCCESS_CSS, /\.px-verify\{[^}]*border:2px solid rgba\(166,226,46/);
+  assert.match(CHECKOUT_SUCCESS_CSS, /\.px-verify h3\{[^}]*font-size:20px/);
+  assert.match(CHECKOUT_SUCCESS_CSS, /\.px-verify-result\.ok/);
+  assert.match(CHECKOUT_SUCCESS_CSS, /\.px-tick/);
+});
+
+test("verify JS: paste 12-digit UTR auto-matches, screenshot+UTR one submit, inline success", () => {
+  assert.match(CHECKOUT_SUCCESS_JS, /wirePaynexVerify/);
+  assert.match(CHECKOUT_SUCCESS_JS, /lastAutoUtr/);
+  assert.match(CHECKOUT_SUCCESS_JS, /addEventListener\("input"/);
+  assert.match(CHECKOUT_SUCCESS_JS, /pxVerifyResult/);
+  assert.match(CHECKOUT_SUCCESS_JS, /px-tick/);
+  assert.match(CHECKOUT_SUCCESS_JS, /Verifying\\u2026 auto-matching|Verifying… auto-matching/);
+  // Screenshot chosen -> screenshot endpoint carrying UTR+amount;
+  // UTR only -> utr endpoint. One button decides.
+  assert.match(CHECKOUT_SUCCESS_JS, /var url = file \? opts\.screenshotUrl : opts\.utrUrl/);
+  assert.match(CHECKOUT_SUCCESS_JS, /Screenshot selected: /);
 });

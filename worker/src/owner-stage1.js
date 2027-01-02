@@ -397,6 +397,8 @@ ${CHECKOUT_SUCCESS_CSS}
     </div>
     <div id="stage">
       <button class="btn" id="claimBtn">Proceed to Pay ${amountText}</button>
+      <button class="btn" id="alreadyPaidBtn" style="background:linear-gradient(135deg,#A6E22E,#00D0FF);color:#04101E;min-height:56px">Already paid? Upload screenshot / Paste UTR</button>
+      <div class="muted" style="margin-top:8px;text-align:center">Paid already? Tap above — paste your 12-digit UTR or upload the payment screenshot and it auto-matches.</div>
     </div>
     <div id="msg" class="muted" style="margin-top:12px">Money goes directly to the owner's UPI account. PAYNEX never holds funds.</div>
     ${checkoutSuccessHtml()}
@@ -413,7 +415,10 @@ function setMsg(text, cls) {
   d.textContent = text;
   el.appendChild(d);
 }
-document.getElementById("claimBtn").onclick = async () => {
+let scrollToVerify = false;
+document.getElementById("claimBtn").onclick = () => { scrollToVerify = false; claimOrder(); };
+document.getElementById("alreadyPaidBtn").onclick = () => { scrollToVerify = true; claimOrder(); };
+async function claimOrder() {
   const res = await fetch("/api/v1/checkout/" + encodeURIComponent(token) + "/claim", { method: "POST" });
   const data = await res.json();
   if (!res.ok) {
@@ -432,6 +437,12 @@ document.getElementById("claimBtn").onclick = async () => {
     qrWrap.innerHTML = data.qr_svg;
     stage.appendChild(qrWrap);
   }
+  // Screenshot/UTR verify DIRECTLY under the QR (owner report
+  // 2027-01-02: it was buried below every pay option + guidance and
+  // payers never saw it). Primary pay paths follow below it.
+  const verifyWrap = document.createElement("div");
+  verifyWrap.innerHTML = data.verify_html || "";
+  if (verifyWrap.firstElementChild) stage.appendChild(verifyWrap.firstElementChild);
   // Primary paths first: Scan QR (save/share QR image), copy UPI ID +
   // exact amount, pay-to-mobile guidance. Server-rendered markup;
   // buttons wired by CHECKOUT_SUCCESS_JS delegation.
@@ -460,9 +471,6 @@ document.getElementById("claimBtn").onclick = async () => {
   // Merchant mode: primary block already carries the Open UPI button.
   if (merchantIntent) stage.append(guidance);
   else stage.append(a, guidance);
-  const verifyWrap = document.createElement("div");
-  verifyWrap.innerHTML = data.verify_html || "";
-  if (verifyWrap.firstElementChild) stage.appendChild(verifyWrap.firstElementChild);
   window.wirePaynexVerify({
     utrUrl: "/api/v1/checkout/orders/" + encodeURIComponent(publicToken) + "/utr-claim",
     screenshotUrl: "/api/v1/checkout/orders/" + encodeURIComponent(publicToken) + "/screenshot",
@@ -478,6 +486,14 @@ document.getElementById("claimBtn").onclick = async () => {
       else setMsg(d.error || "Failed", "err");
     }
   });
+  if (scrollToVerify) {
+    const verifyEl = document.getElementById("pxVerify");
+    if (verifyEl) {
+      verifyEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      const utrEl = document.getElementById("pxUtrInput");
+      if (utrEl) setTimeout(() => utrEl.focus({ preventScroll: true }), 450);
+    }
+  }
   // Return-without-payment fallback: variant requests + copy, shown
   // instantly when the payer comes back from their UPI app unpaid.
   const fbWrap = document.createElement("div");
@@ -527,7 +543,7 @@ document.getElementById("claimBtn").onclick = async () => {
   const primaryOpen = document.getElementById("openUpiBtn");
   if (primaryOpen && primaryOpen !== a) primaryOpen.addEventListener("click", armReturnFallback);
   window.wirePaynexFallback(armReturnFallback);
-};
+}
 </script>
 </body>
 </html>`;

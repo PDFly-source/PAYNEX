@@ -5,12 +5,16 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,11 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.paynex.owner.OrderUi
 import com.paynex.owner.OwnerCore
 import com.paynex.owner.OwnerUiState
 import com.paynex.owner.OwnerViewModel
@@ -33,12 +39,142 @@ import com.paynex.owner.MerchantQrScanner
 import com.paynex.owner.ScreenshotOcr
 import com.paynex.owner.UpiApps
 import com.paynex.owner.VerifyIntentCore
+import com.paynex.owner.ui.components.PaynexSolidCard
 import com.paynex.owner.ui.theme.LocalPaynexColors
+import com.paynex.owner.ui.theme.PaynexTokens
 import kotlinx.coroutines.launch
 
 private fun rupeesToMinor(text: String): Long? =
     text.trim().replace(",", "").toDoubleOrNull()
         ?.takeIf { it > 0 }?.let { Math.round(it * 100) }
+
+
+/**
+ * Prominent per-order screenshot/UTR verify card (owner report
+ * 2027-01-02: the option was not visible). Shown DIRECTLY under the
+ * QR on Collect's active order and at the top of Order Detail —
+ * never only buried in More. Paste a 12-digit UTR and it auto-matches;
+ * pick a screenshot and on-device OCR extracts UTR/amount/payee and
+ * auto-matches. Exact amount + unique UTR + payee auto-confirms as
+ * "Auto-confirmed • Screenshot/UTR matched", bank_verified=false.
+ */
+@Composable
+fun ScreenshotUtrVerifyCard(state: OwnerUiState, vm: OwnerViewModel, order: OrderUi) {
+    if (order.mode != "live" ||
+        (order.status != "pending" && order.status != "observed_paid")
+    ) return
+    val c = LocalPaynexColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var utr by remember(order.id) { mutableStateOf("") }
+    var amount by remember(order.id, order.payableAmountMinor) {
+        mutableStateOf(String.format(java.util.Locale.US, "%.2f", order.payableAmountMinor / 100.0))
+    }
+    var ocrFields by remember(order.id) { mutableStateOf<VerifyIntentCore.OcrFields?>(null) }
+    var ocrBitmapBase64 by remember(order.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var ocrStatus by remember(order.id) { mutableStateOf("") }
+    var lastAutoUtr by remember(order.id) { mutableStateOf("") }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        ocrStatus = "Reading screenshot on-device (ML Kit OCR)…"
+        scope.launch {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Could not read the selected image")
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw IllegalStateException("Selected file is not a readable image")
+                val (_, fields) = ScreenshotOcr.extractFields(bitmap)
+                ocrFields = fields
+                val encoded = ScreenshotOcr.encodeForUpload(bitmap)
+                ocrBitmapBase64 = encoded
+                fields.utr?.let { utr = it }
+                fields.amountMinor?.let {
+                    amount = String.format(java.util.Locale.US, "%.2f", it / 100.0)
+                }
+                if (!fields.utr.isNullOrBlank() && !fields.failed) {
+                    // OCR found the UTR: auto-match right away, no extra tap.
+                    ocrStatus = "OCR found UTR ${fields.utr} • amount " +
+                        "${fields.amountMinor?.let { OwnerCore.formatMinor(it) } ?: "not found"} " +
+                        "— auto-matching…"
+                    lastAutoUtr = fields.utr.orEmpty()
+                    vm.uploadScreenshotVerify(order.id, encoded.first, encoded.second, fields)
+                } else {
+                    ocrStatus = "OCR extracted: UTR ${fields.utr ?: "not found"} • amount " +
+                        "${fields.amountMinor?.let { OwnerCore.formatMinor(it) } ?: "not found"} • " +
+                        "payee ${fields.payeeVpa ?: fields.payeeName ?: "not found"}" +
+                        (if (fields.failed) " • screenshot says payment FAILED" else "") +
+                        ". Paste the 12-digit UTR, or upload the screenshot for review."
+                }
+            } catch (e: Exception) {
+                ocrStatus = "OCR failed: ${e.message}. You can still paste the 12-digit UTR."
+            }
+        }
+    }
+
+    PaynexSolidCard(
+        modifier = Modifier.fillMaxWidth()
+            .clip(PaynexTokens.RadiusCard)
+            .background(c.confirmed.copy(alpha = 0.08f), PaynexTokens.RadiusCard)
+            .border(BorderStroke(2.dp, c.confirmed.copy(alpha = 0.65f)), PaynexTokens.RadiusCard)
+            .padding(2.dp)
+    ) {
+        Text(
+            "Already paid? Upload screenshot / Paste UTR",
+            style = MaterialTheme.typography.titleLarge,
+            color = c.confirmed, fontWeight = FontWeight.ExtraBold
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Paste the 12-digit UTR and it auto-matches this " +
+                "${OwnerCore.formatMinor(order.payableAmountMinor)} order, or upload the " +
+                "payment screenshot — OCR reads the UTR and auto-matches. " +
+                "Exact amount + unique UTR confirms automatically. Bank verified: No.",
+            fontSize = 13.sp, color = c.textSecondary
+        )
+        Spacer(Modifier.height(12.dp))
+        Field15(
+            utr,
+            { value ->
+                val digits = value.filter { it.isDigit() }.take(12)
+                utr = digits
+                if (digits.length == 12 && digits != lastAutoUtr) {
+                    lastAutoUtr = digits
+                    vm.submitVerifyPayment(order.id, digits, rupeesToMinor(amount), ocrFields)
+                }
+            },
+            "Paste 12-digit UTR", keyboardType = KeyboardType.Number
+        )
+        Spacer(Modifier.height(10.dp))
+        Field15(amount, { amount = it }, "Exact amount paid (₹)",
+            keyboardType = KeyboardType.Decimal)
+        Spacer(Modifier.height(12.dp))
+        PrimarySmallButton("Verify — auto-match", {
+            if (ocrBitmapBase64 != null) {
+                val (type, base64) = ocrBitmapBase64!!
+                val fields = (ocrFields ?: VerifyIntentCore.OcrFields())
+                    .copy(utr = utr.ifBlank { ocrFields?.utr })
+                vm.uploadScreenshotVerify(order.id, type, base64, fields)
+            } else {
+                vm.submitVerifyPayment(order.id, utr, rupeesToMinor(amount), ocrFields)
+            }
+        }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        GhostSmallButton("📷 Upload payment screenshot (OCR auto-match)", {
+            picker.launch("image/*")
+        }, Modifier.fillMaxWidth())
+        if (ocrStatus.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(ocrStatus, fontSize = 13.sp, color = c.textSecondary)
+        }
+        if (state.stage15.verifyResult.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            InfoBanner15(state.stage15.verifyResult, c.confirmed)
+        }
+    }
+}
 
 /**
  * Screenshot/UTR verification: paste 12-digit UTR or pick a payment
@@ -62,6 +198,7 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
     var ocrFields by remember { mutableStateOf<VerifyIntentCore.OcrFields?>(null) }
     var ocrBitmapBase64 by remember { mutableStateOf<Pair<String, String>?>(null) }
     var ocrStatus by remember { mutableStateOf("") }
+    var lastAutoUtr by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         vm.syncVerifyIntentSettings()
@@ -124,7 +261,8 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
         )
     }
 
-    SectionCard("Verify a payment", "Pick the pending order, paste UTR or upload screenshot") {
+    SectionCard("Already paid? Upload screenshot / Paste UTR",
+        "Pick the pending order — paste UTR or upload screenshot and it auto-matches") {
         if (openOrders.isEmpty()) {
             Text(
                 "No pending live orders loaded. Create a Collect/payment-link order first, " +
@@ -145,19 +283,27 @@ fun VerifyUtrSection(state: OwnerUiState, vm: OwnerViewModel) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        Field15(utr, { utr = it.filter { ch -> ch.isDigit() }.take(12) },
-            "12-digit UTR", keyboardType = KeyboardType.Number)
+        Field15(utr, { value ->
+            val digits = value.filter { ch -> ch.isDigit() }.take(12)
+            utr = digits
+            if (digits.length == 12 && digits != lastAutoUtr) {
+                lastAutoUtr = digits
+                vm.submitVerifyPayment(
+                    selectedOrderId.ifBlank { null }, digits, rupeesToMinor(amount), ocrFields
+                )
+            }
+        }, "Paste 12-digit UTR", keyboardType = KeyboardType.Number)
         Spacer(Modifier.height(10.dp))
         Field15(amount, { amount = it }, "Exact amount paid (₹)",
             keyboardType = KeyboardType.Decimal)
         Spacer(Modifier.height(12.dp))
-        PrimarySmallButton("Verify UTR", {
+        PrimarySmallButton("Verify — auto-match", {
             vm.submitVerifyPayment(
                 selectedOrderId.ifBlank { null }, utr, rupeesToMinor(amount), ocrFields
             )
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(10.dp))
-        GhostSmallButton("Pick payment screenshot (on-device OCR)", {
+        GhostSmallButton("📷 Upload payment screenshot (OCR auto-match)", {
             picker.launch("image/*")
         }, Modifier.fillMaxWidth())
         if (ocrStatus.isNotBlank()) {

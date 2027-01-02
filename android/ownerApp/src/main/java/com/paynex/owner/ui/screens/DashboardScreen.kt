@@ -290,7 +290,7 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionTile15("Create", Icons.Rounded.Add, primary = true, onClick = onGoCollect, modifier = Modifier.weight(1f))
-            ActionTile15("Verify", Icons.Rounded.Check, primary = false, onClick = { showVerify = true }, modifier = Modifier.weight(1f))
+            ActionTile15("UTR Lookup", Icons.Rounded.Check, primary = false, onClick = { showVerify = true }, modifier = Modifier.weight(1f))
             ActionTile15("Share", Icons.Rounded.Share, primary = false, onClick = {
                 val active = state.settings.activeUpi(state.profile.upiId, state.profile.payeeName)
                 val payload = if (OwnerCore.isValidUpiId(active.upiId)) {
@@ -312,9 +312,16 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
     if (showVerify) {
         AlertDialog(
             onDismissRequest = { showVerify = false },
-            title = { Text("Verify UTR") },
+            title = { Text("UTR Lookup") },
             text = {
                 Column {
+                    Text(
+                        "Look up a UTR. To confirm a payment, use " +
+                            "\u201cAlready paid? Upload screenshot / Paste UTR\u201d on the " +
+                            "Collect order, Order Detail, or More \u2192 Screenshot / UTR Verify.",
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
                     Field15(utrInput, { utrInput = it }, "UTR / reference")
                     if (state.stage15.verifyUtrResult.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))

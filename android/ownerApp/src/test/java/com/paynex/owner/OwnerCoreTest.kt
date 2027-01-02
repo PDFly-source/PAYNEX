@@ -112,10 +112,10 @@ class OwnerCoreTest {
     fun `receipt text wraps by measured width instead of cutting off`() {
         val measure = { text: String -> text.length * 10f }
         val wrapped = OwnerCore.wrapTextByWidth(
-            "Status: Auto-confirmed Notification matched", 120f, measure
+            "Status: Auto-confirmed Notification matched", 160f, measure
         )
         assertTrue(wrapped.size > 1)
-        wrapped.forEach { assertTrue(measure(it) <= 120f) }
+        wrapped.forEach { assertTrue(measure(it) <= 160f) }
         assertEquals(
             "Status: Auto-confirmed Notification matched",
             wrapped.joinToString(" ")

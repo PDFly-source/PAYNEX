@@ -1,4 +1,4 @@
-import { buildUpiIntent } from "./providers/upi-intent.js";
+import { buildUpiIntent, simplifyUpiIntent } from "./providers/upi-intent.js";
 import { verifyNativeOwnerAccess, sha256Hex, getOwnerAllowlistEmail } from "./native-owner-auth.js";
 import { enqueueConfirmedWebhook, generateQrSvg } from "./gateway.js";
 import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched, notifyTelegram, applyProfileExtras } from "./owner-master.js";
@@ -233,6 +233,9 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   } catch (err) {
     return { ok: false, status: 400, body: { error: err.message || "Invalid UPI parameters", code: "invalid_upi_params" } };
   }
+  // Open-UPI-App intent is pa/pn/am/cu only (Paytm risk policy rejects
+  // tr/tn on app-to-app intents); QR keeps the full intent above.
+  const openIntent = simplifyUpiIntent(intent);
 
   if (isTest && !(await hasOrderModeColumn(env))) {
     return { ok: false, status: 503, body: { error: "Test mode is not provisioned (migration 0044)", code: "sandbox_not_provisioned", bank_verified: false } };
@@ -278,6 +281,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
         upi_id: row.upi_id || profile.upi_id,
         payee_name: row.payee_name || profile.payee_name,
         upi_intent: intent,
+        upi_open_intent: openIntent,
         qr_payload: intent,
         bank_verified: false,
         expires_at: row.expires_at,
@@ -406,7 +410,12 @@ document.getElementById("claimBtn").onclick = async () => {
   const a = document.createElement("a");
   a.className = "btn";
   a.style.cssText = "display:flex;align-items:center;justify-content:center;text-decoration:none";
-  if (typeof data.upi_intent === "string" && data.upi_intent.startsWith("upi://")) a.href = data.upi_intent;
+  // Open UPI App uses the simple pa/pn/am/cu intent only; the QR above
+  // keeps the full intent. Strip tr/tn client-side as a fallback.
+  const openIntent = (typeof data.upi_open_intent === "string" && data.upi_open_intent.startsWith("upi://"))
+    ? data.upi_open_intent
+    : (typeof data.upi_intent === "string" ? data.upi_intent.replace(/&tr=[^&]*/g, "").replace(/&tn=[^&]*/g, "") : "");
+  if (openIntent.startsWith("upi://")) a.href = openIntent;
   a.textContent = "Open UPI App";
   const inp = document.createElement("input");
   inp.className = "input";
@@ -423,7 +432,7 @@ document.getElementById("claimBtn").onclick = async () => {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ utr })
     });
     const d = await r.json();
-    if (r.ok) setMsg("UTR recorded. Pending owner confirmation (Bank verified: No).", "ok");
+    if (r.ok) setMsg("UTR recorded. Payment auto-confirms when the owner\u2019s UPI app notification matches (Bank verified: No).", "ok");
     else setMsg(d.error || "Failed", "err");
   };
   stage.append(a, inp, btn);
@@ -552,6 +561,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         upi_id: created.body.order.upi_id,
         payee_name: created.body.order.payee_name,
         upi_intent: created.body.order.upi_intent,
+        upi_open_intent: created.body.order.upi_open_intent || simplifyUpiIntent(created.body.order.upi_intent),
         qr_svg: qrSvg,
         status: "pending",
         bank_verified: false,
@@ -564,7 +574,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
       const mapping = await env.DB.prepare("SELECT order_id,merchant_id FROM owner_public_orders WHERE public_token=?").bind(statusRoute[1]).first();
       if (!mapping) return json({ error: "Order not found", code: "not_found" }, 404, origin);
       await expireStaleOrders(env, mapping.merchant_id);
-      const order = await env.DB.prepare("SELECT id,reference,payable_amount_minor,currency,status,expires_at,observed_at,confirmed_at,rejected_at,bank_verified FROM owner_orders WHERE id=?").bind(mapping.order_id).first();
+      const order = await env.DB.prepare("SELECT * FROM owner_orders WHERE id=?").bind(mapping.order_id).first();
       if (!order) return json({ error: "Order not found", code: "not_found" }, 404, origin);
       return json({
         order_id: order.id,
@@ -572,6 +582,10 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         payable_amount_minor: Number(order.payable_amount_minor),
         currency: order.currency,
         status: order.status,
+        confirmation_label: order.confirmation_label || null,
+        confirmation_source: order.confirmation_source || null,
+        auto_confirmed: Boolean(order.confirmation_label &&
+          /auto-confirmed/i.test(order.confirmation_label)),
         expires_at: order.expires_at,
         observed_at: order.observed_at || null,
         confirmed_at: order.confirmed_at || null,
@@ -637,7 +651,7 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
         status: order.status,
         utr_masked: maskUtr(utr),
         bank_verified: false,
-        note: "UTR recorded. Payment remains pending until confirmed by owner."
+        note: "UTR recorded. Payment remains pending until auto-confirmed by notification match or confirmed by owner."
       }, 200, origin);
     }
 
@@ -769,7 +783,9 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
           });
         } catch { upiIntent = null; }
       }
-      return json({ order: { ...order, upi_intent: upiIntent, bank_verified: false }, bank_verified: false }, 200, origin);
+      return json({ order: { ...order, upi_intent: upiIntent,
+        upi_open_intent: upiIntent ? simplifyUpiIntent(upiIntent) : null,
+        bank_verified: false }, bank_verified: false }, 200, origin);
     }
 
     // H1: Status-guarded cancel with meta.changes === 1 check.

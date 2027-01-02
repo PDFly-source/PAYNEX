@@ -314,7 +314,7 @@ private fun LocalProofSection(state: OwnerUiState, vm: OwnerViewModel) {
         mutableStateOf("You received ₹250.00 from Rahul. UTR 412345678901")
     }
 
-    LaunchedEffect(Unit) { vm.refreshLocalStage15Counts() }
+    LaunchedEffect(Unit) { permissionTick++; vm.refreshLocalStage15Counts() }
 
     SectionCard("How LocalProof works", "Owner consent only • bank_verified stays No") {
         Text(
@@ -359,13 +359,31 @@ private fun LocalProofSection(state: OwnerUiState, vm: OwnerViewModel) {
     }
 
     SectionCard("Notification access permission") {
+        val observing = settings.localProofApps
+            .joinToString(", ") { appLabelForPackage(it) }
+            .ifBlank { "no apps selected" }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.size(10.dp).clip(CircleShape)
-                .background(if (listenerEnabled) c.confirmed else c.error))
+                .background(
+                    if (listenerEnabled && settings.localProofEnabled) c.confirmed else c.error
+                ))
             Spacer(Modifier.width(10.dp))
             Text(
-                if (listenerEnabled) "PAYNEX LocalProof is allowed in Android settings"
-                else "Not allowed yet — Android needs your explicit consent",
+                when {
+                    !listenerEnabled ->
+                        "Permission: NOT GRANTED — auto-confirm cannot hear " +
+                            "Paytm/Slice credit notifications. Tap Open Android " +
+                            "Settings and allow PAYNEX LocalProof."
+                    !settings.localProofEnabled ->
+                        "Permission: GRANTED, but LocalProof is OFF above — " +
+                            "credit notifications are ignored."
+                    settings.localProofApps.isEmpty() ->
+                        "Permission: GRANTED, LocalProof ON, but no UPI apps " +
+                            "are toggled on below — nothing is observed."
+                    else ->
+                        "Permission: GRANTED • LocalProof ON • Observing: " +
+                            "$observing. Matched credits auto-confirm."
+                },
                 style = MaterialTheme.typography.bodyMedium, color = c.textPrimary,
                 modifier = Modifier.weight(1f)
             )
@@ -443,6 +461,26 @@ private fun LocalProofSection(state: OwnerUiState, vm: OwnerViewModel) {
             Spacer(Modifier.height(10.dp))
             Text(state.stage15.localProofServerStatus, fontSize = 12.sp, color = c.textSecondary)
         }
+    }
+
+    SectionCard(
+        "Listener diagnostics",
+        "Why a notification was queued, auto-confirmed, or ignored"
+    ) {
+        val lines = state.stage15.diagnostics
+            .filter { it.contains("LocalProof") }
+            .takeLast(12).reversed()
+        if (lines.isEmpty()) {
+            Empty15("No LocalProof events yet. Ignored notifications will show their reason here.")
+        } else {
+            lines.forEach { line ->
+                Text(line, fontSize = 11.sp, color = c.textSecondary)
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        GhostSmallButton("Refresh diagnostics", {
+            permissionTick++; vm.refreshLocalStage15Counts()
+        }, Modifier.fillMaxWidth())
     }
 }
 

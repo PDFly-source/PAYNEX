@@ -36,6 +36,7 @@ data class OrderUi(
     val status: String,
     val note: String,
     val upiIntent: String,
+    val upiOpenIntent: String = "",
     val utrMasked: String,
     val createdAt: String,
     val expiresAt: String,
@@ -536,11 +537,18 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshLocalStage15Counts() {
+        // Reload settings too: returning from Android notification-access
+        // settings with permission granted auto-enables LocalProof
+        // (LocalSettingsStore.load), and the UI must show that at once.
+        val settings = LocalSettingsStore.load(getApplication<Application>())
         _ui.update {
-            it.copy(stage15 = it.stage15.copy(
-                queueCount = LocalProofQueue.readAll(getApplication<Application>()).size,
-                diagnostics = DiagnosticsLog.read(getApplication<Application>())
-            ))
+            it.copy(
+                settings = settings,
+                stage15 = it.stage15.copy(
+                    queueCount = LocalProofQueue.readAll(getApplication<Application>()).size,
+                    diagnostics = DiagnosticsLog.read(getApplication<Application>())
+                )
+            )
         }
     }
 
@@ -1738,6 +1746,7 @@ class OwnerViewModel(application: Application) : AndroidViewModel(application) {
             status = status,
             note = o.cleanString("note").ifBlank { o.cleanString("description") },
             upiIntent = o.cleanString("upi_intent"),
+            upiOpenIntent = o.cleanString("upi_open_intent"),
             utrMasked = o.cleanString("utr_masked"),
             createdAt = o.cleanString("created_at"),
             expiresAt = o.cleanString("expires_at"),

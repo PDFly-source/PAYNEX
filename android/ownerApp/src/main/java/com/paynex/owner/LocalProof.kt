@@ -103,7 +103,12 @@ class LocalProofListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         LocalProof.setListenerConnected(applicationContext, true)
-        DiagnosticsLog.log(applicationContext, "LocalProof listener connected")
+        val settings = LocalSettingsStore.load(applicationContext)
+        DiagnosticsLog.log(
+            applicationContext,
+            "LocalProof listener connected: permission=granted enabled=${settings.localProofEnabled} " +
+                "apps=${settings.localProofApps.joinToString(",") { appLabelForPackage(it) }}"
+        )
         scope.launch { LocalProofSender.flush(applicationContext) }
     }
 
@@ -118,10 +123,36 @@ class LocalProofListenerService : NotificationListenerService() {
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
         val settings = LocalSettingsStore.load(applicationContext)
-        if (!settings.localProofEnabled) return
-        if (pkg !in settings.localProofApps) return
+        // Diagnostics: every ignored notification from a known UPI app
+        // (or an owner-toggled app) records WHY, so a pending order
+        // after a credit alert is explainable from the Diagnostics
+        // screen instead of silent. Unknown packages are not logged
+        // (would flood the log with every app on the phone).
+        val relevant = pkg in settings.localProofApps ||
+            KNOWN_UPI_APPS.any { it.first == pkg }
+        if (!settings.localProofEnabled) {
+            if (relevant) DiagnosticsLog.log(
+                applicationContext,
+                "LocalProof ignored ${appLabelForPackage(pkg)}: reason=localproof_disabled"
+            )
+            return
+        }
+        if (pkg !in settings.localProofApps) {
+            if (relevant) DiagnosticsLog.log(
+                applicationContext,
+                "LocalProof ignored ${appLabelForPackage(pkg)}: reason=app_not_enabled " +
+                    "(observing ${settings.localProofApps.joinToString(",") { appLabelForPackage(it) }})"
+            )
+            return
+        }
 
-        val extras: Bundle = notification.extras ?: return
+        val extras: Bundle = notification.extras ?: run {
+            DiagnosticsLog.log(
+                applicationContext,
+                "LocalProof ignored ${appLabelForPackage(pkg)}: reason=no_notification_extras"
+            )
+            return
+        }
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = listOf(
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty(),
@@ -129,9 +160,16 @@ class LocalProofListenerService : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
         ).firstOrNull { it.isNotBlank() }.orEmpty()
 
-        val parsed = Stage15Core.parseCreditNotification(pkg, title, text, settings.parserRules)
+        val result = Stage15Core.parseCreditNotificationWithReason(
+            pkg, title, text, settings.parserRules
+        )
+        val parsed = result.parsed
         if (parsed == null) {
-            DiagnosticsLog.log(applicationContext, "LocalProof ignored non-credit from ${appLabelForPackage(pkg)}")
+            DiagnosticsLog.log(
+                applicationContext,
+                "LocalProof ignored ${appLabelForPackage(pkg)}: " +
+                    "reason=${result.ignoreReason ?: "not_a_credit"}"
+            )
             return
         }
         val evidence = JSONObject()
@@ -195,9 +233,11 @@ object LocalProofSender {
                             }
                         }
                     }
-                    outcome == "sandbox_recorded" || outcome == "ignored_non_credit" -> {
-                        // Test/non-credit evidence: recorded server-side only;
-                        // never an unmatched credit, never touches orders.
+                    outcome == "sandbox_recorded" || outcome == "ignored_non_credit" ||
+                        outcome == "duplicate_notification" -> {
+                        // Test/non-credit/duplicate evidence: recorded
+                        // server-side only; a cross-app duplicate of the
+                        // same credit must not announce or match again.
                         DiagnosticsLog.log(context, "LocalProof $outcome ${OwnerCore.formatMinor(item.optLong("amount_minor"))}")
                     }
                     !matched -> {

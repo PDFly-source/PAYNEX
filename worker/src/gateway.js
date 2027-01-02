@@ -2,8 +2,9 @@
  * PAYNEX gateway — owner-only personal UPI collection for the owner's own apps.
  *
  * Honesty invariants (never relax):
- *  - Orders move pending -> observed_paid -> confirmed. "confirmed" means the
- *    owner attested they received the money in their personal UPI account.
+ *  - Orders move pending -> observed_paid -> confirmed. "confirmed" means
+ *    either auto-confirmed by a trusted notification match or attested
+ *    by the owner; confirmation_label says which.
  *  - bank_verified is ALWAYS false. There is no bank/provider verification.
  *  - Publishable keys (pk_*) can never create orders, read orders, confirm
  *    anything, or set amounts. Amounts are set server-side by secret keys.
@@ -35,7 +36,7 @@
  * index.js encryptSecret, reimplemented here to avoid importing index.js).
  */
 import { verifyNativeOwnerAccess, sha256Hex } from "./native-owner-auth.js";
-import { buildUpiIntent } from "./providers/upi-intent.js";
+import { buildUpiIntent, simplifyUpiIntent } from "./providers/upi-intent.js";
 import { getOwnerSettings, allocatePaiseOffset, isCustomerBlocked, attemptAutoLinkUnmatched } from "./owner-master.js";
 
 const OWNER_MERCHANT_ID = "owner-singleton";
@@ -1349,6 +1350,7 @@ async function renderCheckoutPage(env, token, order) {
 
   let qrHtml = "";
   let intent = null;
+  let openIntent = null;
   if (payable && isTest) {
     const qrSvg = await generateQrSvgSafe("PAYNEX TEST - NO REAL PAYMENT\nReference: " + order.reference);
     qrHtml = `<div class="qr-wrap">${qrSvg || `<div class="qr-fallback">PAYNEX TEST - NO REAL PAYMENT<br>Reference: ${esc(order.reference)}</div>`}</div>`;
@@ -1365,15 +1367,20 @@ async function renderCheckoutPage(env, token, order) {
       intent = null;
     }
     const qrSvg = intent ? await generateQrSvgSafe(intent) : null;
+    // QR keeps the full intent; Open UPI App gets pa/pn/am/cu only
+    // (Paytm UPI Risk Policy rejects tr/tn app-to-app intents).
+    openIntent = intent ? simplifyUpiIntent(intent) : null;
     qrHtml = `<div class="qr-wrap">${qrSvg || `<div class="qr-fallback">QR unavailable right now.<br>Use the Open UPI App button, or copy the UPI ID and exact amount below.</div>`}</div>`;
   }
 
   const statusLine = pausedLive
     ? "Collection is temporarily paused by the owner. Please try again later."
     : {
-    pending: "Waiting for payment. After paying, enter your UTR below; the owner then confirms receipt.",
-    observed_paid: "Payment observed. Awaiting owner confirmation — this is not bank verified.",
-    confirmed: "Payment confirmed by the owner. Thank you!",
+    pending: "Waiting for payment. It auto-confirms when the owner\u2019s UPI app notification matches the exact amount.",
+    observed_paid: "Payment observed. Awaiting confirmation — this is not bank verified.",
+    confirmed: /auto-confirmed/i.test(order.confirmation_label || "")
+      ? "Auto-confirmed \u2022 Notification matched. Thank you!"
+      : "Payment confirmed by the owner. Thank you!",
     cancelled: "This payment was cancelled.",
     rejected: "This payment was rejected by the owner.",
     expired: "This payment link has expired. Please start again from the app or website."
@@ -1403,7 +1410,7 @@ async function renderCheckoutPage(env, token, order) {
       <button class="btn secondary" id="copyUpiBtn" type="button">Copy UPI ID</button>
       <button class="btn secondary" id="copyAmountBtn" type="button">Copy amount ₹${esc(amount)}</button>
     </div>
-    ${intent ? `<a class="btn" href="${esc(intent)}">Open UPI App</a>` : ""}
+    ${openIntent ? `<a class="btn" href="${esc(openIntent)}">Open UPI App</a>` : ""}
     <div class="guidance">${esc(CHECKOUT_GUIDANCE)}</div>
     <input class="input" id="utrInput" placeholder="Enter UTR / reference no. after paying" maxlength="30" autocomplete="off">
     <button class="btn secondary" id="utrBtn" type="button">Submit UTR Claim</button>` : ""}
@@ -1415,7 +1422,7 @@ async function renderCheckoutPage(env, token, order) {
     ${order.cancel_url && payable ? `<a class="btn secondary" href="/api/v1/gateway/checkout/${esc(token)}/return?to=cancel">Cancel and return</a>` : ""}
     <div class="foot">${isTest
       ? "Test orders never reach the owner's ledger or webhooks."
-      : "Money goes directly to the owner's personal UPI. PAYNEX never holds funds and cannot bank-verify this payment; confirmation is by the owner."}</div>`;
+      : "Money goes directly to the owner's personal UPI. PAYNEX never holds funds and cannot bank-verify this payment; it auto-confirms on a notification match or by the owner."}</div>`;
 
   const script = `<script>
 const token = ${JSON.stringify(token)};
@@ -1459,7 +1466,7 @@ if (utrBtn) utrBtn.onclick = async () => {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ utr })
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) setStatus("UTR recorded. Payment stays pending until the owner confirms receipt (Bank verified: No).", "ok");
+    if (res.ok) setStatus("UTR recorded. Payment auto-confirms when the owner\u2019s UPI app notification matches (Bank verified: No).", "ok");
     else setStatus(data.error || "Could not record UTR. Please try again.", "err");
   } catch (e) {
     setStatus("Network error. Please try again.", "err");
@@ -1474,16 +1481,19 @@ async function pollStatus() {
     if (res.ok && data.status && data.status !== currentStatus) {
       currentStatus = data.status;
       if (data.status === "confirmed") {
-        setStatus("Payment confirmed by the owner. Thank you!", "ok");
+        const confirmedMsg = data.auto_confirmed
+          ? "Auto-confirmed \u2022 Notification matched. Thank you!"
+          : "Payment confirmed by the owner. Thank you!";
+        setStatus(confirmedMsg, "ok");
         const returnBtn = document.getElementById("returnBtn");
         if (returnBtn) {
           returnBtn.style.display = "flex";
-          setStatus("Payment confirmed by the owner. Returning you in a few seconds…", "ok");
+          setStatus(confirmedMsg + " Returning you in a few seconds\u2026", "ok");
           setTimeout(() => { window.location.href = returnBtn.href; }, 4000);
         }
         return;
       }
-      if (data.status === "observed_paid") setStatus("Payment observed. Awaiting owner confirmation — this is not bank verified.");
+      if (data.status === "observed_paid") setStatus("Payment observed. Awaiting confirmation — this is not bank verified.");
       if (["cancelled","rejected","expired"].includes(data.status)) {
         setStatus("This payment is " + data.status + ".", "err");
         return;
@@ -1538,6 +1548,10 @@ async function handlePublicCheckoutRequest(request, env, origin, json, path) {
         currency: "INR",
         expires_at: order.expires_at,
         confirmed_at: order.confirmed_at || null,
+        confirmation_label: order.confirmation_label || null,
+        confirmation_source: order.confirmation_source || null,
+        auto_confirmed: Boolean(order.confirmation_label &&
+          /auto-confirmed/i.test(order.confirmation_label)),
         return_url: returnUrl,
         bank_verified: false
       }, 200, origin);
@@ -1584,7 +1598,7 @@ async function handlePublicCheckoutRequest(request, env, origin, json, path) {
       }
 
       if (order.utr_hash === utrHash) {
-        return json({ recorded: true, status: order.status, utr_masked: maskUtr(utr), bank_verified: false, note: "UTR already recorded. Payment remains pending until confirmed by owner." }, 200, origin);
+        return json({ recorded: true, status: order.status, utr_masked: maskUtr(utr), bank_verified: false, note: "UTR already recorded. Payment remains pending until auto-confirmed by notification match or confirmed by owner." }, 200, origin);
       }
       const dupOrder = await env.DB.prepare(
         "SELECT id FROM owner_orders WHERE merchant_id=? AND utr_hash=? AND id<>? AND status='confirmed' LIMIT 1"
@@ -1609,7 +1623,7 @@ async function handlePublicCheckoutRequest(request, env, origin, json, path) {
         status: order.status,
         utr_masked: maskUtr(utr),
         bank_verified: false,
-        note: "UTR recorded. Payment remains pending until confirmed by owner."
+        note: "UTR recorded. Payment remains pending until auto-confirmed by notification match or confirmed by owner."
       }, 200, origin);
     }
   }

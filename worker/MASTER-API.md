@@ -19,9 +19,10 @@ Amounts are always **integer paise** (`amount_minor`). Every response carries
   `rejected|expired|cancelled`. `bank_verified` is **always false**.
 - **Auto-confirm:** a LocalProof notification from an owner-enabled **trusted
   UPI/bank package** matching a **pending, unexpired, live** order by
-  **exact payable amount + unique UTR** — or with **no UTR**, exact amount +
-  **unique paise/time window** (offset paise > 0, or the only open order;
-  observed inside the order window) — auto-confirms immediately: ledger entry
+  **exact payable amount + unique UTR** — or with **no UTR** (Slice/Paytm
+  credit notifications carry none), exact amount against the **newest
+  pending order created before `observed_at`** — auto-confirms
+  immediately: ledger entry
   + gateway `order.confirmed` webhook fire, order gets
   `confirmation_label:"Auto-confirmed Notification matched"`,
   `confirmation_source:"localproof_notification"`, `bank_verified:false`.
@@ -31,16 +32,21 @@ Amounts are always **integer paise** (`amount_minor`). Every response carries
   owner checks their bank/UPI app.
 - Default trusted packages (editable in settings):
   `com.google.android.apps.nbu.paisa.user`, `com.phonepe.app`,
-  `net.one97.paytm`, `in.org.npci.upiapp`. A parser rule with
+  `net.one97.paytm`, `indwin.c3.shareapp` (Slice), `in.org.npci.upiapp`.
+  Stored lists that are empty or equal the old 0045 default (which lacked
+  Slice) are upgraded to these defaults on read. A parser rule with
   `trusted:true` + `source_package` also counts as owner-enabled.
-- **Mismatch / duplicate UTR / ambiguous** exact-amount matches go to
+- **Mismatch / duplicate UTR / ambiguous (UTR)** exact-amount matches go to
   **observed review only** (unmatched inbox / UTR reviews), never auto-confirm.
+- **Cross-app duplicate:** the same no-UTR credit reported by a second app
+  within 3 minutes (Slice + Paytm both notify one credit) returns
+  `outcome:"duplicate_notification"` and never confirms a second order.
 - **SMS, screenshot, UTR claim and statement CSV never auto-confirm.**
   They produce `observed_paid` at most. CSV import auto-matches and ticks
   bank-match; it does not confirm.
 - Bank-match **auto-ticks on notification credit**. An open unmatched credit
   **auto-links to a later exact-amount order**; if it was a trusted
-  notification with unique UTR (or the stricter no-UTR rule) that order
+  notification (unique UTR, or no-UTR observed recently) that order
   auto-confirms on creation, so a create-order response may already be
   `status:"confirmed"` with the auto-confirm label.
 - **Paise offset** is optional, **OFF by default**, always server-calculated
@@ -106,7 +112,10 @@ Existing: `POST /api/v1/owner/orders` (Idempotency-Key required,
 paise-offset/auto-link skipped, never ledger/dashboard, `503
 sandbox_not_provisioned` before migration 0044; invalid mode → `400`) → `201 {order:{id,
 reference, base_amount_minor, offset_paise, payable_amount_minor, status,
-upi_id, payee_name, upi_intent, qr_payload, confirmation_label, expires_at}}`),
+upi_id, payee_name, upi_intent, upi_open_intent, qr_payload, confirmation_label, expires_at}}`)
+— `upi_intent`/`qr_payload` is the full QR intent (with `tr`/`tn`);
+`upi_open_intent` is the **Open UPI App** intent, `pa/pn/am/cu` only
+(Paytm UPI Risk Policy rejects `tr`/`tn` app-to-app intents),
 `GET /orders/:id`, `POST /orders/:id/confirm {attestation:true, utr?}`,
 `…/cancel`, `…/reject {reason?}`. Blocked `customer_ref` → `403 customer_blocked`.
 
@@ -144,8 +153,8 @@ archived, tags:[{id,name,color}], bank_verified:false}], limit, offset}`.
 utr_masked,observed_at,candidate_order_ids,reason,status,linked_order_id,
 duplicate_utr,created_at}]}`
 ### `POST /master/unmatched/:id/link {"order_id":"…"}`
-Exact amount required. Trusted notification + unique UTR + pending unexpired
-order → auto-confirm with label; otherwise `observed_paid`.
+Exact amount required. Trusted notification (UTR or no-UTR) + pending
+unexpired order → auto-confirm with label; otherwise `observed_paid`.
 ### `POST /master/unmatched/:id/dismiss`
 ### `POST /master/unmatched` — same body as evidence ingest below.
 
@@ -162,10 +171,13 @@ Raw `notification_text`/`sms_text`/`raw_text` → `400 raw_text_prohibited`
 Responses by outcome:
 - `201 {outcome:"auto_confirmed", order_id, order_status:"confirmed",
   confirmation_label:"Auto-confirmed Notification matched",
-  auto_confirm_reason:"exact_amount_unique_utr|exact_amount_unique_paise_time_window"}`
+  auto_confirm_reason:"exact_amount_unique_utr|exact_amount_newest_pending_no_utr|exact_amount_no_utr_notification|exact_amount_unique_paise_time_window"}`
 - `202 {outcome:"observed", order_status:"observed_paid"}`
 - `202 {outcome:"unmatched", unmatched_credit_id}`
 - `202 {outcome:"ambiguous_review", unmatched_credit_id, candidate_order_ids}`
+  (UTR evidence with several same-amount candidates)
+- `202 {outcome:"duplicate_notification", duplicate_notification:true, order_id}`
+  (cross-app duplicate of the same no-UTR credit within 3 minutes)
 - `202 {outcome:"mismatch_review", amount_mismatch:true, order_status:"observed_paid"}`
 - `409 {outcome:"duplicate_utr", duplicate_utr:true}`
 All include `evidence_id, trusted_package, auto_confirm_enabled, bank_verified:false`.

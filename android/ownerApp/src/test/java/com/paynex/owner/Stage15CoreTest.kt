@@ -22,6 +22,69 @@ class Stage15CoreTest {
     }
 
     @Test
+    fun `exact Slice credit parses 1 rupee and ignores available balance`() {
+        // Device evidence 2027-01-02, verbatim notification text.
+        val parsed = Stage15Core.parseCreditNotification(
+            "indwin.c3.shareapp", "Slice",
+            "UPI payment received! You've got \u20B91 from Prasanta Kumar Das " +
+                "in your slice bank a/c xx8753. Avl Bal \u20B922.70"
+        )
+        assertNotNull(parsed)
+        assertEquals(100L, parsed!!.amountMinor)
+        assertEquals("", parsed.utr)
+    }
+
+    @Test
+    fun `exact Paytm credit parses 1 rupee with no utr`() {
+        val parsed = Stage15Core.parseCreditNotification(
+            "net.one97.paytm", "Paytm",
+            "Received \u20B91 from Prasanta Kumar Das. Deposited in Slice bank account."
+        )
+        assertNotNull(parsed)
+        assertEquals(100L, parsed!!.amountMinor)
+        assertEquals("", parsed.utr)
+    }
+
+    @Test
+    fun `balance amount is never taken as the credit amount`() {
+        val parsed = Stage15Core.parseCreditNotification(
+            "indwin.c3.shareapp", "Slice",
+            "Avl Bal \u20B922.70. You received \u20B95 from Rahul."
+        )
+        assertNotNull(parsed)
+        assertEquals(500L, parsed!!.amountMinor)
+        val balanceOnly = Stage15Core.parseCreditNotificationWithReason(
+            "indwin.c3.shareapp", "Slice", "Payment received. Avl Bal \u20B922.70"
+        )
+        assertNull(balanceOnly.parsed)
+        assertEquals(
+            "no_credit_amount_balance_only_or_missing", balanceOnly.ignoreReason
+        )
+    }
+
+    @Test
+    fun `ignore reasons are reported for diagnostics`() {
+        assertEquals(
+            "otp_rejected",
+            Stage15Core.parseCreditNotificationWithReason(
+                "net.one97.paytm", "Paytm", "Your OTP is 123456. Do not share."
+            ).ignoreReason
+        )
+        assertEquals(
+            "no_credit_wording",
+            Stage15Core.parseCreditNotificationWithReason(
+                "net.one97.paytm", "Paytm", "Your balance is \u20B91,000"
+            ).ignoreReason
+        )
+        assertEquals(
+            "blank_notification_text",
+            Stage15Core.parseCreditNotificationWithReason(
+                "indwin.c3.shareapp", "", ""
+            ).ignoreReason
+        )
+    }
+
+    @Test
     fun `otp notification is rejected before any scan`() {
         assertNull(Stage15Core.parseCreditNotification(
             "com.phonepe.app", "OTP", "Your OTP is 123456. Do not share. ₹500 received"
@@ -108,6 +171,43 @@ class Stage15CoreTest {
         )
         assertFalse(restored.autoConfirmEnabled)
         assertEquals(50000L, restored.dailyTargetMinor)
+    }
+
+    @Test
+    fun `saved empty localproof apps and disabled flag migrate to Paytm Slice enabled`() {
+        // Settings document saved by the older build on the device.
+        val legacy = org.json.JSONObject()
+            .put("local_proof_enabled", false)
+            .put("local_proof_apps", org.json.JSONArray())
+        val migrated = OwnerSettings.fromJson(legacy)
+        assertTrue(migrated.localProofEnabled)
+        assertEquals(
+            setOf("net.one97.paytm", "indwin.c3.shareapp"), migrated.localProofApps
+        )
+        assertTrue(migrated.localProofMigrationV2)
+
+        // Missing keys migrate the same way.
+        val missing = OwnerSettings.fromJson(org.json.JSONObject())
+        assertTrue(missing.localProofEnabled)
+        assertEquals(
+            setOf("net.one97.paytm", "indwin.c3.shareapp"), missing.localProofApps
+        )
+
+        // After migration the owner's own toggles stick, even all-off.
+        val ownerOff = OwnerSettings.fromJson(
+            migrated.copy(
+                localProofEnabled = false, localProofApps = emptySet()
+            ).toJson()
+        )
+        assertFalse(ownerOff.localProofEnabled)
+        assertTrue(ownerOff.localProofApps.isEmpty())
+
+        // Fresh defaults: enabled, Paytm + Slice.
+        assertTrue(OwnerSettings().localProofEnabled)
+        assertEquals(
+            setOf("net.one97.paytm", "indwin.c3.shareapp"),
+            OwnerSettings().localProofApps
+        )
     }
 
     @Test

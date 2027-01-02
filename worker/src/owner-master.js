@@ -15,12 +15,16 @@
  *  - OWNER CORRECTION (auto-confirm): a LocalProof notification from an
  *    owner-enabled trusted UPI/bank package that matches a pending,
  *    unexpired, live order by exact amount + unique UTR — or, with no
- *    UTR, exact amount + unique paise/time window (stricter) —
- *    auto-confirms immediately: ledger entry + gateway webhook fire,
- *    confirmation_label = "Auto-confirmed Notification matched",
- *    bank_verified stays false. Toggle is ON by default (owner decision;
- *    risk note is returned with settings). Mismatch / duplicate UTR /
- *    ambiguous matches go to observed review only, never auto-confirm.
+ *    UTR (Slice/Paytm credit notifications carry none), exact amount
+ *    against the newest pending order created before the notification
+ *    was observed — auto-confirms immediately: ledger entry + gateway
+ *    webhook fire, confirmation_label =
+ *    "Auto-confirmed Notification matched", bank_verified stays false.
+ *    Toggle is ON by default (owner decision; risk note is returned
+ *    with settings). The same no-UTR credit reported by a second app
+ *    within 3 minutes (Slice + Paytm both notify one credit) is
+ *    deduped and never confirms a second order. Mismatch / duplicate
+ *    UTR / ambiguous (UTR) matches go to observed review only.
  *  - Paise offset is optional, OFF by default, always server-calculated.
  *  - Refunds/adjustments/expenses are records only; PAYNEX never moves
  *    money. Telegram bot token is AES-GCM encrypted and never returned.
@@ -159,7 +163,21 @@ function settingsView(row) {
   let trusted = [...DEFAULT_TRUSTED_PACKAGES];
   try {
     const parsed = JSON.parse(row.trusted_notification_packages_json || "[]");
-    if (Array.isArray(parsed)) trusted = parsed.filter((p) => typeof p === "string");
+    if (Array.isArray(parsed)) {
+      trusted = parsed.filter((p) => typeof p === "string");
+      // Migration: rows seeded by 0045 carry the old default list
+      // WITHOUT Slice (indwin.c3.shareapp), and an empty stored list
+      // trusts nothing — both silently broke Slice/Paytm auto-confirm
+      // on device. Upgrade exactly those two shapes to the current
+      // defaults; any owner-customised list is respected as-is.
+      const OLD_DEFAULT_TRUSTED = [
+        "com.google.android.apps.nbu.paisa.user", "com.phonepe.app",
+        "net.one97.paytm", "in.org.npci.upiapp"
+      ];
+      const isOldDefault = trusted.length === OLD_DEFAULT_TRUSTED.length &&
+        OLD_DEFAULT_TRUSTED.every((pkg) => trusted.includes(pkg));
+      if (trusted.length === 0 || isOldDefault) trusted = [...DEFAULT_TRUSTED_PACKAGES];
+    }
   } catch { /* keep defaults */ }
   let extra = {};
   try { extra = JSON.parse(row.settings_json || "{}") || {}; } catch { extra = {}; }
@@ -546,7 +564,7 @@ export async function ingestEvidence(env, merchantId, input = {}) {
       auto_confirm_enabled: settings.auto_confirm_notification_enabled,
       status: rest.order_status || outcome,
       http_status: httpStatus || 202,
-      matched: ["auto_confirmed", "observed", "mismatch_review"].includes(outcome),
+      matched: ["auto_confirmed", "observed", "mismatch_review", "duplicate_notification"].includes(outcome),
       auto_confirmed: outcome === "auto_confirmed",
       bank_verified: false, ...rest
     };
@@ -589,13 +607,73 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     });
   }
 
+
+  // Cross-app duplicate of the SAME credit (device evidence 2027-01-02:
+  // Slice "UPI payment received! You've got \u20B91 ..." and Paytm
+  // "Received \u20B91 ... Deposited in Slice ..." both notify one \u20B91
+  // credit, neither carries a UTR). A no-UTR notification from a
+  // DIFFERENT package, same exact amount, observed within 3 minutes of
+  // an already-consumed (auto-confirmed / observed / linked) no-UTR
+  // notification is the same money: record it as a duplicate and never
+  // let it confirm or observe a second order. Same-package repeats are
+  // NOT deduped here, so two real same-amount credits reported by the
+  // same app can still each match an order.
+  if (!utrHash && notificationSource && sourcePackage && Number.isFinite(observedMs)) {
+    const priorRows = await env.DB.prepare(
+      `SELECT id,order_id,source_package,observed_at,outcome FROM owner_evidence
+        WHERE merchant_id=? AND amount_minor=? AND utr_hash IS NULL
+          AND source IN ('localproof_notification','notification')
+          AND outcome IN ('auto_confirmed','observed','linked')
+          AND source_package IS NOT NULL AND source_package<>?
+        ORDER BY created_at DESC LIMIT 20`
+    ).bind(merchantId, amountMinor, sourcePackage).all().catch(() => ({ results: [] }));
+    let prior = (priorRows.results || []).find((row) => {
+      const priorMs = parseDbTime(row.observed_at);
+      return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 3 * 60 * 1000;
+    }) || null;
+    if (!prior) {
+      // First report arrived before any order existed, then auto-linked
+      // to a later order: its evidence outcome stayed 'unmatched', but
+      // the credit is consumed, so the second app's report is still a
+      // duplicate of the same money.
+      const linkedRows = await env.DB.prepare(
+        `SELECT e.id,e.order_id,e.source_package,e.observed_at,e.outcome,
+                u.linked_order_id AS linked_order_id
+           FROM owner_evidence e
+           JOIN owner_unmatched_credits u ON u.evidence_id=e.id AND u.status='linked'
+          WHERE e.merchant_id=? AND e.amount_minor=? AND e.utr_hash IS NULL
+            AND e.source IN ('localproof_notification','notification')
+            AND e.source_package IS NOT NULL AND e.source_package<>?
+          ORDER BY e.created_at DESC LIMIT 20`
+      ).bind(merchantId, amountMinor, sourcePackage).all().catch(() => ({ results: [] }));
+      prior = (linkedRows.results || []).find((row) => {
+        const priorMs = parseDbTime(row.observed_at);
+        return Number.isFinite(priorMs) && Math.abs(observedMs - priorMs) <= 3 * 60 * 1000;
+      }) || null;
+      if (prior) prior = { ...prior, order_id: prior.linked_order_id || prior.order_id };
+    }
+    if (prior) {
+      return finish("duplicate_notification", {
+        status: 202, recorded: true, duplicate: true, duplicate_notification: true,
+        order_id: prior.order_id || null, order_status: null,
+        detail: {
+          reason: "cross_app_duplicate_no_utr",
+          duplicate_of_evidence_id: prior.id,
+          duplicate_of_package: prior.source_package
+        }
+      });
+    }
+  }
+
   const candidatesRows = await env.DB.prepare(
     `SELECT * FROM owner_orders
       WHERE merchant_id=? AND COALESCE(mode,'live')='live' AND status='pending'
         AND archived_at IS NULL AND payable_amount_minor=?
-        AND datetime(expires_at) > datetime('now')
-      ORDER BY created_at ASC LIMIT 20`
-  ).bind(merchantId, amountMinor).all().catch(() => ({ results: [] }));
+        AND datetime(expires_at) > datetime(?)
+      ORDER BY created_at DESC LIMIT 20`
+  ).bind(merchantId, amountMinor,
+    Number.isFinite(observedMs) ? new Date(observedMs).toISOString() : new Date().toISOString()
+  ).all().catch(() => ({ results: [] }));
   let candidates = candidatesRows.results || [];
 
   // Hinted order with a different amount: mismatch -> observed review only.
@@ -623,6 +701,31 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     }
     candidates = [hinted];
   }
+
+  // No-UTR notification with several pending orders of the same exact
+  // amount (e.g. repeated \u20B91 test orders): the credit belongs to the
+  // NEWEST pending order created before the notification was observed.
+  // Older same-amount orders stay pending for their own credits; an
+  // order created after observed_at can never take this credit. With a
+  // UTR the old rule stands: multiple candidates stay ambiguous review.
+  let selectedByNewest = false;
+  if (candidates.length >= 1 && !utrHash && !hintOrderId && notificationSource) {
+    const eligible = candidates
+      .filter((c) => {
+        const createdMs = parseDbTime(c.created_at);
+        return Number.isFinite(observedMs) && Number.isFinite(createdMs) && createdMs <= observedMs;
+      })
+      .sort((a, b) => parseDbTime(b.created_at) - parseDbTime(a.created_at));
+    if (eligible.length > 0) {
+      selectedByNewest = candidates.length > 1;
+      candidates = [eligible[0]];
+    } else {
+      // Every same-amount order was created after this credit was
+      // observed: it cannot belong to any of them -> unmatched inbox.
+      candidates = [];
+    }
+  }
+
 
   if (candidates.length === 0) {
     const unmatchedId = crypto.randomUUID();
@@ -687,27 +790,27 @@ export async function ingestEvidence(env, merchantId, input = {}) {
     }
   }
 
-  // Auto-confirm eligibility (owner correction).
+  // Auto-confirm eligibility (owner correction). Expiry is judged at
+  // observed_at, not sync time: a notification queued offline still
+  // confirms the order that was live when the credit landed.
   let autoEligible = false, autoReason = null;
-  if (trusted && order.status === "pending" && parseDbTime(order.expires_at) > Date.now()) {
+  const expiresMs = parseDbTime(order.expires_at);
+  const effectiveMs = Number.isFinite(observedMs) ? observedMs : Date.now();
+  if (trusted && order.status === "pending" && (order.mode || "live") === "live" &&
+      !order.archived_at && Number.isFinite(expiresMs) && effectiveMs <= expiresMs) {
     if (utrHash) {
       autoEligible = true; autoReason = "exact_amount_unique_utr";
     } else {
       const createdMs = parseDbTime(order.created_at);
-      const expiresMs = parseDbTime(order.expires_at);
       const inWindow = Number.isFinite(observedMs) && Number.isFinite(createdMs) &&
-        observedMs >= createdMs - 120000 && observedMs <= expiresMs;
-      let soleOpenOrder = false;
-      if (Number(order.offset_paise || 0) === 0) {
-        const openRow = await env.DB.prepare(
-          `SELECT COUNT(*) AS cnt FROM owner_orders WHERE merchant_id=?
-             AND COALESCE(mode,'live')='live' AND status='pending' AND archived_at IS NULL
-             AND datetime(expires_at) > datetime('now')`
-        ).bind(merchantId).first().catch(() => null);
-        soleOpenOrder = Number(openRow?.cnt || 0) === 1;
-      }
-      if (inWindow && (Number(order.offset_paise || 0) > 0 || soleOpenOrder)) {
-        autoEligible = true; autoReason = "exact_amount_unique_paise_time_window";
+        createdMs <= observedMs && observedMs <= expiresMs;
+      if (inWindow) {
+        autoEligible = true;
+        autoReason = Number(order.offset_paise || 0) > 0
+          ? "exact_amount_unique_paise_time_window"
+          : selectedByNewest
+            ? "exact_amount_newest_pending_no_utr"
+            : "exact_amount_no_utr_notification";
       }
     }
   }
@@ -742,8 +845,10 @@ export async function ingestEvidence(env, merchantId, input = {}) {
 /**
  * Unmatched auto-link: when a new live order is created, an earlier open
  * unmatched credit with the exact amount links to it. A trusted
- * notification credit with unique UTR (or stricter no-UTR paise/time
- * rule) auto-confirms the new order; anything else becomes observed.
+ * notification credit (unique UTR, or no-UTR observed recently)
+ * auto-confirms the new order; anything else becomes observed. A
+ * Slice+Paytm cross-app pair for the same no-UTR credit counts as
+ * ONE credit here, not two competing ones.
  */
 export async function attemptAutoLinkUnmatched(env, order) {
   try {
@@ -755,8 +860,28 @@ export async function attemptAutoLinkUnmatched(env, order) {
         ORDER BY created_at ASC LIMIT 5`
     ).bind(order.merchant_id, Number(order.payable_amount_minor)).all();
     const open = rows.results || [];
-    if (open.length !== 1) return null;
-    const credit = open[0];
+    if (open.length === 0) return null;
+    let credit = open[0];
+    let duplicateCredits = [];
+    if (open.length > 1) {
+      // Only collapse when every extra is a cross-app duplicate of the
+      // earliest credit: no UTR, notification source, different
+      // package, observed within 3 minutes (Slice + Paytm pattern).
+      const firstMs = parseDbTime(credit.observed_at || credit.created_at);
+      const isDupPair = !credit.utr_hash &&
+        ["localproof_notification", "notification"].includes(credit.source) &&
+        open.slice(1).every((extra) => {
+          const extraMs = parseDbTime(extra.observed_at || extra.created_at);
+          return !extra.utr_hash &&
+            ["localproof_notification", "notification"].includes(extra.source) &&
+            extra.source_package && credit.source_package &&
+            extra.source_package !== credit.source_package &&
+            Number.isFinite(firstMs) && Number.isFinite(extraMs) &&
+            Math.abs(extraMs - firstMs) <= 3 * 60 * 1000;
+        });
+      if (!isDupPair) return null;
+      duplicateCredits = open.slice(1);
+    }
     const settings = await getOwnerSettings(env, order.merchant_id);
     const notificationSource = ["localproof_notification", "notification"].includes(credit.source);
     const trusted = notificationSource && settings.auto_confirm_notification_enabled &&
@@ -770,12 +895,17 @@ export async function attemptAutoLinkUnmatched(env, order) {
       else {
         const observedMs = parseDbTime(credit.observed_at || credit.created_at);
         const recent = Number.isFinite(observedMs) && Date.now() - observedMs <= 60 * 60 * 1000;
-        if (recent && Number(order.offset_paise || 0) > 0) autoEligible = true;
+        if (recent) autoEligible = true;
       }
     }
     await env.DB.prepare(
       "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, updated_at=datetime('now') WHERE id=? AND status='open'"
     ).bind(order.id, credit.id).run();
+    for (const extra of duplicateCredits) {
+      await env.DB.prepare(
+        "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, updated_at=datetime('now') WHERE id=? AND status='open'"
+      ).bind(order.id, extra.id).run().catch(() => {});
+    }
     if (autoEligible) {
       const result = await autoConfirmOrder(env, order, {
         utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null
@@ -1512,10 +1642,10 @@ export async function handleOwnerMasterRequest(request, env, origin, json, opts 
       await env.DB.prepare(
         "UPDATE owner_unmatched_credits SET status='linked', linked_order_id=?, duplicate_utr=?, updated_at=datetime('now') WHERE id=? AND status='open'"
       ).bind(order.id, dup ? 1 : 0, credit.id).run();
-      if (trusted && credit.utr_hash && !dup && order.status === "pending" &&
+      if (trusted && !dup && order.status === "pending" &&
           parseDbTime(order.expires_at) > Date.now()) {
         const result = await autoConfirmOrder(env, order, {
-          utrHash: credit.utr_hash, utrMasked: credit.utr_masked });
+          utrHash: credit.utr_hash || null, utrMasked: credit.utr_masked || null });
         if (result.confirmed) {
           await recordBankMatch(env, merchantId, {
             orderId: order.id, source: "notification", amountMinor: Number(credit.amount_minor),

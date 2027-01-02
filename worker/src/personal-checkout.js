@@ -14,7 +14,7 @@
  *  - Nothing here can reach `confirmed`. A public read can never attest a payment.
  */
 import { createPersonalOrder } from "./personal-lane.js";
-import { buildUpiIntent } from "./providers/upi-intent.js";
+import { buildUpiIntent, simplifyUpiIntent } from "./providers/upi-intent.js";
 import { checkLinkUsable, newPublicToken, publicOrderView } from "./public-link.js";
 
 const PUBLIC_PREFIX = "/api/v1/personal/public/";
@@ -141,7 +141,7 @@ export async function handlePublicCheckoutRequest(request, env, origin, json) {
     }
 
     return respond({
-      order: publicOrderView(order, { upiIntent }),
+      order: publicOrderView(order, { upiIntent, upiOpenIntent: upiIntent ? simplifyUpiIntent(upiIntent) : null }),
       lane: "personal_collection",
       bank_verified: false
     }, 200);

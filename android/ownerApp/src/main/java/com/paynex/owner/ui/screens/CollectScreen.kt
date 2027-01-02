@@ -373,11 +373,16 @@ fun CollectScreen(
                             c.observed
                         )
                         "confirmed" -> HonestBanner(
-                            "Confirmed by owner. Bank verified: No.",
+                            if (activeOrder.autoConfirmed) {
+                                "Auto-confirmed • Notification matched. Bank verified: No."
+                            } else {
+                                "Confirmed by owner. Bank verified: No."
+                            },
                             c.confirmed
                         )
                         else -> HonestBanner(
-                            "Bank verified: No • Exact amount, zero paise offset. Order stays pending until confirmed by owner.",
+                            "Bank verified: No • Exact amount. Auto-confirms when the " +
+                                "Paytm/Slice credit notification matches.",
                             c.pending
                         )
                     }
@@ -386,7 +391,12 @@ fun CollectScreen(
                     PaynexPrimaryButton(
                         text = "Open UPI App",
                         onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(activeOrder.upiIntent))
+                            // Simple pa/pn/am/cu intent only (Paytm risk
+                            // policy); QR above keeps the full intent.
+                            val openIntent = activeOrder.upiOpenIntent.ifBlank {
+                                OwnerCore.simplifyUpiIntent(activeOrder.upiIntent)
+                            }
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(openIntent))
                             runCatching { context.startActivity(intent) }
                         }
                     )

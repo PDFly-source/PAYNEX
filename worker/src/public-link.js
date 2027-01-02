@@ -79,7 +79,7 @@ export function checkLinkUsable(link, nowMs = Date.now()) {
  * The only order shape a public caller may see.
  * No merchant id, no internal customer reference, no observation ids, no raw text.
  */
-export function publicOrderView(order, { upiIntent = null } = {}) {
+export function publicOrderView(order, { upiIntent = null, upiOpenIntent = null } = {}) {
   if (!order) return null;
   const status = String(order.status || "pending");
   return {
@@ -94,6 +94,8 @@ export function publicOrderView(order, { upiIntent = null } = {}) {
     observed_at: order.observed_at || null,
     confirmed_at: order.confirmed_at || null,
     upi_intent: status === "pending" ? upiIntent : null,
+    // Open-UPI-App button intent (pa/pn/am/cu only); QR uses upi_intent.
+    upi_open_intent: status === "pending" ? upiOpenIntent : null,
     lane: "personal_collection",
     bank_verified: false
   };

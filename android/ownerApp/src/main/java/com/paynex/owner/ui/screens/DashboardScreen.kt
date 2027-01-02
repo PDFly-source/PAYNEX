@@ -127,7 +127,8 @@ private fun HeroSection(state: OwnerUiState, vm: OwnerViewModel) {
     val d = state.dashboard
     val settings = state.settings
     val context = LocalContext.current
-    val listenerOn = settings.localProofEnabled && LocalProof.isListenerEnabled(context)
+    val permissionGranted = LocalProof.isListenerEnabled(context)
+    val listenerOn = settings.localProofEnabled && permissionGranted
     PaynexHeroCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -152,8 +153,9 @@ private fun HeroSection(state: OwnerUiState, vm: OwnerViewModel) {
                 when {
                     settings.collectionPaused -> "● Collection paused"
                     listenerOn -> "● Observer ON • Auto-confirm ${if (settings.autoConfirmEnabled) "ON" else "OFF"}"
-                    settings.localProofEnabled -> "○ Observer needs permission"
-                    else -> "○ Observer OFF"
+                    settings.localProofEnabled -> "○ Permission NOT granted — auto-confirm cannot hear payments"
+                    permissionGranted -> "○ Observer OFF (permission granted)"
+                    else -> "○ Observer OFF • permission not granted"
                 },
                 when {
                     settings.collectionPaused -> c.pending
@@ -215,10 +217,12 @@ private fun HealthSection(state: OwnerUiState, vm: OwnerViewModel, onOpenSection
         pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)
     }
     val issues = buildList {
-        if (state.settings.localProofEnabled && !listenerEnabled)
-            add("LocalProof permission is off — auto-confirm cannot hear payments" to "listener")
+        if (!listenerEnabled)
+            add("Notification permission NOT granted — auto-confirm cannot hear Paytm/Slice credits" to "listener")
         if (!state.settings.localProofEnabled)
             add("LocalProof is off — payments need manual confirm" to "localproof")
+        if (state.settings.localProofEnabled && state.settings.localProofApps.isEmpty())
+            add("No UPI apps selected to observe — turn on Paytm / Slice" to "localproof")
         if (batteryOptimised)
             add("Battery optimisation may kill the listener" to "battery")
         if (state.stage15.queueCount > 0)

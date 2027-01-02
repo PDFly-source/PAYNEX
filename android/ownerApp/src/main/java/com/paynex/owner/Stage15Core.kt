@@ -31,12 +31,18 @@ object Stage15Core {
 
     private val OTP_HINT = Regex("(?i)\\b(otp|one[- ]?time (password|code)|verification code|do not share)\\b")
     private val CREDIT_HINT = Regex(
-        "(?i)\\b(received|credited|credit|added to|payment received|you received|money received|deposit)\\b"
+        "(?i)\\b(received|credited|credit|added to|payment received|you received|money received|deposited|deposit|you've got|you got)\\b"
     )
+    // Balance amounts ("Avl Bal \u20B922.70", "balance is \u20B91,000") are
+    // never the credit amount, even when they appear in the same text.
+    private val BALANCE_CONTEXT = Regex("(?i)(avl\\.?\\s*bal|available balance|balance|bal\\.?)\\s*(is|:)?\\s*$")
     private val DEBIT_HINT = Regex("(?i)\\b(debited|sent to|paid to|payment successful to|withdrawn)\\b")
     private val AMOUNT_RE = Regex("(?i)(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)")
     private val UTR_RE = Regex("(?i)(?:utr|ref(?:erence)?(?:\\s*(?:no\\.?|number|id))?|txn(?:\\s*id)?|transaction id)\\s*[:#\\-]?\\s*([A-Za-z0-9]{8,22})")
     private val BARE_UTR_RE = Regex("\\b([0-9]{12})\\b")
+
+    /** Parse outcome with the ignore reason, for listener diagnostics. */
+    data class ParseResult(val parsed: ParsedCredit?, val ignoreReason: String?)
 
     /**
      * Parse a UPI *credit* notification. Returns null for OTPs, debits, and
@@ -48,10 +54,17 @@ object Stage15Core {
         title: String,
         text: String,
         rules: List<ParserRule> = emptyList()
-    ): ParsedCredit? {
+    ): ParsedCredit? = parseCreditNotificationWithReason(appPackage, title, text, rules).parsed
+
+    fun parseCreditNotificationWithReason(
+        appPackage: String,
+        title: String,
+        text: String,
+        rules: List<ParserRule> = emptyList()
+    ): ParseResult {
         val combined = listOf(title, text).joinToString(" ").trim()
-        if (combined.isBlank()) return null
-        if (OTP_HINT.containsMatchIn(combined)) return null
+        if (combined.isBlank()) return ParseResult(null, "blank_notification_text")
+        if (OTP_HINT.containsMatchIn(combined)) return ParseResult(null, "otp_rejected")
 
         // Owner parser rules run first: a matching enabled rule can supply
         // the amount/UTR capture groups for apps with unusual wording.
@@ -67,19 +80,32 @@ object Stage15Core {
                     val utr = rule.utrRegex.takeIf { it.isNotBlank() }?.let { pattern ->
                         runCatching { Regex(pattern).find(combined)?.groupValues?.getOrNull(1) }.getOrNull()
                     }?.trim().orEmpty()
-                    return ParsedCredit(minor, utr, appPackage, title.trim())
+                    return ParseResult(ParsedCredit(minor, utr, appPackage, title.trim()), null)
                 }
             }
         }
 
-        if (!CREDIT_HINT.containsMatchIn(combined)) return null
-        if (DEBIT_HINT.containsMatchIn(combined) && !Regex("(?i)credited|received").containsMatchIn(combined)) return null
-        val amountText = AMOUNT_RE.find(combined)?.groupValues?.getOrNull(1) ?: return null
-        val minor = OwnerCore.parseAmountToMinor(amountText.replace(",", "")) ?: return null
+        if (!CREDIT_HINT.containsMatchIn(combined)) {
+            return ParseResult(null, "no_credit_wording")
+        }
+        if (DEBIT_HINT.containsMatchIn(combined) &&
+            !Regex("(?i)credited|received|deposited|you've got").containsMatchIn(combined)
+        ) {
+            return ParseResult(null, "debit_notification")
+        }
+        // First amount that is NOT a balance figure. Slice example:
+        // "You've got \u20B91 from ... Avl Bal \u20B922.70" -> \u20B91, not \u20B922.70.
+        val amountMatch = AMOUNT_RE.findAll(combined).firstOrNull { match ->
+            val before = combined.substring(maxOf(0, match.range.first - 28), match.range.first)
+            !BALANCE_CONTEXT.containsMatchIn(before)
+        } ?: return ParseResult(null, "no_credit_amount_balance_only_or_missing")
+        val minor = OwnerCore.parseAmountToMinor(
+            amountMatch.groupValues[1].replace(",", "")
+        ) ?: return ParseResult(null, "amount_unparseable")
         val utr = UTR_RE.find(combined)?.groupValues?.getOrNull(1)?.trim()
             ?: BARE_UTR_RE.find(combined)?.groupValues?.getOrNull(1)?.trim()
             ?: ""
-        return ParsedCredit(minor, utr, appPackage, title.trim())
+        return ParseResult(ParsedCredit(minor, utr, appPackage, title.trim()), null)
     }
 
     fun maskUtr(utr: String): String = when {

@@ -89,6 +89,32 @@ object OwnerCore {
     }
 
     /**
+     * "Open UPI App" intent: pa/pn/am/cu ONLY, no tr/tn. Device
+     * evidence: Paytm rejected the full intent under UPI Risk Policy
+     * while the QR (full intent) paid fine. QR payloads keep
+     * [buildUpiIntent]; only the app-open button uses this.
+     */
+    fun buildSimpleUpiIntent(upiId: String, payeeName: String, amountMinor: Long): String {
+        require(isValidUpiId(upiId)) { "Invalid UPI ID" }
+        require(amountMinor > 0) { "Amount must be positive" }
+        val enc = { value: String -> URLEncoder.encode(value, "UTF-8").replace("+", "%20") }
+        val am = String.format(Locale.US, "%.2f", amountMinor / 100.0)
+        return "upi://pay?pa=" + enc(upiId.trim()) +
+            "&pn=" + enc(payeeName.trim()) +
+            "&am=" + am + "&cu=INR"
+    }
+
+    /** Strip a full QR intent down to pa/pn/am/cu for Open UPI App. */
+    fun simplifyUpiIntent(intent: String): String {
+        val query = intent.substringAfter('?', "")
+        if (!intent.startsWith("upi://pay?") || query.isBlank()) return intent
+        val kept = query.split('&').filter { part ->
+            part.substringBefore('=') in setOf("pa", "pn", "am", "cu")
+        }
+        return if (kept.isEmpty()) intent else "upi://pay?" + kept.joinToString("&")
+    }
+
+    /**
      * org.json's optString returns the literal text "null" for a JSON null
      * (instead of the fallback), which used to leak into the UI as an order
      * note/label reading "null". Every server string shown to the owner goes

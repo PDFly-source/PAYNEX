@@ -43,6 +43,9 @@ data class PosPreset(val id: String, val label: String, val amountMinor: Long, v
     }
 }
 
+/** Apps observed by default: the owner's Paytm + Slice credit alerts. */
+val DEFAULT_LOCAL_PROOF_APPS: Set<String> = setOf("net.one97.paytm", "indwin.c3.shareapp")
+
 data class CustomerLocal(
     val key: String,
     val name: String,
@@ -75,13 +78,20 @@ data class OwnerSettings(
     val qrCardFooter: String = "PAYNEX ONE • Personal UPI",
     val qrShowAmount: Boolean = true,
     val receiptTemplate: String = "classic", // classic | minimal | detailed
-    val receiptFooter: String = "Confirmed by owner. Bank verified: No.",
+    val receiptFooter: String = "Bank verified: No.",
     val sandboxMode: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockBiometric: Boolean = true,
     val pinHash: String = "",
-    val localProofEnabled: Boolean = false,
-    val localProofApps: Set<String> = setOf("net.one97.paytm", "indwin.c3.shareapp"),
+    // Default ON with Paytm + Slice observing: device evidence showed a
+    // saved empty app list / disabled flag silently killed auto-confirm
+    // while credit notifications arrived. Android notification-access
+    // permission is still the real consent gate (listener hears nothing
+    // until the owner grants it).
+    val localProofEnabled: Boolean = true,
+    val localProofApps: Set<String> = DEFAULT_LOCAL_PROOF_APPS,
+    val localProofMigrationV2: Boolean = true,
+    val localProofPermissionAutoEnabled: Boolean = false,
     val parserRules: List<ParserRule> = emptyList(),
     val presets: List<PosPreset> = emptyList(),
     val upiProfiles: List<UpiProfileLocal> = emptyList(),
@@ -127,6 +137,8 @@ data class OwnerSettings(
         put("pin_hash", pinHash)
         put("local_proof_enabled", localProofEnabled)
         put("local_proof_apps", JSONArray(localProofApps.toList()))
+        put("local_proof_migration_v2", localProofMigrationV2)
+        put("local_proof_permission_auto_enabled", localProofPermissionAutoEnabled)
         put("parser_rules", JSONArray().apply { parserRules.forEach { put(it.toJson()) } })
         put("presets", JSONArray().apply { presets.forEach { put(it.toJson()) } })
         put("upi_profiles", JSONArray().apply { upiProfiles.forEach { put(it.toJson()) } })
@@ -149,6 +161,7 @@ data class OwnerSettings(
     }
 
     companion object {
+
         val DEFAULT_HOME_SECTIONS = listOf(
             "hero", "health", "quick_actions", "cap_target", "pending_observed",
             "graph", "ticker", "recent"
@@ -177,6 +190,21 @@ data class OwnerSettings(
                 .filter { it in DEFAULT_HOME_SECTIONS }
                 .ifEmpty { DEFAULT_HOME_SECTIONS }
             val fullLayout = layout + DEFAULT_HOME_SECTIONS.filter { it !in layout }
+            // Migration (device failure 2027-01-02): settings saved by
+            // older builds can carry local_proof_enabled=false and an
+            // EMPTY local_proof_apps list, so Slice/Paytm credit
+            // notifications were ignored and the order stayed pending.
+            // Any saved document without the migration marker is
+            // upgraded once: Paytm + Slice observing, LocalProof ON.
+            // After the marker is saved, the owner's own toggles
+            // (including turning everything off) are respected.
+            val migrated = o.optBoolean("local_proof_migration_v2", false)
+            val savedApps = strList("local_proof_apps").toSet()
+            val localProofApps = if (migrated) savedApps
+                else savedApps + DEFAULT_LOCAL_PROOF_APPS
+            val localProofEnabled = if (migrated) {
+                o.optBoolean("local_proof_enabled", true)
+            } else true
             return OwnerSettings(
                 collectionPaused = o.optBoolean("collection_paused", false),
                 dailyTargetMinor = o.optLong("daily_target_minor"),
@@ -204,8 +232,11 @@ data class OwnerSettings(
                 appLockEnabled = o.optBoolean("app_lock", false),
                 appLockBiometric = o.optBoolean("app_lock_biometric", true),
                 pinHash = OwnerCore.cleanNullableString(o.optString("pin_hash", "")),
-                localProofEnabled = o.optBoolean("local_proof_enabled", false),
-                localProofApps = strList("local_proof_apps").toSet(),
+                localProofEnabled = localProofEnabled,
+                localProofApps = localProofApps,
+                localProofMigrationV2 = true,
+                localProofPermissionAutoEnabled =
+                    o.optBoolean("local_proof_permission_auto_enabled", false),
                 parserRules = (o.optJSONArray("parser_rules")?.let { arr ->
                     buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(ParserRule.fromJson(it)) } }
                 } ?: emptyList()),
@@ -259,8 +290,45 @@ object LocalSettingsStore {
 
     fun load(context: Context): OwnerSettings {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-        if (raw.isNullOrBlank()) return OwnerSettings()
-        return try { OwnerSettings.fromJson(JSONObject(raw)) } catch (_: Exception) { OwnerSettings() }
+        var settings = if (raw.isNullOrBlank()) OwnerSettings() else try {
+            OwnerSettings.fromJson(JSONObject(raw))
+        } catch (_: Exception) { OwnerSettings() }
+        // Persist the one-time migration immediately so the upgraded
+        // Paytm + Slice / enabled state survives and later owner
+        // toggles are the ones that stick.
+        val needsMigrationSave = !raw.isNullOrBlank() && try {
+            !JSONObject(raw.orEmpty()).optBoolean("local_proof_migration_v2", false)
+        } catch (_: Exception) { false }
+        if (needsMigrationSave) {
+            save(context, settings)
+            DiagnosticsLog.log(
+                context,
+                "LocalProof settings migrated: enabled=${settings.localProofEnabled} " +
+                    "apps=${settings.localProofApps.joinToString(",") { appLabelForPackage(it) }}"
+            )
+        }
+        // Granting Android notification access is the owner's consent
+        // signal: the first time permission is seen granted, turn
+        // LocalProof ON (defaults Paytm + Slice if no apps chosen).
+        // Once done, the owner's manual toggle is respected.
+        if (!settings.localProofPermissionAutoEnabled &&
+            LocalProof.isListenerEnabled(context)
+        ) {
+            settings = settings.copy(
+                localProofEnabled = true,
+                localProofApps = settings.localProofApps.ifEmpty {
+                    DEFAULT_LOCAL_PROOF_APPS
+                },
+                localProofPermissionAutoEnabled = true
+            )
+            save(context, settings)
+            DiagnosticsLog.log(
+                context,
+                "LocalProof auto-enabled (notification permission granted); observing " +
+                    settings.localProofApps.joinToString(", ") { appLabelForPackage(it) }
+            )
+        }
+        return settings
     }
 
     fun save(context: Context, settings: OwnerSettings) {

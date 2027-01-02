@@ -1,5 +1,5 @@
 import { initiatePaytmPayment, fetchPaytmPaymentStatus, verifyPaytmCallbackFields } from "./providers/paytm.js";
-import { buildUpiIntent } from "./providers/upi-intent.js";
+import { buildUpiIntent, simplifyUpiIntent } from "./providers/upi-intent.js";
 import { createCheckoutSessionToken, chooseUniquePaiseOffset, buildCheckoutStatusPayload, TERMINAL_CHECKOUT_STATES } from "./checkout-session.js";
 import { getPaymentAdapter } from "./providers/registry.js";
 import { matchesIdempotentPaymentRequest } from "./idempotency.js";
@@ -2208,7 +2208,7 @@ export default {
             env.DB.prepare("UPDATE orders SET status='awaiting_payment',updated_at=datetime('now') WHERE id=? AND merchant_id=?").bind(orderId,merchantId),
             env.DB.prepare("INSERT INTO audit_logs (id,merchant_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,'payment_attempt',?,?)").bind(makeId(),merchantId,"payment_attempt.created",id,JSON.stringify({rail:selected.rail,provider}))
           ]);
-          return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:initialStatus,amount_minor:order.amount_minor,currency:order.currency},upi_intent:upiIntent,routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Payment is not confirmed. UPI intent only starts a transfer; merchant bank evidence or an authorised provider confirmation is still required."},201,origin);
+          return json({attempt:{id,order_id:orderId,rail_type:selected.rail,provider_code:provider,status:initialStatus,amount_minor:order.amount_minor,currency:order.currency},upi_intent:upiIntent,upi_open_intent:upiIntent?simplifyUpiIntent(upiIntent):null,qr_payload:upiIntent,routing:{rule_id:selected.ruleId,fee_mode:selected.feeMode},note:"Payment is not confirmed. UPI intent only starts a transfer; merchant bank evidence or an authorised provider confirmation is still required."},201,origin);
         }
         const directReviewRoute=url.pathname.match(/^\/api\/v1\/payment-attempts\/([0-9a-f-]{36})\/confirm-direct-upi$/i);
         if (request.method === "POST" && directReviewRoute) {

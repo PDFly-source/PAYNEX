@@ -40,7 +40,7 @@ class PaynexWidgetProvider : AppWidgetProvider() {
                 when {
                     settings.collectionPaused -> "● Collection paused"
                     listening -> "● LocalProof listening • Auto-confirm ${if (settings.autoConfirmEnabled) "ON" else "OFF"}"
-                    settings.localProofEnabled -> "○ LocalProof needs permission"
+                    settings.localProofEnabled -> "○ Permission NOT granted — auto-confirm off"
                     else -> "○ LocalProof off"
                 }
             )

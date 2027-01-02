@@ -162,7 +162,14 @@ object ShareExport {
             if (order.offsetPaise > 0) base.add("Paise offset: +${order.offsetPaise}p")
             if (order.appSource.isNotBlank()) base.add("Source app: ${order.appSource}")
         }
-        base.add(settings.receiptFooter.ifBlank { "Bank verified: No." })
+        // An auto-confirmed receipt must not claim "Confirmed by owner"
+        // from a stale saved footer default.
+        val footer = settings.receiptFooter.ifBlank { "Bank verified: No." }
+        base.add(
+            if (order.autoConfirmed && footer.startsWith("Confirmed by owner")) {
+                "Auto-confirmed \u2022 Notification matched. Bank verified: No."
+            } else footer
+        )
         return base
     }
 

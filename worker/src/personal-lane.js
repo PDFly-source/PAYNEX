@@ -16,7 +16,7 @@
  *
  * PAYNEX never holds, pools or settles customer funds in this lane.
  */
-import { buildUpiIntent } from "./providers/upi-intent.js";
+import { buildUpiIntent, simplifyUpiIntent } from "./providers/upi-intent.js";
 import { newPublicToken, validateCheckoutLinkInput } from "./public-link.js";
 
 export const PERSONAL_ORDER_STATUSES = ["pending", "observed_paid", "confirmed", "expired", "cancelled"];
@@ -298,6 +298,7 @@ export async function createPersonalOrder(env, { merchantId, amountMinor, custom
       payable_amount_minor: payable,
       currency: "INR",
       upi_intent: intent,
+      upi_open_intent: simplifyUpiIntent(intent),
       qr_payload: intent,
       expires_at: row?.expires_at || null,
       created_at: row?.created_at || null,

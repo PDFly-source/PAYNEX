@@ -28,11 +28,11 @@ CREATE TABLE IF NOT EXISTS owner_settings (
   -- Owner correction: trusted LocalProof notification auto-confirm.
   -- ON by default (owner decision, risk note shown in API/settings);
   -- only owner-enabled trusted UPI/bank packages, exact amount, unique
-  -- UTR (or stricter unique-paise/time-window with no UTR), pending and
+  -- UTR (or no-UTR newest-pending-before-observed), pending and
   -- unexpired. bank_verified stays 0; label is
   -- 'Auto-confirmed Notification matched'.
   auto_confirm_notification_enabled INTEGER NOT NULL DEFAULT 1 CHECK(auto_confirm_notification_enabled IN (0,1)),
-  trusted_notification_packages_json TEXT NOT NULL DEFAULT '["com.google.android.apps.nbu.paisa.user","com.phonepe.app","net.one97.paytm","in.org.npci.upiapp"]',
+  trusted_notification_packages_json TEXT NOT NULL DEFAULT '["com.google.android.apps.nbu.paisa.user","com.phonepe.app","net.one97.paytm","indwin.c3.shareapp","in.org.npci.upiapp"]',
   -- App appearance / behaviour sync (owner app reads these back).
   theme TEXT NOT NULL DEFAULT 'cosmic_cyan_violet',
   layout TEXT NOT NULL DEFAULT 'standard',

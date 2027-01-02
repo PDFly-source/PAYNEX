@@ -55,6 +55,23 @@ class OwnerCoreTest {
     }
 
     @Test
+    fun `open upi app intent is simple pa pn am cu only, qr keeps tr tn`() {
+        val simple = OwnerCore.buildSimpleUpiIntent("kr69@ptyes", "prasanta kr das", 100L)
+        assertEquals(
+            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            simple
+        )
+        assertFalse(simple.contains("tr="))
+        assertFalse(simple.contains("tn="))
+        val full = OwnerCore.buildUpiIntent(
+            "kr69@ptyes", "prasanta kr das", 100L, "PNX263C09F6CD664285A1"
+        )
+        assertTrue(full.contains("tr=PNX263C09F6CD664285A1"))
+        assertTrue(full.contains("tn="))
+        assertEquals(simple, OwnerCore.simplifyUpiIntent(full))
+    }
+
+    @Test
     fun `json null never surfaces as literal null text`() {
         assertEquals("", OwnerCore.cleanNullableString(null))
         assertEquals("", OwnerCore.cleanNullableString("null"))

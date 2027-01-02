@@ -280,6 +280,104 @@ test("no-UTR trusted notification needs unique paise/time window", async () => {
   assert.equal(orderRow(other.id).status, "observed_paid");
 });
 
+test("device failure 2027-01-02: no-UTR Slice \u20B91 confirms newest pending, Paytm duplicate deduped", async () => {
+  const { db, call, createOrder, orderRow } = await setup();
+  // Several pending \u20B91 orders (repeated test orders), plus one created
+  // AFTER the credit was observed which must never take it.
+  const older = await createOrder(100);
+  const middle = await createOrder(100);
+  const newest = await createOrder(100);
+  const future = await createOrder(100);
+  // Open UPI App intent is pa/pn/am/cu only; QR intent keeps tr/tn.
+  assert.ok(newest.upi_open_intent, JSON.stringify(newest));
+  assert.doesNotMatch(newest.upi_open_intent, /[?&](tr|tn)=/);
+  assert.match(newest.upi_open_intent, /am=1\.00/);
+  assert.match(newest.upi_intent, /[?&]tr=/);
+  assert.match(newest.upi_intent, /[?&]tn=/);
+  const now = Date.now();
+  const setCreated = (id, ms) => db.sqlite.prepare(
+    "UPDATE owner_orders SET created_at=?, expires_at=? WHERE id=?"
+  ).run(new Date(ms).toISOString(), new Date(ms + 60 * 60 * 1000).toISOString(), id);
+  setCreated(older.id, now - 10 * 60 * 1000);
+  setCreated(middle.id, now - 5 * 60 * 1000);
+  setCreated(newest.id, now - 60 * 1000);
+  setCreated(future.id, now + 5 * 60 * 1000);
+
+  // Slice: "UPI payment received! You've got \u20B91 from Prasanta Kumar
+  // Das in your slice bank a/c xx8753. Avl Bal \u20B922.70" -> \u20B91, no UTR.
+  const slice = await call("/api/v1/owner/master/localproof/evidence", {
+    method: "POST",
+    body: { source: "notification_listener", source_package: "indwin.c3.shareapp",
+      app_label: "Slice", amount_minor: 100, direction: "credit",
+      observed_at: new Date(now).toISOString(), auto_confirm: true }
+  });
+  assert.equal(slice.status, 201, JSON.stringify(slice.data));
+  assert.equal(slice.data.outcome, "auto_confirmed");
+  assert.equal(slice.data.order_id, newest.id);
+  assert.equal(slice.data.auto_confirm_reason, "exact_amount_newest_pending_no_utr");
+  assert.equal(slice.data.confirmation_label, "Auto-confirmed Notification matched");
+  assert.equal(orderRow(newest.id).status, "confirmed");
+  assert.equal(orderRow(newest.id).bank_verified, 0);
+  assert.equal(orderRow(older.id).status, "pending");
+  assert.equal(orderRow(middle.id).status, "pending");
+  assert.equal(orderRow(future.id).status, "pending");
+
+  // Paytm reports the SAME credit 30s later: "Received \u20B91 from
+  // Prasanta Kumar... Deposited in Slice..." -> deduped, no 2nd confirm.
+  const paytm = await call("/api/v1/owner/master/localproof/evidence", {
+    method: "POST",
+    body: { source: "notification_listener", source_package: "net.one97.paytm",
+      app_label: "Paytm", amount_minor: 100, direction: "credit",
+      observed_at: new Date(now + 30 * 1000).toISOString(), auto_confirm: true }
+  });
+  assert.equal(paytm.data.outcome, "duplicate_notification", JSON.stringify(paytm.data));
+  assert.equal(paytm.data.duplicate_notification, true);
+  assert.equal(paytm.data.order_id, newest.id);
+  assert.equal(orderRow(older.id).status, "pending");
+  assert.equal(orderRow(middle.id).status, "pending");
+  assert.equal(orderRow(future.id).status, "pending");
+  assert.equal(
+    db.sqlite.prepare("SELECT COUNT(*) AS c FROM owner_orders WHERE status='confirmed'").get().c, 1);
+
+  // A second real \u20B91 credit reported by Slice again (same package as
+  // the first consumed report) still confirms the next newest pending.
+  const slice2 = await call("/api/v1/owner/master/localproof/evidence", {
+    method: "POST",
+    body: { source: "notification_listener", source_package: "indwin.c3.shareapp",
+      app_label: "Slice", amount_minor: 100, direction: "credit",
+      observed_at: new Date(now + 60 * 1000).toISOString(), auto_confirm: true }
+  });
+  assert.equal(slice2.data.outcome, "auto_confirmed", JSON.stringify(slice2.data));
+  assert.equal(slice2.data.order_id, middle.id);
+  assert.equal(orderRow(older.id).status, "pending");
+});
+
+test("trusted packages migration: old default without Slice and empty list upgrade to defaults", async () => {
+  const { db, call } = await setup();
+  db.sqlite.prepare(
+    `INSERT INTO owner_settings (id, merchant_id, trusted_notification_packages_json)
+     VALUES ('owner', 'owner-singleton', ?)`)
+    .run(JSON.stringify([
+      "com.google.android.apps.nbu.paisa.user", "com.phonepe.app",
+      "net.one97.paytm", "in.org.npci.upiapp"
+    ]));
+  let settings = await call("/api/v1/owner/master/settings");
+  assert.ok(settings.data.settings.trusted_notification_packages.includes("indwin.c3.shareapp"));
+  assert.ok(settings.data.settings.trusted_notification_packages.includes("net.one97.paytm"));
+
+  db.sqlite.prepare(
+    "UPDATE owner_settings SET trusted_notification_packages_json='[]' WHERE id='owner'").run();
+  settings = await call("/api/v1/owner/master/settings");
+  assert.ok(settings.data.settings.trusted_notification_packages.includes("indwin.c3.shareapp"));
+
+  // An owner-customised list is respected exactly.
+  db.sqlite.prepare(
+    "UPDATE owner_settings SET trusted_notification_packages_json=? WHERE id='owner'")
+    .run(JSON.stringify(["net.one97.paytm"]));
+  settings = await call("/api/v1/owner/master/settings");
+  assert.deepEqual(settings.data.settings.trusted_notification_packages, ["net.one97.paytm"]);
+});
+
 test("unmatched auto-links a later order; trusted+UTR auto-confirms it", async () => {
   const { call, createOrder, orderRow } = await setup();
   const credit = await call("/api/v1/owner/master/localproof/evidence", {

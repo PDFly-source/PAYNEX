@@ -92,7 +92,7 @@ private val AuthGreenSoft = Color(0xFFB6F27A)
 private val AuthOnAccent = Color(0xFF032038)
 private val AuthInputFill = Color(0x80020E1C) // rgba(2,14,28,.50)
 private val AuthError = Color(0xFFFF8A8A)
-private val AuthPending = Color(0xFFF5B544)
+private val AuthPending = Color(0xFFF2B84B) // HTML amber
 
 private val AuthBgBrush = Brush.verticalGradient(listOf(AuthBgTop, AuthBgBottom))
 
@@ -288,7 +288,7 @@ private fun AuthGlassCard(
                 )
         )
         Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp) // HTML main padding,
             content = content
         )
     }
@@ -523,7 +523,7 @@ fun SplashScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
-                .padding(20.dp),
+                .padding(PaynexTokens.ScreenPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {

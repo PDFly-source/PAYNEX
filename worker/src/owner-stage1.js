@@ -234,7 +234,7 @@ async function createTrackedOwnerOrder(env, profile, { amountMinor, note = null,
   } catch (err) {
     return { ok: false, status: 400, body: { error: err.message || "Invalid UPI parameters", code: "invalid_upi_params" } };
   }
-  // Open-UPI-App intent is the universal pa/pn/am/cu variant only
+  // Open-UPI-App intent is the recommended no-pn pa/am/cu variant only
   // (Paytm/FamX risk rules reject tr/tn app-to-app intents); QR keeps
   // the full intent above. Simpler variants ship for fallback UI.
   const openIntent = simplifyUpiIntent(intent);
@@ -310,22 +310,22 @@ function renderStage1LinkPage(origin, token, link, profile, branding = null) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PAYNEX — ${title}</title>
 <style>
-  body{margin:0;min-height:100vh;background:linear-gradient(135deg,#04101E 0%,#0A2A44 100%);color:#fff;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
-  .card{width:100%;max-width:420px;background:#071A2E;border:1px solid rgba(0,207,255,.22);border-radius:24px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+  body{margin:0;min-height:100vh;background:radial-gradient(circle at 5% 20%,#0d6e85 0,transparent 40%),radial-gradient(circle at 100% 55%,#3b6a3a 0,transparent 38%),radial-gradient(circle at 10% 90%,#173f7a 0,transparent 45%),#07192e;color:#fff;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
+  .card{width:100%;max-width:420px;background:linear-gradient(160deg,rgba(255,255,255,.15),rgba(255,255,255,.03) 60%,rgba(0,208,255,.16));border:1px solid rgba(255,255,255,.18);border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 24px rgba(0,8,20,.35);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);padding:20px}
   .logo{display:flex;align-items:center;gap:12px;margin-bottom:20px}
-  .logo img{width:48px;height:48px;border-radius:12px;object-fit:cover}
-  .muted{color:#B8CCDD;font-size:13px}
+  .logo img{width:42px;height:42px;border-radius:12px;object-fit:cover}
+  .muted{color:#A9C1D1;font-size:13px}
   .amount{font-size:36px;font-weight:800;margin:12px 0 4px;font-variant-numeric:tabular-nums}
-  .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;background:rgba(245,181,68,.15);color:#F5B544;border:1px solid rgba(245,181,68,.35);margin-bottom:16px}
-  .btn{width:100%;height:52px;border:0;border-radius:16px;background:linear-gradient(135deg,#00CFFF,#1597E5,#A6E22E);color:#04101E;font-weight:800;font-size:16px;cursor:pointer;margin-top:12px}
-  .input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1px solid rgba(0,207,255,.25);background:#04101E;color:#fff;font-size:15px;margin-top:10px}
-  .info{margin-top:16px;padding:12px;border-radius:14px;background:rgba(255,255,255,.05);font-size:13px;color:#B8CCDD}
+  .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;background:rgba(242,184,75,.15);color:#F2B84B;border:1px solid rgba(242,184,75,.35);margin-bottom:16px}
+  .btn{width:100%;height:52px;border:0;border-radius:16px;background:linear-gradient(180deg,#5FE6FF,#00C4F5);color:#032038;font-weight:800;font-size:16px;cursor:pointer;margin-top:12px}
+  .input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1px solid rgba(0,208,255,.25);background:#07192E;color:#fff;font-size:15px;margin-top:10px}
+  .info{margin-top:16px;padding:12px;border-radius:14px;background:rgba(255,255,255,.05);font-size:13px;color:#A9C1D1}
   .qr-wrap{background:#fff;border-radius:18px;padding:14px;display:flex;align-items:center;justify-content:center;margin:14px auto;max-width:292px}
   .qr-wrap svg{width:100%;height:auto;display:block}
   .row{display:flex;gap:10px;margin-top:12px}
   .row .btn{margin-top:0}
-  .btn.secondary{background:rgba(0,207,255,.08);color:#5EDBFF;border:1px solid rgba(0,207,255,.55);font-size:14px;height:46px}
-  .guidance{margin-top:14px;padding:12px;border-radius:14px;font-size:13px;line-height:1.55;background:rgba(245,181,68,.09);border:1px solid rgba(245,181,68,.32);color:#FFE1A8}
+  .btn.secondary{background:rgba(0,208,255,.08);color:#5FE6FF;border:1px solid rgba(0,208,255,.55);font-size:14px;height:46px}
+  .guidance{margin-top:14px;padding:12px;border-radius:14px;font-size:13px;line-height:1.55;background:rgba(242,184,75,.09);border:1px solid rgba(242,184,75,.32);color:#FFE1A8}
   .err{color:#FF6B6B;font-size:13px;margin-top:8px}
   .ok{color:#A6E22E;font-size:13px;margin-top:8px}
 ${CHECKOUT_SUCCESS_CSS}
@@ -432,7 +432,7 @@ document.getElementById("claimBtn").onclick = async () => {
   inp.maxLength = 30;
   const btn = document.createElement("button");
   btn.className = "btn";
-  btn.style.cssText = "background:#071A2E;color:#00CFFF;border:1px solid #00CFFF";
+  btn.style.cssText = "background:#071A2E;color:#00D0FF;border:1px solid #00D0FF";
   btn.textContent = "Submit UTR Claim";
   btn.onclick = async () => {
     const utr = inp.value.trim();
@@ -507,14 +507,14 @@ export async function handleOwnerStage1Request(request, env, origin, json) {
     const profile = await getProfile(env);
     // M4: Refuse /pay/:token when collection is disabled or profile unconfirmed.
     if (!profile.collection_enabled || !link || !Number(link.enabled) || Number(link.uses) >= Number(link.max_uses) || (link.expires_at && Date.parse(link.expires_at) <= Date.now())) {
-      return new Response("<html><body style='background:#04101E;color:#fff;font-family:sans-serif;padding:40px'><h2>Payment link unavailable or expired</h2></body></html>", {
+      return new Response("<html><body style='background:#07192E;color:#fff;font-family:sans-serif;padding:40px'><h2>Payment link unavailable or expired</h2></body></html>", {
         status: 410,
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
       });
     }
     const masterSettings = await getOwnerSettings(env, profile.merchant_id);
     if (masterSettings.paused) {
-      return new Response("<html><body style='background:#04101E;color:#fff;font-family:sans-serif;padding:40px'><h2>Collection is temporarily paused</h2></body></html>", {
+      return new Response("<html><body style='background:#07192E;color:#fff;font-family:sans-serif;padding:40px'><h2>Collection is temporarily paused</h2></body></html>", {
         status: 410,
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
       });

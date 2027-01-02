@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
@@ -108,12 +109,19 @@ object ShareExport {
         val w = 900; val h = 1240
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(AndroidColor.rgb(4, 16, 30))
-        val cyan = AndroidColor.rgb(0, 207, 255)
-        val lime = AndroidColor.rgb(166, 226, 46)
+        canvas.drawColor(AndroidColor.rgb(7, 25, 46)) // navy #07192E
+        val cyan = AndroidColor.rgb(0, 208, 255)      // #00D0FF
+        val lime = AndroidColor.rgb(166, 226, 46)     // #A6E22E
+        // Shrink-to-fit: a long title/payee/UPI/footer never runs off the card.
+        fun fitted(text: String, color: Int, size: Float, bold: Boolean): Paint {
+            val p = paint(color, size, bold, Paint.Align.CENTER)
+            while (p.textSize > 20f && p.measureText(text) > w - 80f) p.textSize -= 2f
+            return p
+        }
         canvas.drawRect(0f, 0f, w.toFloat(), 14f, paint(cyan, 1f))
         canvas.drawText("PAYNEX ONE", w / 2f, 110f, paint(AndroidColor.WHITE, 54f, true, Paint.Align.CENTER))
-        canvas.drawText(title.ifBlank { "Scan to pay" }, w / 2f, 175f, paint(cyan, 40f, false, Paint.Align.CENTER))
+        val titleText = title.ifBlank { "Scan to pay" }
+        canvas.drawText(titleText, w / 2f, 175f, fitted(titleText, cyan, 40f, false))
         // White QR plate with quiet zone
         val plate = android.graphics.RectF(90f, 220f, w - 90f, 940f)
         canvas.drawRoundRect(plate, 36f, 36f, paint(AndroidColor.WHITE, 1f))
@@ -124,100 +132,66 @@ object ShareExport {
             y += 62f
         }
         if (payeeName.isNotBlank()) {
-            canvas.drawText(payeeName, w / 2f, y, paint(AndroidColor.WHITE, 38f, true, Paint.Align.CENTER)); y += 52f
+            canvas.drawText(payeeName, w / 2f, y, fitted(payeeName, AndroidColor.WHITE, 38f, true)); y += 52f
         }
         if (upiId.isNotBlank()) {
-            canvas.drawText(upiId, w / 2f, y, paint(AndroidColor.rgb(184, 204, 221), 34f, false, Paint.Align.CENTER)); y += 56f
+            canvas.drawText(upiId, w / 2f, y, fitted(upiId, AndroidColor.rgb(169, 193, 209), 34f, false)); y += 56f
         }
         if (footer.isNotBlank()) {
-            canvas.drawText(footer, w / 2f, (h - 40).toFloat(), paint(AndroidColor.rgb(126, 151, 171), 28f, false, Paint.Align.CENTER))
+            canvas.drawText(footer, w / 2f, (h - 40).toFloat(), fitted(footer, AndroidColor.rgb(169, 193, 209), 28f, false))
         }
         return bmp
     }
 
+    /**
+     * Text receipt, derived from the same pure model as the image/PDF so
+     * status wording, template tiers and the honest footer (auto-confirm
+     * guard + "Bank verified: No" + internal-ledger line) never drift.
+     */
     fun receiptLines(order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): List<String> {
-        val statusLine = when {
-            order.autoConfirmed -> "Auto-confirmed • Notification matched"
-            order.status == "confirmed" -> "Confirmed by owner"
-            order.status == "observed_paid" -> "Observed paid — review needed"
-            else -> order.status.replace('_', ' ').replaceFirstChar { it.uppercase() }
-        }
-        val base = mutableListOf(
-            "PAYNEX ONE — Receipt",
-            "Amount: ${OwnerCore.formatMinor(order.payableAmountMinor)}",
-            "Status: $statusLine",
-            "Reference: ${order.reference.ifBlank { order.id }}",
-            "Payee: ${payeeName.ifBlank { "Owner" }}",
-            "UPI: $upiId"
+        val model = ReceiptModelBuilder.build(order, settings, payeeName, upiId)
+        val lines = mutableListOf(
+            "PAYNEX ONE \u2014 Receipt",
+            "Amount: ${model.amountText}"
         )
-        if (settings.receiptTemplate != "minimal") {
-            if (order.note.isNotBlank()) base.add("Note: ${order.note}")
-            if (order.customerName.isNotBlank()) base.add("Customer: ${order.customerName}")
-            if (order.utrMasked.isNotBlank()) base.add("UTR: ${order.utrMasked}")
-            val whenText = OwnerCore.formatIst(order.confirmedAt.ifBlank { order.createdAt })
-            if (whenText.isNotBlank()) base.add("Time: $whenText")
+        model.details.forEach { detail ->
+            val label = if (detail.label == "UPI ID") "UPI" else detail.label
+            lines.add("$label: ${detail.value}")
         }
-        if (settings.receiptTemplate == "detailed") {
-            base.add("Order ID: ${order.id}")
-            if (order.offsetPaise > 0) base.add("Paise offset: +${order.offsetPaise}p")
-            if (order.appSource.isNotBlank()) base.add("Source app: ${order.appSource}")
-        }
-        // An auto-confirmed receipt must not claim "Confirmed by owner"
-        // from a stale saved footer default.
-        val footer = settings.receiptFooter.ifBlank { "Bank verified: No." }
-        base.add(
-            if (order.autoConfirmed && footer.startsWith("Confirmed by owner")) {
-                "Auto-confirmed \u2022 Notification matched. Bank verified: No."
-            } else footer
-        )
-        return base
+        lines.addAll(model.footerLines)
+        return lines
     }
 
-    fun receiptBitmap(order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Bitmap {
-        val lines = receiptLines(order, settings, payeeName, upiId)
-        val w = 900
-        val margin = 60f
-        val maxTextWidth = w - margin * 2
-        val lineH = 56
-        // Wrap by measured width (never truncate): long references,
-        // UPI IDs and the auto-confirmed label used to run off the
-        // right edge of the receipt image.
-        data class Row(val text: String, val isTitle: Boolean, val isAmount: Boolean)
-        val rows = lines.flatMapIndexed { index, line ->
-            val isTitle = index == 0
-            val isAmount = line.startsWith("Amount:")
-            val p = paint(AndroidColor.WHITE, if (isTitle) 48f else 36f, isTitle || isAmount)
-            OwnerCore.wrapTextByWidth(line, maxTextWidth) { p.measureText(it) }
-                .map { Row(it, isTitle, isAmount) }
-        }
-        val h = 180 + rows.size * lineH + 80
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(AndroidColor.rgb(4, 16, 30))
-        canvas.drawRect(0f, 0f, w.toFloat(), 12f, paint(AndroidColor.rgb(0, 207, 255), 1f))
-        var y = 110f
-        rows.forEach { row ->
-            val color = when {
-                row.isTitle -> AndroidColor.WHITE
-                row.isAmount -> AndroidColor.rgb(166, 226, 46)
-                else -> AndroidColor.rgb(220, 235, 245)
-            }
-            canvas.drawText(
-                row.text, margin, y,
-                paint(color, if (row.isTitle) 48f else 36f, row.isTitle || row.isAmount)
-            )
-            y += lineH
-        }
-        return bmp
-    }
+    /** The one real glow logo (res/drawable-nodpi/paynex_logo.png, 512x512). */
+    private fun decodeLogo(context: Context): Bitmap? = try {
+        BitmapFactory.decodeResource(context.resources, R.drawable.paynex_logo)
+    } catch (_: Exception) { null }
+
+    /**
+     * Premium glass receipt image (1080px wide, height from measured
+     * wrapped text). No Context here, so the header uses the drawn
+     * glow-ring P medallion; the Context overload below draws the real
+     * logo asset. Existing callers keep working unchanged.
+     */
+    fun receiptBitmap(order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Bitmap =
+        ReceiptRenderer.renderBitmap(
+            ReceiptModelBuilder.build(order, settings, payeeName, upiId), logo = null
+        )
+
+    /** Same premium receipt with the real R.drawable.paynex_logo drawn in. */
+    fun receiptBitmap(context: Context, order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Bitmap =
+        ReceiptRenderer.renderBitmap(
+            ReceiptModelBuilder.build(order, settings, payeeName, upiId),
+            logo = decodeLogo(context)
+        )
 
     fun shareReceiptImage(context: Context, order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Boolean =
-        shareBitmap(context, receiptBitmap(order, settings, payeeName, upiId),
+        shareBitmap(context, receiptBitmap(context, order, settings, payeeName, upiId),
             "paynex-receipt-${order.reference.ifBlank { order.id }}.png", "Share receipt")
 
     /** Auto-receipt on auto-confirm: generate + save to gallery, return success. */
     fun saveReceiptToGallery(context: Context, order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Boolean =
-        saveBitmapToGallery(context, receiptBitmap(order, settings, payeeName, upiId),
+        saveBitmapToGallery(context, receiptBitmap(context, order, settings, payeeName, upiId),
             "paynex-receipt-${order.reference.ifBlank { order.id }}.png")
 
     fun pdfFromLines(context: Context, fileName: String, title: String, lines: List<String>): File? = try {
@@ -253,11 +227,50 @@ object ShareExport {
         file
     } catch (_: Exception) { null }
 
+    /**
+     * Premium receipt PDF: the exact image layout drawn scaled onto one
+     * A4 page (navy glass, real logo). Scale fits the whole receipt on
+     * the page, so detailed/long receipts shrink instead of clipping.
+     * pdfFromLines stays for ledger/other text exports.
+     */
+    fun receiptPdfFile(context: Context, order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): File? {
+        val doc = PdfDocument()
+        return try {
+            val model = ReceiptModelBuilder.build(order, settings, payeeName, upiId)
+            val pageWidth = 595; val pageHeight = 842 // A4 @72dpi
+            val designHeight = ReceiptRenderer.measureHeight(model)
+            val scale = minOf(
+                (pageWidth - 40f) / ReceiptRenderer.DESIGN_WIDTH,
+                (pageHeight - 40f) / designHeight
+            )
+            val page = doc.startPage(
+                PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+            )
+            val canvas = page.canvas
+            canvas.drawColor(AndroidColor.rgb(7, 25, 46)) // navy #07192E page
+            canvas.save()
+            canvas.translate(
+                (pageWidth - ReceiptRenderer.DESIGN_WIDTH * scale) / 2f,
+                (pageHeight - designHeight * scale) / 2f
+            )
+            canvas.scale(scale, scale)
+            ReceiptRenderer.draw(canvas, model, decodeLogo(context))
+            canvas.restore()
+            doc.finishPage(page)
+            val file = cacheFile(
+                context, "paynex-receipt-${order.reference.ifBlank { order.id }}.pdf"
+            )
+            FileOutputStream(file).use { doc.writeTo(it) }
+            file
+        } catch (_: Exception) {
+            null
+        } finally {
+            doc.close()
+        }
+    }
+
     fun shareReceiptPdf(context: Context, order: OrderUi, settings: OwnerSettings, payeeName: String, upiId: String): Boolean {
-        val file = pdfFromLines(
-            context, "paynex-receipt-${order.reference.ifBlank { order.id }}.pdf",
-            "PAYNEX ONE Receipt", receiptLines(order, settings, payeeName, upiId)
-        ) ?: return false
+        val file = receiptPdfFile(context, order, settings, payeeName, upiId) ?: return false
         shareFile(context, file, "application/pdf", "Share receipt PDF")
         return true
     }

@@ -1291,39 +1291,34 @@ function checkoutPageShell(title, bodyHtml, scriptHtml = "") {
 <style>
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
-    background:radial-gradient(900px 500px at 15% -10%,rgba(0,207,255,.28),transparent 60%),
-               radial-gradient(800px 500px at 110% 110%,rgba(139,92,246,.30),transparent 60%),
-               linear-gradient(150deg,#030B16 0%,#071A2E 55%,#0A1030 100%);
+    background:radial-gradient(circle at 5% 20%,#0d6e85 0,transparent 40%),radial-gradient(circle at 100% 55%,#3b6a3a 0,transparent 38%),radial-gradient(circle at 10% 90%,#173f7a 0,transparent 45%),#07192e;
     display:flex;align-items:center;justify-content:center;padding:20px 14px}
-  .card{width:100%;max-width:430px;border-radius:26px;padding:24px 22px;
-    background:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,.03));
-    border:1px solid rgba(0,207,255,.28);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
-    box-shadow:0 24px 70px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14)}
+  .card{width:100%;max-width:430px;padding:20px;background:linear-gradient(160deg,rgba(255,255,255,.15),rgba(255,255,255,.03) 60%,rgba(0,208,255,.16));border:1px solid rgba(255,255,255,.18);border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 24px rgba(0,8,20,.35);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%)}
   .logo{display:flex;align-items:center;gap:12px;margin-bottom:16px}
-  .logo img{width:46px;height:46px;border-radius:12px;object-fit:cover}
-  .muted{color:#B8CCDD;font-size:13px;line-height:1.5}
+  .logo img{width:42px;height:42px;border-radius:12px;object-fit:cover}
+  .muted{color:#A9C1D1;font-size:13px;line-height:1.5}
   .amount{font-size:40px;font-weight:800;margin:8px 0 2px;font-variant-numeric:tabular-nums;letter-spacing:.5px}
   .badge{display:inline-block;padding:4px 11px;border-radius:999px;font-size:12px;font-weight:600;
-    background:rgba(245,181,68,.14);color:#F5B544;border:1px solid rgba(245,181,68,.4);margin:10px 0 14px}
+    background:rgba(242,184,75,.14);color:#F2B84B;border:1px solid rgba(242,184,75,.4);margin:10px 0 14px}
   .test-banner{border-radius:14px;padding:12px 14px;margin-bottom:14px;font-weight:800;letter-spacing:.4px;
-    background:repeating-linear-gradient(45deg,rgba(245,181,68,.22) 0 14px,rgba(245,181,68,.10) 14px 28px);
-    border:1px solid rgba(245,181,68,.55);color:#FFD27A;text-align:center}
+    background:repeating-linear-gradient(45deg,rgba(242,184,75,.22) 0 14px,rgba(242,184,75,.10) 14px 28px);
+    border:1px solid rgba(242,184,75,.55);color:#FFD27A;text-align:center}
   .qr-wrap{background:#fff;border-radius:18px;padding:14px;display:flex;align-items:center;justify-content:center;margin:6px auto 14px;max-width:292px}
   .qr-wrap svg{width:100%;height:auto;display:block}
-  .qr-fallback{color:#04101E;font-size:13px;text-align:center;padding:24px 8px;line-height:1.5}
+  .qr-fallback{color:#07192E;font-size:13px;text-align:center;padding:24px 8px;line-height:1.5}
   .info{padding:13px 14px;border-radius:16px;background:rgba(255,255,255,.055);
     border:1px solid rgba(255,255,255,.09);font-size:14px;line-height:1.65;word-break:break-all}
   .row{display:flex;gap:10px;margin-top:12px}
   .row .btn{margin-top:0}
   .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;border:0;border-radius:16px;
-    background:linear-gradient(135deg,#00CFFF,#1597E5 55%,#8B5CF6);color:#04101E;font-weight:800;font-size:16px;
+    background:linear-gradient(180deg,#5FE6FF,#00C4F5);color:#032038;font-weight:800;font-size:16px;
     cursor:pointer;margin-top:12px;text-decoration:none;padding:10px 14px;text-align:center}
-  .btn.secondary{background:rgba(0,207,255,.08);color:#5EDBFF;border:1px solid rgba(0,207,255,.55);font-size:14px;min-height:46px}
+  .btn.secondary{background:rgba(0,208,255,.08);color:#5FE6FF;border:1px solid rgba(0,208,255,.55);font-size:14px;min-height:46px}
   .btn[disabled]{opacity:.45;cursor:not-allowed}
-  .input{width:100%;padding:13px 14px;border-radius:14px;border:1px solid rgba(0,207,255,.3);
+  .input{width:100%;padding:13px 14px;border-radius:14px;border:1px solid rgba(0,208,255,.3);
     background:rgba(3,11,22,.65);color:#fff;font-size:15px;margin-top:14px}
   .guidance{margin-top:14px;padding:12px 14px;border-radius:14px;font-size:13px;line-height:1.55;
-    background:rgba(245,181,68,.09);border:1px solid rgba(245,181,68,.32);color:#FFE1A8}
+    background:rgba(242,184,75,.09);border:1px solid rgba(242,184,75,.32);color:#FFE1A8}
   .status{margin-top:14px;padding:12px 14px;border-radius:14px;font-size:14px;line-height:1.55;
     background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.1)}
   .status.ok{background:rgba(166,226,46,.12);border-color:rgba(166,226,46,.45);color:#D8F7A8}
@@ -1367,7 +1362,7 @@ async function renderCheckoutPage(env, token, order) {
       intent = null;
     }
     const qrSvg = intent ? await generateQrSvgSafe(intent) : null;
-    // QR keeps the full intent; Open UPI App gets the universal
+    // QR keeps the full intent; Open UPI App gets the recommended no-pn
     // pa/pn/am/cu variant only (Paytm/FamX risk rules reject tr/tn
     // app-to-app intents). Simpler variants live in the fallback panel.
     openIntent = intent ? simplifyUpiIntent(intent) : null;

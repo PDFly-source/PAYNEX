@@ -125,8 +125,8 @@ fun LedgerScreen(state: OwnerUiState, vm: OwnerViewModel) {
     val capFraction = Stage15Core.percentOf(state.dashboard.confirmedTodayMinor, dailyCap)
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)
     ) {
         StaggerIn(0) {
             PaynexHeroCard {
@@ -293,9 +293,8 @@ fun LedgerScreen(state: OwnerUiState, vm: OwnerViewModel) {
                         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
-                                    modifier = Modifier.size(40.dp).clip(CircleShape)
-                                        .background((if (entry.direction == "debit") c.error else c.confirmed).copy(alpha = 0.12f))
-                                        .border(1.dp, (if (entry.direction == "debit") c.error else c.confirmed).copy(alpha = 0.35f), CircleShape),
+                                    modifier = Modifier.size(36.dp).clip(PaynexTokens.RadiusChip) // HTML .r
+                                        .background((if (entry.direction == "debit") c.error else c.confirmed).copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text("₹", color = if (entry.direction == "debit") c.error else c.confirmed,
@@ -390,8 +389,8 @@ fun MoreScreen(
     val settings = state.settings
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)
     ) {
         StaggerIn(0) {
             PaynexHeroCard {

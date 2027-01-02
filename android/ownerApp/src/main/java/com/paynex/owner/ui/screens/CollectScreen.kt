@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -25,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -34,7 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.paynex.owner.DiscoveredUpiApp
 import com.paynex.owner.OwnerCore
+import com.paynex.owner.UpiApps
 import com.paynex.owner.OwnerUiState
 import com.paynex.owner.ui.components.PaynexHeroCard
 import com.paynex.owner.ui.components.PaynexPrimaryButton
@@ -129,13 +133,32 @@ fun CollectScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    fun launchUpi(intentUri: String, packageName: String? = null) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(intentUri)).apply {
-            if (!packageName.isNullOrBlank()) setPackage(packageName)
-        }
+    fun launchUpi(intentUri: String, app: DiscoveredUpiApp? = null) {
         awaitingUpiReturn = true
         leftAppForUpi = false
-        val launched = runCatching { context.startActivity(intent) }.isSuccess
+        fun tryStart(intent: Intent): Boolean =
+            runCatching { context.startActivity(intent) }.isSuccess
+        // 1) Direct to the tapped app (package, then exact component).
+        // 2) Instantly the system chooser — it is authoritative and
+        //    lists every handler Android knows, so a direct-launch
+        //    failure never dead-ends. A bare launch intent is never
+        //    used: it would open the app without the payment details.
+        val launched = when {
+            app == null -> tryStart(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(intentUri)), "Pay with UPI"
+                )
+            )
+            tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(intentUri)).setPackage(app.packageName)) -> true
+            app.component != null && tryStart(
+                Intent(Intent.ACTION_VIEW, Uri.parse(intentUri)).setComponent(app.component)
+            ) -> true
+            else -> tryStart(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(intentUri)), "Pay with UPI"
+                )
+            )
+        }
         if (!launched) {
             awaitingUpiReturn = false
             showUpiChooser = false
@@ -150,8 +173,8 @@ fun CollectScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap) // HTML main
     ) {
         if (activeOrder == null) {
             StaggerIn(0) {
@@ -560,7 +583,7 @@ fun CollectScreen(
             upiId = state.profile.upiId,
             payeeName = state.profile.payeeName,
             onDismiss = { showUpiChooser = false },
-            onLaunch = { intentUri, pkg -> launchUpi(intentUri, pkg) }
+            onLaunch = { intentUri, app -> launchUpi(intentUri, app) }
         )
     }
     if (activeOrder != null && showUpiFallback && activeOrder.status != "confirmed") {
@@ -888,11 +911,14 @@ private fun KioskDialog(
 // ================= Open UPI App chooser + fallback =================
 
 /**
- * In-app UPI app chooser: installed UPI apps (queried for upi://pay,
- * needs the manifest <queries> declaration) × intent variants
- * (universal / no-name / minimal, never tr/tn). A payer app/bank may
- * still decline for its own security or self-payment rules — the
- * copy says so plainly; no variant is presented as guaranteed.
+ * In-app UPI app chooser: installed UPI apps from [UpiApps.discover]
+ * (intent queries + known-package fallback, so installed apps are
+ * listed even when an intent query misses them) × intent variants
+ * (no-name first/recommended, then with-name, then minimal; never
+ * tr/tn). The system chooser button is always offered — Android's
+ * chooser is authoritative. A payer app/bank may still decline for
+ * its own security or self-payment rules — the copy says so plainly;
+ * no variant is presented as guaranteed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -901,7 +927,7 @@ private fun UpiAppChooserSheet(
     upiId: String,
     payeeName: String,
     onDismiss: () -> Unit,
-    onLaunch: (String, String?) -> Unit
+    onLaunch: (String, DiscoveredUpiApp?) -> Unit
 ) {
     val c = LocalPaynexColors.current
     val context = LocalContext.current
@@ -914,16 +940,11 @@ private fun UpiAppChooserSheet(
             OwnerCore.upiOpenVariantsFromIntent(order.upiIntent)
         }
     }
-    var selectedVariantId by remember(order.id) { mutableStateOf("universal") }
+    var selectedVariantId by remember(order.id) { mutableStateOf(variants.first().id) }
     val selected = variants.firstOrNull { it.id == selectedVariantId } ?: variants.first()
     val apps = remember(selected.intent) {
-        val probe = Intent(Intent.ACTION_VIEW, Uri.parse(selected.intent))
-        runCatching {
-            context.packageManager.queryIntentActivities(probe, 0)
-                .map { it.activityInfo.packageName to it.loadLabel(context.packageManager).toString() }
-                .distinctBy { it.first }
-                .sortedBy { it.second.lowercase() }
-        }.getOrElse { emptyList() }
+        runCatching { UpiApps.discover(context, selected.intent) }
+            .getOrElse { emptyList() }
     }
 
     ModalBottomSheet(
@@ -935,7 +956,7 @@ private fun UpiAppChooserSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
@@ -963,39 +984,61 @@ private fun UpiAppChooserSheet(
             }
             Text(selected.hint, fontSize = 12.sp, color = c.textMuted)
             if (apps.isEmpty()) {
+                // Truly zero after intent queries AND the known-package
+                // fallback. Never claim no UPI app exists — Android's
+                // system chooser is authoritative, so offer it first.
+                PaynexPrimaryButton(
+                    text = "All UPI apps (system chooser)",
+                    onClick = { onLaunch(selected.intent, null) }
+                )
                 HonestBanner(
-                    "No UPI app was found on this phone for this request. " +
-                        "Scan the QR with any UPI app, or copy the UPI ID and exact amount and pay manually.",
+                    "PAYNEX could not list a UPI app here. Use the system chooser " +
+                        "above — it shows every UPI app Android finds. You can also scan " +
+                        "the QR with any UPI app, or copy the UPI ID and exact amount.",
                     c.pending
                 )
             } else {
-                apps.forEach { (pkg, label) ->
+                apps.forEach { app ->
                     Surface(
                         shape = PaynexTokens.RadiusButton,
                         color = c.glassFill,
                         border = BorderStroke(1.dp, c.glassBorder),
-                        modifier = Modifier.fillMaxWidth().clickable { onLaunch(selected.intent, pkg) }
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { onLaunch(selected.intent, app) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                label, fontWeight = FontWeight.Bold, color = c.textPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (app.icon != null) {
+                                Image(
+                                    bitmap = app.icon.asImageBitmap(),
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(36.dp).clip(PaynexTokens.RadiusButton)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    app.label, fontWeight = FontWeight.Bold, color = c.textPrimary
+                                )
+                                if (!app.canHandleIntent) {
+                                    Text(
+                                        "Installed — if it does not pre-fill, the system " +
+                                            "chooser opens instantly",
+                                        fontSize = 11.sp, color = c.textMuted
+                                    )
+                                }
+                            }
                             Text("›", color = c.accentCyan, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
+                PaynexPrimaryButton(
+                    text = "All UPI apps (system chooser)",
+                    onClick = { onLaunch(selected.intent, null) }
+                )
             }
-            OutlinedButton(
-                onClick = { onLaunch(selected.intent, null) },
-                shape = PaynexTokens.RadiusButton,
-                border = BorderStroke(1.dp, c.accentCyan.copy(alpha = 0.55f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.accentCyan),
-                modifier = Modifier.fillMaxWidth().height(50.dp)
-            ) { Text("All UPI apps (system chooser)", fontWeight = FontWeight.Bold) }
             Text(
                 "If your app declines (for example a wallet account that does not permit " +
                     "paying a personal UPI ID, or a self-payment block), that is your app/bank's " +
@@ -1038,7 +1081,7 @@ private fun UpiFallbackSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(

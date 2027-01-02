@@ -161,7 +161,7 @@ export function defaultSettings(merchantId = OWNER_MERCHANT_ID) {
     theme: "cosmic_cyan_violet", layout: "standard",
     tts_enabled: false, tts_language: "en", tts_rate: 1.0,
     qr_card_style: "premium_glass",
-    branding: { display_name: null, headline: null, accent_color: "#00CFFF", logo_text: null, support_text: null },
+    branding: { display_name: null, headline: null, accent_color: "#00D0FF", logo_text: null, support_text: null },
     receipt_template: null, receipt_footer: null,
     extra: {},
     bank_verified: false
@@ -210,7 +210,7 @@ function settingsView(row) {
     branding: {
       display_name: row.branding_display_name || null,
       headline: row.branding_headline || null,
-      accent_color: row.branding_accent_color || "#00CFFF",
+      accent_color: row.branding_accent_color || "#00D0FF",
       logo_text: row.branding_logo_text || null,
       support_text: row.branding_support_text || null
     },

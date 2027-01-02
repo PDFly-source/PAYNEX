@@ -115,12 +115,12 @@ fun ToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = c.bg,
+            colors = SwitchDefaults.colors( // HTML #sw: cyan track, white knob
+                checkedThumbColor = Color.White,
                 checkedTrackColor = c.accentCyan,
-                uncheckedThumbColor = c.textMuted,
-                uncheckedTrackColor = c.glassFill,
-                uncheckedBorderColor = c.glassBorder
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFF40566B),
+                uncheckedBorderColor = Color.Transparent
             )
         )
     }
@@ -188,8 +188,8 @@ fun Badge15(text: String, tint: Color) {
         border = BorderStroke(1.dp, tint.copy(alpha = 0.45f))
     ) {
         Text(
-            text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tint,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp), maxLines = 1
+            text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = tint, // HTML .pill
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), maxLines = 1
         )
     }
 }
@@ -201,8 +201,8 @@ fun PrimarySmallButton(text: String, onClick: () -> Unit, modifier: Modifier = M
         onClick = onClick,
         enabled = enabled,
         shape = PaynexTokens.RadiusButton,
-        colors = ButtonDefaults.buttonColors(containerColor = c.accentCyan, contentColor = c.bg),
-        modifier = modifier.height(48.dp)
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = PaynexTokens.OnAccent),
+        modifier = modifier.height(48.dp).background(PaynexTokens.BrandGradientHorizontal, PaynexTokens.RadiusButton) // HTML .a.p
     ) { Text(text, fontWeight = FontWeight.Bold, maxLines = 1) }
 }
 
@@ -227,14 +227,13 @@ fun HubRow(icon: ImageVector, title: String, subtitle: String, badge: String = "
         modifier = Modifier.fillMaxWidth()
             .clip(PaynexTokens.RadiusButton)
             .clickable { onClick() }
-            .padding(vertical = 10.dp, horizontal = 4.dp)
+            .padding(vertical = 10.dp) // HTML .o
     ) {
-        Box(
-            modifier = Modifier.size(44.dp).clip(CircleShape)
-                .background(c.accentCyan.copy(alpha = 0.14f))
-                .border(1.dp, c.accentCyan.copy(alpha = 0.4f), CircleShape),
+        Box( // HTML .r: 36px, radius 12, cyan 14%
+            modifier = Modifier.size(36.dp).clip(PaynexTokens.RadiusChip)
+                .background(c.accentCyan.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
-        ) { Icon(icon, contentDescription = null, tint = c.accentCyan, modifier = Modifier.size(22.dp)) }
+        ) { Icon(icon, contentDescription = null, tint = c.accentCyan, modifier = Modifier.size(20.dp)) }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = c.textPrimary)

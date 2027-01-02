@@ -106,7 +106,7 @@ fun OrdersScreen(state: OwnerUiState, vm: OwnerViewModel, onOpenSection: (MoreSe
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaynexTokens.ScreenPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column {
@@ -281,8 +281,8 @@ private fun OrderDetailView(state: OwnerUiState, order: OrderUi, vm: OwnerViewMo
     val countdown = remember(order.expiresAt, nowTick) { Stage15Core.countdownLabel(order.expiresAt) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(shape = CircleShape, color = c.glassFill, border = BorderStroke(1.dp, c.glassBorder)) {

@@ -177,11 +177,11 @@ fun AuroraBackground(
                 )
             }
 
-            // Cyan orb top-left, lime orb right, blue orb low-left, soft cyan top-right
-            orb(PaynexTokens.CyanBright, -0.08f, 0.20f, 0.42f, 0.42f, driftA, driftB)
-            orb(PaynexTokens.Lime, 1.06f, 0.52f, 0.40f, 0.30f, driftB, driftA)
-            orb(PaynexTokens.AuroraBlue, 0.12f, 0.88f, 0.44f, 0.36f, driftA, driftA)
-            orb(PaynexTokens.Cyan, 0.88f, 0.04f, 0.34f, 0.26f, driftB, driftB)
+            // HTML body: radial #0d6e85 at 5%/20%, #3b6a3a at 100%/55%,
+            // #173f7a at 10%/90%, base #07192e (bgBrush). Gentle drift only.
+            orb(Color(0xFF0D6E85), 0.05f, 0.20f, 0.42f, 0.85f, driftA, driftB)
+            orb(Color(0xFF3B6A3A), 1.00f, 0.55f, 0.40f, 0.75f, driftB, driftA)
+            orb(Color(0xFF173F7A), 0.10f, 0.90f, 0.44f, 0.85f, driftA, driftA)
 
             if (c.isDark) {
                 // Bottom vignette so glass cards and the nav pill keep contrast
@@ -343,7 +343,7 @@ fun PaynexGlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (hero) 20.dp else 12.dp,
+                elevation = 10.dp, // HTML 0 10px 24px
                 shape = shape,
                 ambientColor = PaynexTokens.Cyan.copy(alpha = if (hero) 0.28f else 0.16f),
                 spotColor = PaynexTokens.Cyan.copy(alpha = if (hero) 0.38f else 0.22f)
@@ -394,7 +394,7 @@ fun PaynexGlassSurface(
                 )
         )
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(PaynexTokens.CardPadding), // HTML .g padding:14
             content = content
         )
     }
@@ -440,12 +440,12 @@ fun PaynexGlassHeader(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
+                .heightIn(min = 62.dp) // 42 logo + 10+10 padding
                 .shadow(
                     elevation = 16.dp,
                     shape = PaynexTokens.RadiusHeader,
@@ -455,13 +455,13 @@ fun PaynexGlassHeader(
                 .clip(PaynexTokens.RadiusHeader)
                 .background(c.glassBrush)
                 .border(1.dp, c.specularBrush, PaynexTokens.RadiusHeader)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(10.dp), // HTML header padding:10
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp)) // HTML logo 42 r12
                     .background(
                         Brush.linearGradient(
                             listOf(
@@ -479,8 +479,8 @@ fun PaynexGlassHeader(
             ) {
                 PaynexLogoImage(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -581,7 +581,7 @@ fun StatusPill(status: String, autoConfirmed: Boolean = false) {
                 ),
                 PaynexTokens.RadiusPill
             )
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp), // HTML .pill
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -599,8 +599,8 @@ fun StatusPill(status: String, autoConfirmed: Boolean = false) {
         Text(
             text = label,
             color = tint,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp, // HTML .pill
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -697,9 +697,9 @@ fun PaynexBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 6.dp, bottom = 12.dp)
-            .height(86.dp)
+            .padding(horizontal = 12.dp)
+            .padding(top = 6.dp, bottom = 10.dp) // HTML nav bottom:10
+            .height(76.dp)
     ) {
         val slotWidth = maxWidth / items.size
         val indicatorOffset by animateDpAsState(
@@ -713,7 +713,7 @@ fun PaynexBottomBar(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(68.dp)
+                .height(60.dp) // HTML 48 + 6+6 pad
                 .shadow(
                     elevation = 20.dp,
                     shape = PaynexTokens.RadiusNav,
@@ -729,7 +729,7 @@ fun PaynexBottomBar(
                     .align(Alignment.CenterStart)
                     .offset(x = indicatorOffset)
                     .width(slotWidth - 14.dp)
-                    .height(52.dp)
+                    .height(48.dp) // HTML nav button
                     .clip(PaynexTokens.RadiusPill)
                     .background(
                         Brush.horizontalGradient(
@@ -770,7 +770,7 @@ fun PaynexBottomBar(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(68.dp),
+                .height(60.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { tab ->
@@ -861,7 +861,7 @@ fun PaynexBottomBar(
                                         spotColor = PaynexTokens.Cyan.copy(alpha = 0.55f)
                                     )
                                     .clip(CircleShape)
-                                    .background(PaynexTokens.BrandGradient)
+                                    .background(PaynexTokens.Cyan) // HTML .qr solid cyan + glow shadow
                                     .border(
                                         1.5.dp,
                                         Color.White.copy(alpha = 0.55f),

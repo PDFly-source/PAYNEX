@@ -95,12 +95,13 @@ object OwnerCore {
      * money from FamX account not permitted") while QR scan paid and
      * auto-confirmed. Those are the payer app/bank's own security,
      * wallet-account and self-payment rules — PAYNEX cannot override
-     * them and no variant is guaranteed. The chooser offers the
-     * cleanest universal intent first, then simpler variants some
-     * risk engines accept, then QR/copy fallbacks.
+     * them and no variant is guaranteed. Evidence points at pn as a
+     * risk trigger (Paytm risk policy + FamX decline with pn present;
+     * QR scan paid), so the ladder is:
+     *  - no_name (FIRST, recommended default): pa/am/cu. The app
+     *    resolves the registered name from the VPA itself; a pn that
+     *    differs from the bank-registered name can trip risk engines.
      *  - universal: pa/pn/am/cu, am 2-decimal, pa %40-encoded, pn %20.
-     *  - no_name:   pa/am/cu (app resolves registered name from VPA;
-     *               a pn differing from the bank name can trip risk).
      *  - minimal:   pa/am only.
      */
     data class UpiOpenVariant(val id: String, val label: String, val hint: String, val intent: String)
@@ -118,26 +119,32 @@ object OwnerCore {
         return sb.toString()
     }
 
-    fun buildUpiOpenVariants(upiId: String, payeeName: String, amountMinor: Long): List<UpiOpenVariant> =
-        listOf(
-            UpiOpenVariant("universal", "Recommended", "Standard request with payee name",
-                buildUpiOpenVariant(upiId, payeeName, amountMinor, "universal")),
-            UpiOpenVariant("no_name", "Without payee name", "App shows the name registered to the UPI ID",
-                buildUpiOpenVariant(upiId, payeeName, amountMinor, "no_name")),
-            UpiOpenVariant("minimal", "Simplest request", "Only UPI ID and exact amount",
-                buildUpiOpenVariant(upiId, payeeName, amountMinor, "minimal"))
-        )
+    /** Variant ids best-first; the first entry is the default. */
+    val UPI_OPEN_VARIANT_IDS = listOf("no_name", "universal", "minimal")
 
-    /** Universal Open-UPI-App intent: pa/pn/am/cu only, no tr/tn. */
+    fun buildUpiOpenVariants(upiId: String, payeeName: String, amountMinor: Long): List<UpiOpenVariant> =
+        UPI_OPEN_VARIANT_IDS.map { id ->
+            val (label, hint) = upiVariantLabelHint(id)
+            UpiOpenVariant(id, label, hint, buildUpiOpenVariant(upiId, payeeName, amountMinor, id))
+        }
+
+    fun upiVariantLabelHint(id: String): Pair<String, String> = when (id) {
+        "no_name" -> "Without payee name" to
+            "Recommended — your app shows the name registered to the UPI ID"
+        "universal" -> "With payee name" to "Standard request including the payee name"
+        else -> "Simplest request" to "Only UPI ID and exact amount"
+    }
+
+    /** Default Open-UPI-App intent: no_name pa/am/cu only, no tr/tn. */
     fun buildSimpleUpiIntent(upiId: String, payeeName: String, amountMinor: Long): String =
-        buildUpiOpenVariant(upiId, payeeName, amountMinor, "universal")
+        buildUpiOpenVariant(upiId, payeeName, amountMinor, UPI_OPEN_VARIANT_IDS.first())
 
     /**
      * Strip a full QR intent down to an Open-UPI-App variant, rebuilding
      * it in canonical order/encoding (pa %40, pn %20, am 2-decimal).
      * Unusable input is returned unchanged.
      */
-    fun simplifyUpiIntent(intent: String, variant: String = "universal"): String {
+    fun simplifyUpiIntent(intent: String, variant: String = "no_name"): String {
         val query = intent.substringAfter('?', "")
         if (!intent.startsWith("upi://pay?") || query.isBlank()) return intent
         val params = query.split('&').mapNotNull { part ->
@@ -154,12 +161,8 @@ object OwnerCore {
     }
 
     fun upiOpenVariantsFromIntent(intent: String): List<UpiOpenVariant> =
-        listOf("universal", "no_name", "minimal").map { id ->
-            val (label, hint) = when (id) {
-                "universal" -> "Recommended" to "Standard request with payee name"
-                "no_name" -> "Without payee name" to "App shows the name registered to the UPI ID"
-                else -> "Simplest request" to "Only UPI ID and exact amount"
-            }
+        UPI_OPEN_VARIANT_IDS.map { id ->
+            val (label, hint) = upiVariantLabelHint(id)
             UpiOpenVariant(id, label, hint, simplifyUpiIntent(intent, id))
         }
 

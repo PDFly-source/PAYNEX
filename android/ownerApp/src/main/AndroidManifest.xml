@@ -4,13 +4,62 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Android 11+ package visibility: list installed UPI apps for
-         the in-app Open UPI App chooser (upi://pay handlers only). -->
+    <!-- Android 11+ package visibility for the in-app Open UPI App
+         chooser. Device evidence (2027-01-02): the in-app chooser
+         listed no apps while the system chooser showed FamApp, Paytm,
+         slice, GPay and JioFinance. The system chooser is not subject
+         to package-visibility filtering; queryIntentActivities is.
+         Belt and braces, because a single <queries> intent shape can
+         miss handlers whose intent-filter declares categories/host
+         the query does not:
+           1. VIEW + DEFAULT + BROWSABLE + upi://pay (host form),
+           2. VIEW + DEFAULT + BROWSABLE + upi scheme only,
+           3. explicit <package> entries for known UPI apps, so the
+              known-package existence fallback in UpiApps.kt can see
+              them even if every intent query misses. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="upi" android:host="pay" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="upi" />
         </intent>
+        <!-- Google Pay -->
+        <package android:name="com.google.android.apps.nbu.paisa.user" />
+        <!-- PhonePe -->
+        <package android:name="com.phonepe.app" />
+        <!-- Paytm -->
+        <package android:name="net.one97.paytm" />
+        <!-- BHIM -->
+        <package android:name="in.org.npci.upiapp" />
+        <!-- FamApp / FamX -->
+        <package android:name="com.fampay.in" />
+        <!-- slice -->
+        <package android:name="indwin.c3.shareapp" />
+        <!-- JioFinance -->
+        <package android:name="in.jfs.jiofinance" />
+        <!-- Amazon Pay (Amazon India) -->
+        <package android:name="in.amazon.mShop.android.shopping" />
+        <!-- MobiKwik -->
+        <package android:name="com.mobikwik_new" />
+        <!-- Freecharge -->
+        <package android:name="com.freecharge.android" />
+        <!-- WhatsApp -->
+        <package android:name="com.whatsapp" />
+        <!-- CRED -->
+        <package android:name="com.dreamplug.androidapp" />
+        <!-- Groww -->
+        <package android:name="com.nextbillion.groww" />
+        <!-- Airtel Thanks -->
+        <package android:name="com.myairtelapp" />
+        <!-- YONO SBI -->
+        <package android:name="com.sbi.lotusintouch" />
     </queries>
 
     <application

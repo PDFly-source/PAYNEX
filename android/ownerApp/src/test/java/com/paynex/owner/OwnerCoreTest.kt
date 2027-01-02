@@ -55,12 +55,14 @@ class OwnerCoreTest {
     }
 
     @Test
-    fun `open upi app intent is simple pa pn am cu only, qr keeps tr tn`() {
+    fun `open upi app intent defaults to no-name pa am cu only, qr keeps tr tn`() {
+        // Default is no_name: pn is a risk trigger (Paytm/FamX evidence).
         val simple = OwnerCore.buildSimpleUpiIntent("kr69@ptyes", "prasanta kr das", 100L)
         assertEquals(
-            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            "upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR",
             simple
         )
+        assertFalse(simple.contains("pn="))
         assertFalse(simple.contains("tr="))
         assertFalse(simple.contains("tn="))
         val full = OwnerCore.buildUpiIntent(
@@ -69,17 +71,24 @@ class OwnerCoreTest {
         assertTrue(full.contains("tr=PNX263C09F6CD664285A1"))
         assertTrue(full.contains("tn="))
         assertEquals(simple, OwnerCore.simplifyUpiIntent(full))
+        assertEquals(
+            "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
+            OwnerCore.simplifyUpiIntent(full, "universal")
+        )
     }
 
     @Test
     fun `open upi variants ladder never carries tr tn`() {
         val variants = OwnerCore.buildUpiOpenVariants("kr69@ptyes", "prasanta kr das", 100L)
-        assertEquals(listOf("universal", "no_name", "minimal"), variants.map { it.id })
+        assertEquals(listOf("no_name", "universal", "minimal"), variants.map { it.id })
+        assertEquals("Without payee name", variants[0].label)
+        assertTrue(variants[0].hint.contains("Recommended"))
+        assertEquals("With payee name", variants[1].label)
+        assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR", variants[0].intent)
         assertEquals(
             "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR",
-            variants[0].intent
+            variants[1].intent
         )
-        assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR", variants[1].intent)
         assertEquals("upi://pay?pa=kr69%40ptyes&am=1.00", variants[2].intent)
         variants.forEach {
             assertFalse(it.intent.contains("tr="))
@@ -90,9 +99,11 @@ class OwnerCoreTest {
             "kr69@ptyes", "prasanta kr das", 500L, "PNX209E759056E04B27A7"
         )
         val derived = OwnerCore.upiOpenVariantsFromIntent(full)
+        assertEquals(listOf("no_name", "universal", "minimal"), derived.map { it.id })
+        assertEquals("upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR", derived[0].intent)
         assertEquals(
             "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR",
-            derived[0].intent
+            derived[1].intent
         )
         assertEquals("upi://pay?pa=kr69%40ptyes&am=5.00", derived[2].intent)
     }

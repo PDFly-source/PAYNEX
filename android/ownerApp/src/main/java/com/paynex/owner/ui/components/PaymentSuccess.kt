@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,19 +54,23 @@ import com.paynex.owner.SuccessChime
 import com.paynex.owner.ui.theme.LocalPaynexColors
 import com.paynex.owner.ui.theme.PaynexTokens
 import kotlin.math.cos
+import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 /**
  * Premium payment-success celebration: Glassmorphism card over a
- * dimmed blur-style scrim, Liquid Glass check medallion with an
- * animated check draw, expanding glow rings, subtle confetti/sparkle,
- * exact amount + honest confirmation label, success chime + haptic.
- * Voice announcement stays with the existing VoiceTts path.
+ * dimmed scrim, Liquid Glass check medallion with a glowing animated
+ * check draw, five staggered gradient glow rings, confetti burst +
+ * sparkles, amount count-up to the exact confirmed amount, shine
+ * sweep, honest confirmation label, success chime + haptic pattern.
+ * Colours come only from [LocalPaynexColors] (navy/cyan/lime/amber
+ * token set) — no hardcoded off-token colour. Voice announcement stays with
+ * the existing VoiceTts path.
  *
  * Shown ONLY on a real pending/observed -> confirmed flip reported by
  * the server; [autoConfirmed] decides the exact label. Auto-dismisses
- * after ~6s or on Done. Never shown for a merely-observed payment.
+ * after ~6.5s or on Done. Never shown for a merely-observed payment.
  */
 @Composable
 fun PaymentSuccessOverlay(
@@ -74,28 +80,49 @@ fun PaymentSuccessOverlay(
     onDismiss: () -> Unit
 ) {
     val c = LocalPaynexColors.current
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
     val enter = remember { Animatable(0f) }
     val checkProgress = remember { Animatable(0f) }
+    val countProgress = remember { Animatable(0f) }
     val confettiProgress = remember { Animatable(0f) }
+    val shineProgress = remember { Animatable(0f) }
+
     LaunchedEffect(Unit) {
-        SuccessChime.play()
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        enter.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 320f))
-    }
-    LaunchedEffect(Unit) {
-        delay(220)
-        checkProgress.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+        SuccessChime.play(context)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        enter.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 300f))
     }
     LaunchedEffect(Unit) {
-        confettiProgress.animateTo(1f, tween(2_600, easing = LinearEasing))
+        delay(200)
+        checkProgress.animateTo(1f, tween(640, easing = FastOutSlowInEasing))
+        // Haptic pattern: firm tick as the check lands, soft echo after.
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        delay(150)
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        delay(170)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
     LaunchedEffect(Unit) {
-        delay(6_000)
+        delay(260)
+        countProgress.animateTo(1f, tween(1_150, easing = FastOutSlowInEasing))
+    }
+    LaunchedEffect(Unit) {
+        confettiProgress.animateTo(1f, tween(3_000, easing = LinearEasing))
+    }
+    LaunchedEffect(Unit) {
+        delay(520)
+        shineProgress.animateTo(1f, tween(950, easing = FastOutSlowInEasing))
+    }
+    LaunchedEffect(Unit) {
+        delay(6_500)
         onDismiss()
     }
+
+    // Count-up lands on the exact minor amount; formatMinor renders it.
+    val displayMinor = if (countProgress.value >= 1f) amountMinor
+    else (amountMinor * countProgress.value).roundToLong()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -117,14 +144,15 @@ fun PaymentSuccessOverlay(
                     .fillMaxWidth()
                     .graphicsLayer {
                         alpha = enter.value.coerceIn(0f, 1f)
-                        val scale = 0.88f + 0.12f * enter.value
+                        val scale = 0.86f + 0.14f * enter.value
                         scaleX = scale
                         scaleY = scale
-                        translationY = (1f - enter.value) * 36.dp.toPx()
+                        translationY = (1f - enter.value) * 40.dp.toPx()
+                        rotationZ = (1f - enter.value) * -2f
                     }
             ) {
                 Box {
-                    // Aurora glass wash inside the card (brand cyan/violet/lime).
+                    // Glass wash inside the card (token cyan/lime only).
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -132,7 +160,7 @@ fun PaymentSuccessOverlay(
                                 Brush.radialGradient(
                                     listOf(
                                         c.confirmed.copy(alpha = 0.20f),
-                                        c.accentCyan.copy(alpha = 0.10f),
+                                        c.accentCyan.copy(alpha = 0.12f),
                                         Color.Transparent
                                     )
                                 )
@@ -143,7 +171,10 @@ fun PaymentSuccessOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(horizontal = 26.dp, vertical = 30.dp)
                     ) {
-                        SuccessMedallion(checkProgress = checkProgress.value)
+                        SuccessMedallion(
+                            checkProgress = checkProgress.value,
+                            enterProgress = enter.value
+                        )
                         Spacer(Modifier.height(18.dp))
                         Text(
                             "Payment successful",
@@ -154,9 +185,12 @@ fun PaymentSuccessOverlay(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            OwnerCore.formatMinor(amountMinor),
-                            fontSize = 40.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            OwnerCore.formatMinor(displayMinor),
+                            style = TextStyle(
+                                fontSize = 40.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum" // tabular: no width jitter while counting
+                            ),
                             color = c.confirmed,
                             textAlign = TextAlign.Center
                         )
@@ -185,6 +219,25 @@ fun PaymentSuccessOverlay(
                         Spacer(Modifier.height(22.dp))
                         PaynexPrimaryButton(text = "Done", onClick = onDismiss)
                     }
+                    // Subtle diagonal shine sweep across the glass, once.
+                    if (shineProgress.value in 0.01f..0.99f) {
+                        val sweepX = -360f + shineProgress.value * 1500f
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = 0.16f),
+                                            Color.Transparent
+                                        ),
+                                        start = Offset(sweepX, 0f),
+                                        end = Offset(sweepX + 280f, 720f)
+                                    )
+                                )
+                        )
+                    }
                 }
             }
         }
@@ -192,67 +245,79 @@ fun PaymentSuccessOverlay(
 }
 
 @Composable
-private fun SuccessMedallion(checkProgress: Float) {
+private fun SuccessMedallion(checkProgress: Float, enterProgress: Float) {
     val c = LocalPaynexColors.current
     val ringTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "successRings")
     val ringPhase by ringTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_900, easing = LinearEasing),
+            animation = tween(durationMillis = 2_200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "successRingPhase"
     )
-    Box(modifier = Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(156.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseRadius = size.minDimension / 2f
-            // Three staggered expanding glow rings.
-            for (i in 0..2) {
-                val phase = (ringPhase + i / 3f) % 1f
-                val radius = baseRadius * (0.52f + 0.48f * phase)
-                val color = when (i) {
-                    0 -> c.confirmed
-                    1 -> c.accentCyan
-                    else -> PaynexTokens.AuroraBlue
-                }
+            // Five staggered expanding rings, each a cyan→lime→amber
+            // sweep gradient that fades as it grows.
+            val ringBases = listOf(c.confirmed, c.accentCyan, c.pending, c.accentLime, c.observed)
+            for (i in 0 until 5) {
+                val phase = (ringPhase + i / 5f) % 1f
+                val radius = baseRadius * (0.50f + 0.50f * phase)
+                val fade = (1f - phase) * (1f - phase)
+                val base = ringBases[i]
                 drawCircle(
-                    color = color.copy(alpha = 0.55f * (1f - phase)),
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            base.copy(alpha = 0.70f * fade),
+                            c.accentCyan.copy(alpha = 0.55f * fade),
+                            c.confirmed.copy(alpha = 0.65f * fade),
+                            base.copy(alpha = 0.70f * fade)
+                        ),
+                        center = center
+                    ),
                     radius = radius,
                     center = center,
-                    style = Stroke(width = 2.5.dp.toPx())
+                    style = Stroke(width = (3.6f - 1.8f * phase).dp.toPx())
                 )
             }
             // Soft glow disc behind the medallion.
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(c.confirmed.copy(alpha = 0.38f), Color.Transparent),
+                    listOf(c.confirmed.copy(alpha = 0.42f), Color.Transparent),
                     center = center,
-                    radius = baseRadius * 0.72f
+                    radius = baseRadius * 0.74f
                 ),
-                radius = baseRadius * 0.72f,
+                radius = baseRadius * 0.74f,
                 center = center
             )
         }
-        // Liquid Glass medallion.
+        // Liquid Glass medallion, popping in with the card spring.
         Box(
             modifier = Modifier
-                .size(96.dp)
+                .size(100.dp)
+                .graphicsLayer {
+                    val pop = 0.82f + 0.18f * enterProgress.coerceIn(0f, 1.06f)
+                    scaleX = pop
+                    scaleY = pop
+                }
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.34f),
-                            c.confirmed.copy(alpha = 0.18f),
-                            c.accentCyan.copy(alpha = 0.14f)
+                            Color.White.copy(alpha = 0.36f),
+                            c.confirmed.copy(alpha = 0.20f),
+                            c.accentCyan.copy(alpha = 0.16f)
                         )
                     )
                 )
-                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                .border(1.dp, Color.White.copy(alpha = 0.48f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(58.dp)) {
+            Canvas(modifier = Modifier.size(60.dp)) {
                 val w = size.width
                 val h = size.height
                 // Faint full circle, then the check drawn by progress.
@@ -277,14 +342,26 @@ private fun SuccessMedallion(checkProgress: Float) {
                     }
                 }
                 if (checkProgress > 0f) {
+                    // Layered glow: wide halo, mid glow, core, white-hot centre.
+                    drawPath(
+                        path = path,
+                        color = c.confirmed.copy(alpha = 0.20f),
+                        style = Stroke(width = 15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = path,
+                        color = c.confirmed.copy(alpha = 0.38f),
+                        style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
                     drawPath(
                         path = path,
                         color = c.confirmed,
-                        style = Stroke(
-                            width = 6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
+                        style = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = path,
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
             }
@@ -292,43 +369,83 @@ private fun SuccessMedallion(checkProgress: Float) {
     }
 }
 
-/** Deterministic subtle confetti/sparkle burst (no randomness per frame). */
+/**
+ * Deterministic confetti burst + twinkling sparkles (no randomness
+ * per frame). Pieces burst radially from behind the medallion, then
+ * gravity pulls them down while they spin; sparkles pulse in place.
+ */
 @Composable
 private fun ConfettiLayer(progress: Float) {
-    val colors = listOf(
-        PaynexTokens.Lime, PaynexTokens.Cyan, PaynexTokens.AuroraBlue,
-        PaynexTokens.PendingAmber, PaynexTokens.CyanSoft
-    )
+    val c = LocalPaynexColors.current
+    val colors = listOf(c.accentLime, c.accentCyan, c.pending, c.confirmed, c.observed)
     Canvas(modifier = Modifier.fillMaxSize()) {
-        if (progress <= 0f) return@Canvas
-        val count = 44
+        if (progress <= 0f || progress >= 1f) return@Canvas
+        val origin = Offset(size.width * 0.5f, size.height * 0.30f)
+        val burstEase = 1f - (1f - progress) * (1f - progress) * (1f - progress)
+        val fade = if (progress < 0.62f) 1f else ((1f - progress) / 0.38f).coerceIn(0f, 1f)
+
+        val count = 76
         for (i in 0 until count) {
-            // Golden-angle spread from top-centre, gravity fall + sway.
-            val seed = i * 137.508f
-            val startX = size.width * (0.08f + 0.84f * ((seed % 100f) / 100f))
-            val drift = ((i % 7) - 3) * 14.dp.toPx()
-            val fall = size.height * 1.05f * progress
-            val sway = sin((progress * 6f + i).toDouble()).toFloat() * 10.dp.toPx()
-            val x = startX + drift * progress + sway
-            val y = -16.dp.toPx() + fall * (0.75f + (i % 5) * 0.08f)
-            val alpha = (1f - progress).coerceIn(0f, 1f) * 0.9f
-            val color = colors[i % colors.size].copy(alpha = alpha)
-            if (i % 3 == 0) {
-                drawCircle(color = color, radius = 3.2.dp.toPx(), center = Offset(x, y))
-            } else {
-                val angle = (progress * 540f + seed) * (Math.PI / 180.0)
-                val len = 7.dp.toPx()
-                drawLine(
-                    color = color,
-                    start = Offset(x, y),
-                    end = Offset(
-                        x + (cos(angle) * len).toFloat(),
-                        y + (sin(angle) * len).toFloat()
-                    ),
-                    strokeWidth = 3.4.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+            val angle = i * 137.508 * (Math.PI / 180.0) // golden-angle spread
+            val distance = size.width * (0.16f + (i % 9) * 0.052f)
+            val sway = sin((progress * 7f + i * 1.7f).toDouble()).toFloat() * 9.dp.toPx()
+            val x = origin.x + (cos(angle) * distance * burstEase).toFloat() + sway * progress
+            val y = origin.y + (sin(angle) * distance * 0.66f * burstEase).toFloat() +
+                size.height * 0.52f * progress * progress
+            val color = colors[i % colors.size].copy(alpha = 0.92f * fade)
+            val spin = (progress * 620f + i * 47f) * (Math.PI / 180.0)
+            when (i % 4) {
+                0 -> drawCircle(color = color, radius = 3.4.dp.toPx(), center = Offset(x, y))
+                1 -> { // ribbon
+                    val len = 8.dp.toPx()
+                    drawLine(
+                        color = color,
+                        start = Offset(x, y),
+                        end = Offset(
+                            x + (cos(spin) * len).toFloat(),
+                            y + (sin(spin) * len).toFloat()
+                        ),
+                        strokeWidth = 3.6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                2 -> { // diamond
+                    val r = 5.dp.toPx()
+                    val path = Path().apply {
+                        moveTo(x + (cos(spin) * r).toFloat(), y + (sin(spin) * r).toFloat())
+                        lineTo(x + (cos(spin + 1.5708) * r * 0.55f).toFloat(), y + (sin(spin + 1.5708) * r * 0.55f).toFloat())
+                        lineTo(x + (cos(spin + 3.1416) * r).toFloat(), y + (sin(spin + 3.1416) * r).toFloat())
+                        lineTo(x + (cos(spin + 4.7124) * r * 0.55f).toFloat(), y + (sin(spin + 4.7124) * r * 0.55f).toFloat())
+                        close()
+                    }
+                    drawPath(path = path, color = color)
+                }
+                else -> { // triangle
+                    val r = 5.2.dp.toPx()
+                    val path = Path().apply {
+                        moveTo(x + (cos(spin) * r).toFloat(), y + (sin(spin) * r).toFloat())
+                        lineTo(x + (cos(spin + 2.0944) * r).toFloat(), y + (sin(spin + 2.0944) * r).toFloat())
+                        lineTo(x + (cos(spin + 4.1888) * r).toFloat(), y + (sin(spin + 4.1888) * r).toFloat())
+                        close()
+                    }
+                    drawPath(path = path, color = color)
+                }
             }
+        }
+
+        // Sparkles: four-point stars twinkling across the card.
+        val sparkleColors = listOf(Color.White, c.accentCyan, c.accentLime, c.pending)
+        for (i in 0 until 20) {
+            val sx = size.width * (0.07f + 0.86f * ((i * 73 % 100) / 100f))
+            val sy = size.height * (0.06f + 0.82f * ((i * 41 % 100) / 100f))
+            val twinkle = 0.5f + 0.5f * sin((progress * 22f + i * 2.3f).toDouble()).toFloat()
+            val alpha = twinkle * fade
+            if (alpha <= 0.03f) continue
+            val arm = (4f + 5f * twinkle).dp.toPx()
+            val color = sparkleColors[i % sparkleColors.size].copy(alpha = alpha)
+            drawLine(color, Offset(sx - arm, sy), Offset(sx + arm, sy), 2.dp.toPx(), StrokeCap.Round)
+            drawLine(color, Offset(sx, sy - arm), Offset(sx, sy + arm), 2.dp.toPx(), StrokeCap.Round)
+            drawCircle(color = color, radius = 1.8.dp.toPx(), center = Offset(sx, sy))
         }
     }
 }

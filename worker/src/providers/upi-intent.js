@@ -12,17 +12,20 @@
  *    the same order paid fine by QR scan. Those declines are the payer
  *    app/bank's own security, wallet-account and self-payment rules —
  *    PAYNEX cannot override them and no intent format is guaranteed.
- *    What PAYNEX can do is offer the cleanest universal intent first,
- *    then progressively simpler variants some risk engines accept, plus
- *    an instant QR / copy-UPI-ID fallback when the payer returns unpaid.
+ *    Evidence points at pn as a risk trigger (Paytm risk policy and
+ *    the FamX decline both happened with pn present; QR scan paid),
+ *    so what PAYNEX can do is offer the no-pn intent first, then the
+ *    other variants, plus an instant QR / copy-UPI-ID fallback when
+ *    the payer returns unpaid.
  *
  * Variant ladder (best first):
- *  1. universal — pa/pn/am/cu, am always 2-decimal ("1.00"), pa
+ *  1. no_name   — pa/am/cu (FIRST, recommended default). Drops pn so
+ *     the payer app resolves the registered name from the VPA itself;
+ *     a pn that differs from the bank-registered name is a known
+ *     risk-engine trigger.
+ *  2. universal — pa/pn/am/cu, am always 2-decimal ("1.00"), pa
  *     percent-encoded (%40), pn percent-encoded with %20 (never "+",
  *     which some UPI parsers show literally in the payee name).
- *  2. no_name   — pa/am/cu. Drops pn so the payer app resolves the
- *     registered name from the VPA itself; a pn that differs from the
- *     bank-registered name is a known risk-engine trigger.
  *  3. minimal   — pa/am only, the smallest intent every UPI app parses.
  * Matching never depends on tr/tn: auto-confirm is exact amount +
  * trusted credit notification, which is how it already works.
@@ -59,10 +62,16 @@ export function buildUpiIntent({ upiId, payeeName, amountMinor, currency = "INR"
   return encodeParams(params);
 }
 
-export const UPI_OPEN_VARIANT_IDS = ["universal", "no_name", "minimal"];
+export const UPI_OPEN_VARIANT_IDS = ["no_name", "universal", "minimal"];
+
+const UPI_VARIANT_META = {
+  no_name: ["Without payee name", "Recommended — your app shows the name registered to the UPI ID"],
+  universal: ["With payee name", "Standard payment request including the payee name"],
+  minimal: ["Simplest request", "Only UPI ID and exact amount"]
+};
 
 /** One Open-UPI-App variant intent. Never carries tr/tn. */
-export function buildUpiOpenVariant({ upiId, payeeName, amountMinor, currency = "INR", variant = "universal" }) {
+export function buildUpiOpenVariant({ upiId, payeeName, amountMinor, currency = "INR", variant = "no_name" }) {
   const { pa, pn, cu, am } = validateCommon({ upiId, payeeName, amountMinor, currency });
   const params = new URLSearchParams();
   params.set("pa", pa);
@@ -80,11 +89,7 @@ export function buildUpiOpenVariant({ upiId, payeeName, amountMinor, currency = 
  * Returns [{ id, label, hint, intent }] best-first.
  */
 export function buildUpiOpenVariants({ upiId, payeeName, amountMinor, currency = "INR" }) {
-  const meta = {
-    universal: ["Recommended", "Standard payment request with payee name"],
-    no_name: ["Without payee name", "Your app shows the name registered to the UPI ID"],
-    minimal: ["Simplest request", "Only UPI ID and exact amount"]
-  };
+  const meta = UPI_VARIANT_META;
   return UPI_OPEN_VARIANT_IDS.map((id) => ({
     id,
     label: meta[id][0],
@@ -93,18 +98,18 @@ export function buildUpiOpenVariants({ upiId, payeeName, amountMinor, currency =
   }));
 }
 
-/** Open-UPI-App intent (universal variant): pa/pn/am/cu only — no tr, no tn. */
+/** Default Open-UPI-App intent (no_name variant): pa/am/cu only — no tr, no tn. */
 export function buildSimpleUpiIntent({ upiId, payeeName, amountMinor, currency = "INR" }) {
-  return buildUpiOpenVariant({ upiId, payeeName, amountMinor, currency, variant: "universal" });
+  return buildUpiOpenVariant({ upiId, payeeName, amountMinor, currency, variant: UPI_OPEN_VARIANT_IDS[0] });
 }
 
 /**
  * Strip a full intent down to an Open-UPI-App variant.
- * variant: "universal" (pa/pn/am/cu, default) | "no_name" (pa/am/cu) |
+ * variant: "no_name" (pa/am/cu, default) | "universal" (pa/pn/am/cu) |
  * "minimal" (pa/am). Returns null when the input is not a usable
  * upi://pay intent. Amount is re-normalised to 2 decimals.
  */
-export function simplifyUpiIntent(intent, variant = "universal") {
+export function simplifyUpiIntent(intent, variant = "no_name") {
   try {
     if (!UPI_OPEN_VARIANT_IDS.includes(variant)) return null;
     const url = new URL(String(intent || ""));
@@ -129,11 +134,7 @@ export function simplifyUpiIntent(intent, variant = "universal") {
 
 /** All Open-UPI-App variants derived from a full QR intent (or null). */
 export function upiOpenVariantsFromIntent(intent) {
-  const meta = {
-    universal: ["Recommended", "Standard payment request with payee name"],
-    no_name: ["Without payee name", "Your app shows the name registered to the UPI ID"],
-    minimal: ["Simplest request", "Only UPI ID and exact amount"]
-  };
+  const meta = UPI_VARIANT_META;
   const variants = UPI_OPEN_VARIANT_IDS.map((id) => ({
     id,
     label: meta[id][0],

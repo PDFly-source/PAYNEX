@@ -29,18 +29,18 @@ test("rejects malformed VPA, zero/fractional amounts, non-INR and invalid refere
   assert.throws(() => buildUpiIntent({ ...base, transactionId: "bad id" }), /transaction reference/);
 });
 
-test("open-UPI-app intent is pa/pn/am/cu only, QR intent keeps tr/tn", () => {
+test("open-UPI-app intent defaults to no-name pa/am/cu only, QR intent keeps tr/tn", () => {
   const simple = buildSimpleUpiIntent({
     upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100
   });
   const url = new URL(simple);
   assert.equal(url.searchParams.get("pa"), "kr69@ptyes");
-  assert.equal(url.searchParams.get("pn"), "prasanta kr das");
+  assert.equal(url.searchParams.get("pn"), null); // pn is a risk trigger; default drops it
   assert.equal(url.searchParams.get("am"), "1.00");
   assert.equal(url.searchParams.get("cu"), "INR");
   assert.equal(url.searchParams.get("tr"), null);
   assert.equal(url.searchParams.get("tn"), null);
-  assert.deepEqual([...url.searchParams.keys()], ["pa", "pn", "am", "cu"]);
+  assert.deepEqual([...url.searchParams.keys()], ["pa", "am", "cu"]);
 
   const full = buildUpiIntent({
     upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100,
@@ -49,6 +49,8 @@ test("open-UPI-app intent is pa/pn/am/cu only, QR intent keeps tr/tn", () => {
   assert.match(full, /tr=PNX263C09F6CD664285A1/);
   assert.match(full, /tn=/);
   assert.equal(simplifyUpiIntent(full), simple);
+  assert.equal(simplifyUpiIntent(full, "universal"),
+    "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
   assert.equal(simplifyUpiIntent("https://example.test/pay"), null);
   assert.equal(simplifyUpiIntent("upi://pay?pa=kr69@ptyes"), null);
 });
@@ -57,14 +59,17 @@ import {
   buildUpiOpenVariant, buildUpiOpenVariants, upiOpenVariantsFromIntent
 } from "../src/providers/upi-intent.js";
 
-test("open variants ladder: universal/no_name/minimal, never tr/tn, %20 names", () => {
+test("open variants ladder: no_name first/recommended, universal, minimal; never tr/tn", () => {
   const variants = buildUpiOpenVariants({
     upiId: "kr69@ptyes", payeeName: "prasanta kr das", amountMinor: 100
   });
-  assert.deepEqual(variants.map((v) => v.id), ["universal", "no_name", "minimal"]);
-  assert.equal(variants[0].intent,
+  assert.deepEqual(variants.map((v) => v.id), ["no_name", "universal", "minimal"]);
+  assert.equal(variants[0].label, "Without payee name");
+  assert.match(variants[0].hint, /Recommended/);
+  assert.equal(variants[1].label, "With payee name");
+  assert.equal(variants[0].intent, "upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR");
+  assert.equal(variants[1].intent,
     "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=1.00&cu=INR");
-  assert.equal(variants[1].intent, "upi://pay?pa=kr69%40ptyes&am=1.00&cu=INR");
   assert.equal(variants[2].intent, "upi://pay?pa=kr69%40ptyes&am=1.00");
   for (const v of variants) {
     assert.doesNotMatch(v.intent, /[?&](tr|tn)=/);
@@ -88,7 +93,9 @@ test("variants derived from a full QR intent strip tr/tn and normalise encoding"
     transactionId: "PNX209E759056E04B27A7"
   });
   const variants = upiOpenVariantsFromIntent(full);
-  assert.equal(variants[0].intent,
+  assert.deepEqual(variants.map((v) => v.id), ["no_name", "universal", "minimal"]);
+  assert.equal(variants[0].intent, "upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR");
+  assert.equal(variants[1].intent,
     "upi://pay?pa=kr69%40ptyes&pn=prasanta%20kr%20das&am=5.00&cu=INR");
   assert.equal(simplifyUpiIntent(full, "no_name"),
     "upi://pay?pa=kr69%40ptyes&am=5.00&cu=INR");

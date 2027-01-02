@@ -274,7 +274,7 @@ fun CustomizeSection(state: OwnerUiState, vm: OwnerViewModel) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(
-                0xFF00CFFFL to "Cyan", 0xFFA6E22EL to "Lime", 0xFF1597E5L to "Blue",
+                0xFF00D0FFL to "Cyan", 0xFFA6E22EL to "Lime", 0xFF1597E5L to "Blue",
                 0xFF19D3FFL to "Sky", 0xFFFF8A00L to "Orange", 0xFFB9F477L to "Mint"
             ).forEach { (argb, label) ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -374,7 +374,7 @@ fun CustomizeSection(state: OwnerUiState, vm: OwnerViewModel) {
         Text("Brand colour", style = MaterialTheme.typography.bodyLarge, color = c.textPrimary, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(0xFF00CFFFL, 0xFFA6E22EL, 0xFF1597E5L, 0xFFFF8A00L).forEach { argb ->
+            listOf(0xFF00D0FFL, 0xFFA6E22EL, 0xFF1597E5L, 0xFFFF8A00L).forEach { argb ->
                 Box(
                     modifier = Modifier.size(38.dp).clip(CircleShape)
                         .background(Color(argb.toInt()))

@@ -106,8 +106,8 @@ fun GatewayScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)
     ) {
         // Back + title + refresh
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -680,14 +680,9 @@ private fun KeyRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background((if (isSecret) c.pending else c.accentCyan).copy(alpha = 0.12f))
-                    .border(
-                        1.dp,
-                        (if (isSecret) c.pending else c.accentCyan).copy(alpha = 0.4f),
-                        CircleShape
-                    ),
+                    .size(36.dp) // HTML .r
+                    .clip(PaynexTokens.RadiusChip)
+                    .background((if (isSecret) c.pending else c.accentCyan).copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

@@ -21,39 +21,39 @@ import androidx.compose.ui.unit.sp
 import com.paynex.owner.R
 
 /**
- * PAYNEX ONE design tokens — Glassmorphism + Liquid Glass (plan §2.2).
+ * PAYNEX ONE design tokens — paynex-home-v2 HTML, same-to-same: Glassmorphism + Liquid Glass.
  * Palette is locked: navy / cyan / blue / lime only (no violet, no gold).
  * Amber/coral exist purely as semantic status colours.
  * All pre-existing token names and values are preserved; new tokens are additive.
  */
 object PaynexTokens {
     // Dark-first locked palette
-    val BgDark = Color(0xFF04101E)
-    val BgGradientEndDark = Color(0xFF0A2A44)
-    val SurfaceDark = Color(0xFF071A2E)
-    val GlassWhiteDark = Color(0x1CFFFFFF) // 11% white (plan glass tier fill)
-    val GlassBorderCyan = Color(0x2E00CFFF) // 18% cyan
+    val BgDark = Color(0xFF07192E) // HTML body base
+    val BgGradientEndDark = Color(0xFF07192E)
+    val SurfaceDark = Color(0xFF0A2238)
+    val GlassWhiteDark = Color(0x26FFFFFF) // HTML glass ~15% white
+    val GlassBorderCyan = Color(0x2EFFFFFF) // HTML border rgba(255,255,255,.18)
 
-    val Cyan = Color(0xFF00CFFF)
-    val Blue = Color(0xFF1597E5)
+    val Cyan = Color(0xFF00D0FF) // HTML --cyan
+    val Blue = Color(0xFF173F7A) // HTML aurora blue
     val Lime = Color(0xFFA6E22E)
     val LimeSoft = Color(0xFFB9F477)
 
     // Liquid-glass accent stops (auth HTML §2.1 + aurora orbs §2.2)
-    val CyanBright = Color(0xFF19D3FF)
-    val CyanSoft = Color(0xFF7FE8FF)
+    val CyanBright = Color(0xFF5FE6FF) // HTML primary top
+    val CyanSoft = Color(0xFF5FE6FF)
     val LimeBright = Color(0xFFB6F27A)
-    val AuroraBlue = Color(0xFF2A6DF0)
+    val AuroraBlue = Color(0xFF173F7A)
     val OnAccent = Color(0xFF032038)
-    val NavyGlassDeep = Color(0xFF081E34) // rgba(8,30,52,*) glass depth stop
+    val NavyGlassDeep = Color(0xFF032038) // HTML on-accent / deep navy
 
     val TextPrimaryDark = Color(0xFFFFFFFF)
-    val TextSecondaryDark = Color(0xFFB8CCDD)
-    val TextMutedDark = Color(0xFF7E97AB)
+    val TextSecondaryDark = Color(0xFFA9C1D1) // HTML .dim
+    val TextMutedDark = Color(0xFFA9C1D1)
 
     val OrangeAccent = Color(0xFFFF8A00)
-    val PendingAmber = Color(0xFFF5B544)
-    val ObservedCyan = Color(0xFF00CFFF)
+    val PendingAmber = Color(0xFFF2B84B) // HTML .amb
+    val ObservedCyan = Color(0xFF00D0FF)
     val ConfirmedLime = Color(0xFFA6E22E)
     val ErrorCoral = Color(0xFFFF6B6B)
 
@@ -68,23 +68,27 @@ object PaynexTokens {
 
     // Radii
     val RadiusButton = RoundedCornerShape(16.dp)
-    val RadiusCard = RoundedCornerShape(20.dp)
-    val RadiusHero = RoundedCornerShape(24.dp)
+    val RadiusCard = RoundedCornerShape(22.dp) // HTML .g
+    val RadiusHero = RoundedCornerShape(22.dp) // HTML .g (same glass)
     val RadiusPill = RoundedCornerShape(999.dp)
-    val RadiusChip = RoundedCornerShape(14.dp)
-    val RadiusHeader = RoundedCornerShape(24.dp)
-    val RadiusNav = RoundedCornerShape(34.dp)
+    val RadiusChip = RoundedCornerShape(12.dp) // HTML icon tile
+    val RadiusHeader = RoundedCornerShape(22.dp)
+    val RadiusNav = RoundedCornerShape(999.dp) // HTML nav pill
+    // HTML layout: main padding 12, gap 10, card padding 14
+    val ScreenPadding = 12.dp
+    val ScreenGap = 10.dp
+    val CardPadding = 14.dp
 
     // 135deg brand gradient (#00CFFF -> #1597E5 -> #A6E22E)
     val BrandGradient = Brush.linearGradient(
-        colors = listOf(Cyan, Blue, Lime),
+        colors = listOf(CyanBright, Color(0xFF00C4F5), Lime),
         start = Offset.Zero,
         end = Offset(900f, 900f)
     )
 
     // Horizontal brand sweep for primary buttons / Collect orb
     val BrandGradientHorizontal = Brush.horizontalGradient(
-        colors = listOf(CyanBright, Blue, Lime)
+        colors = listOf(CyanBright, Color(0xFF00C4F5)) // HTML .a.p
     )
 
     val DarkBgGradient = Brush.verticalGradient(
@@ -98,21 +102,22 @@ object PaynexTokens {
     // ---- Liquid glass fills: translucent diagonal gradient, never flat opaque ----
     // Dark card: white .11 -> white .04 @40% -> deep navy .45 (plan §2.1/§2.2)
     val GlassCardBrushDark = Brush.linearGradient(
-        0f to Color.White.copy(alpha = 0.11f),
-        0.4f to Color.White.copy(alpha = 0.04f),
-        1f to NavyGlassDeep.copy(alpha = 0.45f),
+        0f to Color.White.copy(alpha = 0.15f),
+        0.6f to Color.White.copy(alpha = 0.03f),
+        1f to Cyan.copy(alpha = 0.16f),
         start = Offset.Zero,
         end = Offset(700f, 700f)
+    )
     )
 
     // Dark hero: cyan sheen -> glass -> lime breath over navy depth
     val GlassHeroBrushDark = Brush.linearGradient(
-        0f to Cyan.copy(alpha = 0.20f),
-        0.45f to Color.White.copy(alpha = 0.05f),
-        0.75f to NavyGlassDeep.copy(alpha = 0.40f),
-        1f to Lime.copy(alpha = 0.13f),
+        0f to Color.White.copy(alpha = 0.15f),
+        0.6f to Color.White.copy(alpha = 0.03f),
+        1f to Cyan.copy(alpha = 0.16f),
         start = Offset.Zero,
-        end = Offset(900f, 700f)
+        end = Offset(700f, 700f)
+    )
     )
 
     val GlassCardBrushLight = Brush.linearGradient(
@@ -134,8 +139,8 @@ object PaynexTokens {
     // ---- Specular gradient border: bright top edge fading to cyan at the base ----
     val SpecularBorderDark = Brush.verticalGradient(
         0f to Color.White.copy(alpha = 0.35f),
-        0.5f to Color.White.copy(alpha = 0.10f),
-        1f to Cyan.copy(alpha = 0.08f)
+        0.5f to Color.White.copy(alpha = 0.18f),
+        1f to Color.White.copy(alpha = 0.18f)
     )
 
     val SpecularBorderLight = Brush.verticalGradient(
@@ -209,26 +214,26 @@ val InterFontFamily = FontFamily(
 
 val PaynexTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = ManropeFontFamily,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 40.sp, // HTML .big
+        lineHeight = 44.sp,
         fontFeatureSettings = "tnum"
     ),
     headlineMedium = TextStyle(
-        fontFamily = ManropeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = ManropeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = ManropeFontFamily,
+        fontFamily = InterFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         lineHeight = 24.sp
@@ -295,12 +300,12 @@ val PaynexShapes = Shapes(
 fun PaynexTheme(
     darkTheme: Boolean = true,
     amoled: Boolean = false,
-    accentArgb: Long = 0xFF00CFFFL,
+    accentArgb: Long = 0xFF00D0FFL,
     glassIntensity: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
     val accent = Color(accentArgb.toInt())
-    val glassAlpha = (0.11f * glassIntensity).coerceIn(0.04f, 0.22f)
+    val glassAlpha = (0.15f * glassIntensity).coerceIn(0.04f, 0.26f)
     val baseExtended = if (darkTheme) {
         PaynexExtendedColors(
             isDark = true,
@@ -358,7 +363,7 @@ fun PaynexTheme(
             bg = if (amoled) Color.Black else baseExtended.bg,
             surface = if (amoled) Color(0xFF050505) else baseExtended.surface,
             glassFill = Color.White.copy(alpha = glassAlpha),
-            glassBorder = accent.copy(alpha = (0.18f * glassIntensity).coerceIn(0.06f, 0.34f)),
+            glassBorder = Color.White.copy(alpha = (0.18f * glassIntensity).coerceIn(0.06f, 0.34f)), // HTML white border, accent stays cyan/lime
             accentCyan = accent,
             observed = accent,
             bgBrush = if (amoled) Brush.verticalGradient(listOf(Color.Black, Color(0xFF020A14)))

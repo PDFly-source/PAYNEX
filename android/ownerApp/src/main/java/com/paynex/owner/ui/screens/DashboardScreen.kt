@@ -19,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +33,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -75,7 +79,6 @@ import com.paynex.owner.Stage15Core
 import com.paynex.owner.TimeseriesPoint
 import com.paynex.owner.ui.components.PaynexHeroCard
 import com.paynex.owner.ui.components.PaynexSolidCard
-import com.paynex.owner.ui.components.StatusPill
 import com.paynex.owner.ui.theme.LocalPaynexColors
 import com.paynex.owner.ui.theme.PaynexTokens
 import kotlinx.coroutines.delay
@@ -91,8 +94,8 @@ fun DashboardScreen(
     val settings = state.settings
     val sections = settings.homeLayoutOrder.filter { it !in settings.homeHiddenSections }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap) // HTML main gap:10
     ) {
         sections.forEachIndexed { index, section ->
             StaggerIn(index.coerceAtMost(6)) {
@@ -114,94 +117,95 @@ fun DashboardScreen(
             text = if (computed.isNotBlank())
                 "Data as of $computed IST • Internal ledger — not your bank balance • Bank verified: No"
             else "Internal ledger — not your bank balance • Bank verified: No",
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             color = LocalPaynexColors.current.textMuted
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroSection(state: OwnerUiState, vm: OwnerViewModel) {
+    // HTML home order: hero card, two cards, accepting-payments card.
     val c = LocalPaynexColors.current
     val d = state.dashboard
     val settings = state.settings
     val context = LocalContext.current
     val permissionGranted = LocalProof.isListenerEnabled(context)
     val listenerOn = settings.localProofEnabled && permissionGranted
-    PaynexHeroCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Eyebrow15("Confirmed Today", c.confirmed)
-                Spacer(Modifier.height(6.dp))
-                CountUpAmount(d.confirmedTodayMinor, MaterialTheme.typography.displaySmall, c.confirmed)
-                Text(
-                    "${d.confirmedTodayCount} confirmed" +
-                        if (d.autoConfirmedTodayCount > 0) " • ${d.autoConfirmedTodayCount} auto-confirmed" else "",
-                    style = MaterialTheme.typography.bodyMedium, color = c.textMuted
-                )
-            }
-            Surface(shape = CircleShape, color = c.glassFill, border = BorderStroke(1.dp, c.glassBorder)) {
-                IconButton(onClick = { vm.refreshAllData() }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = c.accentCyan)
+    Column(verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)) {
+        PaynexHeroCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("CONFIRMED TODAY", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.confirmed)
+                    CountUpAmount(d.confirmedTodayMinor, MaterialTheme.typography.displaySmall, c.confirmed)
+                    Text(
+                        "${d.confirmedTodayCount} confirmed" +
+                            if (d.autoConfirmedTodayCount > 0) " • ${d.autoConfirmedTodayCount} auto-confirmed" else "",
+                        fontSize = 11.sp, color = c.textMuted
+                    )
+                }
+                Surface(shape = CircleShape, color = c.glassFill, border = BorderStroke(1.dp, c.glassBorder),
+                    modifier = Modifier.size(44.dp)) { // HTML .ib 44 circle
+                    IconButton(onClick = { vm.refreshAllData() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = c.accentCyan)
+                    }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Badge15(
-                when {
-                    settings.collectionPaused -> "● Collection paused"
-                    listenerOn -> "● Observer ON • Auto-confirm ${if (settings.autoConfirmEnabled) "ON" else "OFF"}"
-                    settings.localProofEnabled -> "○ Permission NOT granted — auto-confirm cannot hear payments"
-                    permissionGranted -> "○ Observer OFF (permission granted)"
-                    else -> "○ Observer OFF • permission not granted"
-                },
-                when {
-                    settings.collectionPaused -> c.pending
-                    listenerOn -> c.confirmed
-                    else -> c.textMuted
-                }
-            )
-            if (settings.sandboxMode) Badge15("TEST MODE", c.pending)
-            val latestOffset = (state.orders + d.recentOrders)
-                .firstOrNull { it.status == "pending" && it.offsetPaise > 0 }?.offsetPaise
-            Badge15(
-                if (latestOffset != null) "Paise +${latestOffset}p" else "Paise: ${settings.paiseMode.replace('_', ' ')}",
-                c.accentCyan
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = c.glassBorder)
-        Spacer(Modifier.height(12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text("This Month", style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
-                CountUpAmount(d.confirmedMonthMinor, MaterialTheme.typography.titleLarge, c.textPrimary)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("Bank verified", style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
-                Spacer(Modifier.height(4.dp))
-                Badge15("No (notification matched)", c.pending)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Pause collection", style = MaterialTheme.typography.bodyLarge,
-                    color = c.textPrimary, fontWeight = FontWeight.SemiBold)
-                Text(if (settings.collectionPaused) "New orders paused by you" else "Accepting payments",
-                    fontSize = 12.sp, color = c.textMuted)
-            }
-            Switch(
-                checked = settings.collectionPaused,
-                onCheckedChange = { vm.setCollectionPaused(it) },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = c.bg, checkedTrackColor = c.pending,
-                    uncheckedThumbColor = c.textMuted, uncheckedTrackColor = c.glassFill,
-                    uncheckedBorderColor = c.glassBorder
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) { // HTML pills wrap
+                Badge15(
+                    when {
+                        settings.collectionPaused -> "● Collection paused"
+                        listenerOn -> "● Observer ON • Auto-confirm ${if (settings.autoConfirmEnabled) "ON" else "OFF"}"
+                        settings.localProofEnabled -> "○ Permission NOT granted"
+                        permissionGranted -> "○ Observer OFF (permission granted)"
+                        else -> "○ Observer OFF"
+                    },
+                    when {
+                        settings.collectionPaused -> c.pending
+                        listenerOn -> c.confirmed
+                        else -> c.textMuted
+                    }
                 )
-            )
+                if (settings.sandboxMode) Badge15("TEST MODE", c.pending)
+                val latestOffset = (state.orders + d.recentOrders)
+                    .firstOrNull { it.status == "pending" && it.offsetPaise > 0 }?.offsetPaise
+                Badge15(
+                    if (latestOffset != null) "Paise +${latestOffset}p" else "Paise: ${settings.paiseMode.replace('_', ' ')}",
+                    c.accentCyan
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)) {
+            PaynexSolidCard(modifier = Modifier.weight(1f)) {
+                Text("This Month", fontSize = 11.sp, color = c.textMuted)
+                CountUpAmount(d.confirmedMonthMinor, MaterialTheme.typography.headlineSmall, c.textPrimary)
+            }
+            PaynexSolidCard(modifier = Modifier.weight(1f)) {
+                Text("Bank verified", fontSize = 11.sp, color = c.textMuted)
+                Text("No", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = c.pending) // HTML .n.amb
+                Text("Notification matched", fontSize = 11.sp, color = c.textMuted)
+            }
+        }
+        PaynexSolidCard {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(if (settings.collectionPaused) "Collection paused" else "Accepting payments",
+                        fontSize = 13.sp, color = c.textPrimary, fontWeight = FontWeight.Bold)
+                    Text(if (settings.collectionPaused) "New orders paused by you" else "Pause collection",
+                        fontSize = 11.sp, color = c.textMuted)
+                }
+                Switch( // HTML #sw: cyan on, #40566b paused, white knob
+                    checked = settings.collectionPaused,
+                    onCheckedChange = { vm.setCollectionPaused(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF40566B),
+                        uncheckedThumbColor = Color.White, uncheckedTrackColor = c.accentCyan,
+                        uncheckedBorderColor = Color.Transparent
+                    )
+                )
+            }
         }
     }
 }
@@ -282,15 +286,13 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
     val context = LocalContext.current
     var showVerify by remember { mutableStateOf(false) }
     var utrInput by remember { mutableStateOf("") }
-    PaynexSolidCard {
-        Eyebrow15("Quick actions", LocalPaynexColors.current.accentCyan)
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PrimarySmallButton("Create Link", onGoCollect, Modifier.weight(1f))
-            GhostSmallButton("Verify UTR", { showVerify = true }, Modifier.weight(1f))
-            GhostSmallButton("Share QR", {
+    // HTML .three: bare 58dp glass action tiles, Create primary gradient.
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionTile15("Create", Icons.Rounded.Add, primary = true, onClick = onGoCollect, modifier = Modifier.weight(1f))
+            ActionTile15("Verify", Icons.Rounded.Check, primary = false, onClick = { showVerify = true }, modifier = Modifier.weight(1f))
+            ActionTile15("Share", Icons.Rounded.Share, primary = false, onClick = {
                 val active = state.settings.activeUpi(state.profile.upiId, state.profile.payeeName)
-                // Amount-free UPI intent: payer enters the amount in their app.
                 val payload = if (OwnerCore.isValidUpiId(active.upiId)) {
                     val enc = { v: String -> java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20") }
                     "upi://pay?pa=" + enc(active.upiId) + "&pn=" + enc(active.payeeName) + "&cu=INR"
@@ -301,11 +303,10 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
                 ) else null
                 if (bmp == null || !ShareExport.shareBitmap(context, bmp, "paynex-qr.png", "Share QR"))
                     vm.showInfo("Could not create QR image")
-            }, Modifier.weight(1f))
+            }, modifier = Modifier.weight(1f))
         }
-        Spacer(Modifier.height(8.dp))
         Text("Share QR is your UPI card (payer enters amount). For an exact tracked amount, use Collect.",
-            fontSize = 12.sp, color = LocalPaynexColors.current.textMuted)
+            fontSize = 11.sp, color = LocalPaynexColors.current.textMuted)
     }
     if (showVerify) {
         AlertDialog(
@@ -329,6 +330,27 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
 }
 
 @Composable
+private fun ActionTile15(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+    primary: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalPaynexColors.current
+    Box(
+        modifier = modifier.height(58.dp) // HTML .a
+            .clip(PaynexTokens.RadiusCard)
+            .background(if (primary) PaynexTokens.BrandGradientHorizontal else c.glassBrush)
+            .border(1.dp, if (primary) Color.White.copy(alpha = 0.35f) else c.glassBorder, PaynexTokens.RadiusCard)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(icon, contentDescription = label, tint = if (primary) PaynexTokens.OnAccent else c.textPrimary,
+                modifier = Modifier.size(20.dp))
+            Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = if (primary) PaynexTokens.OnAccent else c.textPrimary)
+        }
+    }
+}
+
+@Composable
 private fun CapTargetSection(state: OwnerUiState) {
     val c = LocalPaynexColors.current
     val d = state.dashboard
@@ -336,7 +358,7 @@ private fun CapTargetSection(state: OwnerUiState) {
     val monthlyCap = if (state.settings.monthlyCapMinor > 0) state.settings.monthlyCapMinor else state.profile.monthlyCapMinor
     val target = state.settings.dailyTargetMinor
     PaynexSolidCard {
-        Eyebrow15("Caps & target", c.accentCyan)
+        Text("CAPS & TARGET", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.accentCyan)
         Spacer(Modifier.height(12.dp))
         if (dailyCap > 0) {
             MeterRow("Daily cap", d.confirmedTodayMinor, dailyCap)
@@ -383,7 +405,7 @@ private fun MeterRow(label: String, valueMinor: Long, limitMinor: Long, targetMo
             else -> c.accentCyan
         },
         trackColor = c.glassFill,
-        modifier = Modifier.fillMaxWidth().height(8.dp).clip(PaynexTokens.RadiusPill)
+        modifier = Modifier.fillMaxWidth().height(5.dp).clip(PaynexTokens.RadiusPill) // HTML .t
     )
     if (targetMode && fraction >= 1f) {
         Spacer(Modifier.height(6.dp))
@@ -396,17 +418,17 @@ private fun PendingObservedSection(state: OwnerUiState) {
     val c = LocalPaynexColors.current
     val d = state.dashboard
     val reviewOrders = state.orders.filter { it.needsReview }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)) {
         PaynexSolidCard(modifier = Modifier.weight(1f)) {
             StatusDotLabel("Pending", c.pending, pulse = false)
             Spacer(Modifier.height(6.dp))
-            CountUpAmount(d.pendingMinor, MaterialTheme.typography.titleLarge, c.textPrimary)
+            CountUpAmount(d.pendingMinor, MaterialTheme.typography.headlineSmall, c.textPrimary) // HTML .n
             Text("${d.pendingCount} open", style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
         }
         PaynexSolidCard(modifier = Modifier.weight(1f)) {
             StatusDotLabel("Observed Review", c.observed, pulse = reviewOrders.isNotEmpty() || d.observedReviewCount > 0)
             Spacer(Modifier.height(6.dp))
-            CountUpAmount(d.observedReviewMinor, MaterialTheme.typography.titleLarge, c.textPrimary)
+            CountUpAmount(d.observedReviewMinor, MaterialTheme.typography.headlineSmall, c.textPrimary)
             Text(
                 if (reviewOrders.isNotEmpty()) "${reviewOrders.size} mismatch/duplicate to check"
                 else "${d.observedReviewCount} observed",
@@ -481,46 +503,75 @@ private fun TickerSection(state: OwnerUiState) {
 
 @Composable
 private fun RecentSection(state: OwnerUiState, onOpenOrder: (OrderUi) -> Unit) {
+    // HTML: Recent Orders + .seg All/Confirmed/Expired + .o rows.
     val c = LocalPaynexColors.current
     val d = state.dashboard
+    var filter by remember { mutableStateOf("all") }
+    val shown = d.recentOrders.filter {
+        when (filter) {
+            "confirmed" -> it.status == "confirmed"
+            "expired" -> it.status == "expired"
+            else -> true
+        }
+    }
     PaynexSolidCard {
-        Text("Recent Orders", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-        Spacer(Modifier.height(12.dp))
-        if (d.recentOrders.isEmpty()) {
-            Text("No orders yet. Tap Collect to create your first tracked order.",
-                style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
+        Text("Recent Orders", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+        Row( // HTML .seg: black 25% pill, pad 3, buttons 36, on white 20%
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)
+                .clip(PaynexTokens.RadiusPill).background(Color.Black.copy(alpha = 0.25f)).padding(3.dp)
+        ) {
+            listOf("all" to "All", "confirmed" to "Confirmed", "expired" to "Expired").forEach { (key, label) ->
+                Box(
+                    modifier = Modifier.weight(1f).height(36.dp).clip(PaynexTokens.RadiusPill)
+                        .background(if (filter == key) Color.White.copy(alpha = 0.20f) else Color.Transparent)
+                        .clickable { filter = key },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (filter == key) c.textPrimary else c.textMuted)
+                }
+            }
+        }
+        if (shown.isEmpty()) {
+            Text(if (d.recentOrders.isEmpty()) "No orders yet. Tap Collect to create your first tracked order."
+                 else "No ${filter} orders in recent list.",
+                fontSize = 11.sp, color = c.textMuted)
         } else {
-            d.recentOrders.forEachIndexed { idx, order ->
+            shown.forEachIndexed { idx, order ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(PaynexTokens.RadiusButton)
-                        .clickable { onOpenOrder(order) }
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenOrder(order) }
+                        .padding(vertical = 10.dp), // HTML .o
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier.size(40.dp).clip(CircleShape)
-                            .background(c.glassFill).border(1.dp, c.glassBorder, CircleShape),
+                    Box( // HTML .r 36 r12 cyan14%
+                        modifier = Modifier.size(36.dp).clip(PaynexTokens.RadiusChip)
+                            .background(c.accentCyan.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
-                    ) { Text("₹", color = c.accentCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
-                    Spacer(Modifier.width(12.dp))
+                    ) { Text("₹", color = c.accentCyan, fontSize = 15.sp) }
+                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(order.reference.ifBlank { order.id }, style = MaterialTheme.typography.titleMedium,
+                        Text(order.reference.ifBlank { order.id }, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                             color = c.textPrimary, maxLines = 1)
-                        Text(order.note.ifBlank { order.customerName.ifBlank { "Personal UPI collection" } },
-                            style = MaterialTheme.typography.bodyMedium, color = c.textMuted, maxLines = 1)
                         val createdIst = OwnerCore.formatIst(order.createdAt)
-                        if (createdIst.isNotBlank()) Text(createdIst, fontSize = 11.sp, color = c.textMuted)
+                        Text(
+                            (order.note.ifBlank { order.customerName.ifBlank { "Payment" } }) +
+                                if (createdIst.isNotBlank()) " • $createdIst IST" else "",
+                            fontSize = 11.sp, color = c.textMuted, maxLines = 1)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(OwnerCore.formatMinor(order.payableAmountMinor),
-                            style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                        Spacer(Modifier.height(4.dp))
-                        StatusPill(order.status, order.autoConfirmed)
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                        Text("● " + OwnerCore.statusPillLabel(order.status, order.autoConfirmed),
+                            fontSize = 10.sp,
+                            color = when (order.status) {
+                                "confirmed" -> c.confirmed
+                                "pending" -> c.pending
+                                "observed_paid" -> c.observed
+                                else -> c.textMuted
+                            })
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.textMuted,
-                        modifier = Modifier.size(20.dp))
                 }
-                if (idx < d.recentOrders.lastIndex) HorizontalDivider(color = c.glassBorder)
+                if (idx < shown.lastIndex) HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
             }
         }
     }

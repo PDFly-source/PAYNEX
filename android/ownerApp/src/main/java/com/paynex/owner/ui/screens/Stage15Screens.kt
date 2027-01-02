@@ -80,8 +80,8 @@ fun MoreSectionScreen(
     onOpenGateway: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PaynexTokens.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(PaynexTokens.ScreenGap)
     ) {
         SubScreenHeader(section.title, section.subtitle, onBack)
         when (section) {

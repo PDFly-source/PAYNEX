@@ -317,7 +317,7 @@ private fun QuickActionsSection(state: OwnerUiState, vm: OwnerViewModel, onGoCol
                 Column {
                     Text(
                         "Look up a UTR. To confirm a payment, use " +
-                            "Notification didn't confirm? Paste UTR / Screenshot" on the " +
+                            "Notification did not confirm? Paste UTR / Screenshot on the " +
                             "Collect order, Order Detail, or More \u2192 UTR / Screenshot Verify (notification first).",
                         fontSize = 12.sp
                     )

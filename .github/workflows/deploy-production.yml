@@ -338,14 +338,14 @@ jobs:
           out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='owner_intent_tests') + (SELECT COUNT(*) FROM pragma_table_info('owner_settings') WHERE name='merchant_sign') + (SELECT COUNT(*) FROM pragma_table_info('owner_orders') WHERE name='merchant_sign') AS present;" --json)"
           echo "$out"
           if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*3\b'; then echo "0048 already applied (owner_intent_tests + owner_settings.merchant_sign + owner_orders.merchant_sign present 3/3), skipping"; else echo "Applying migration 0048 to production D1 (paynex-db)..."; npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0048_merchant_sign_intent_tests.sql; fi
-    - name: Apply verification priority/fraud indexes 0049 idempotent
-            if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
-            working-directory: worker
-            shell: bash
-            env:
-            CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-            run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0049_verification_priority_fraud.sql
-      - name: Verify production schema before Worker rollout
+  - name: Apply verification priority/fraud indexes 0049 idempotent
+          if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
+          working-directory: worker
+          shell: bash
+          env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          run: npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0049_verification_priority_fraud.sql
+    - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
           npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gateway_applications','account','orders','payment_attempts','payment_routing_rules','reconciliation_batches','saas_invoices','ledger_accounts','ledger_journals','ledger_entries','merchant_review_records','localproof_devices','localproof_nonces','localproof_observations','localproof_audit_events') ORDER BY name" --json

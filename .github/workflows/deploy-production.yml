@@ -316,6 +316,28 @@ jobs:
           out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name='archived_at';" --json)"
           echo "$out"
           if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*1'; then echo "0046 already applied (owner_orders.archived_at exists) - skipping"; else npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0046_master_orders_evidence.sql; fi
+      - name: Apply screenshot UTR + merchant intent migration 0047 guarded
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          settings_out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_settings') WHERE name IN ('screenshot_utr_enabled','screenshot_utr_max_amount_minor','screenshot_utr_daily_limit_minor','merchant_intent_enabled','merchant_intent_expiry_seconds','merchant_intent_min_amount_minor','merchant_intent_max_amount_minor','merchant_intent_daily_limit_minor','merchant_intent_allowed_sources','merchant_intent_require_signed');")"
+          orders_out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_orders') WHERE name IN ('payment_method','merchant_intent_id','merchant_intent_source');")"
+          proofs_out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT COUNT(*) AS present FROM pragma_table_info('owner_payment_proofs') WHERE name IN ('utr_source','utr_confidence','utr_amount_minor','utr_currency','utr_extracted_at','utr_review_status','utr_reviewed_at','utr_review_note');")"
+          echo "$settings_out"; echo "$orders_out"; echo "$proofs_out"
+          if printf '%s' "$settings_out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*10\b' && printf '%s' "$orders_out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*3\b' && printf '%s' "$proofs_out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*8\b'; then echo "0047 already applied (owner_settings 10/10, owner_orders 3/3, owner_payment_proofs 8/8), skipping"; else echo "Applying migration 0047 to production D1 (paynex-db)..."; npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0047_screenshot_utr_merchant_intent.sql; fi
+      - name: Apply merchant sign + intent test matrix migration 0048 guarded
+        if: inputs.stage1_launch_confirmation == 'APPLY-STAGE-1'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          out="$(npx wrangler@4.173.0 d1 execute paynex-db --remote --command "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='owner_intent_tests') + (SELECT COUNT(*) FROM pragma_table_info('owner_settings') WHERE name='merchant_sign') AS present;" --json)"
+          echo "$out"
+          if printf '%s' "$out" | grep -Eq '"present"[[:space:]]*:[[:space:]]*2\b'; then echo "0048 already applied (owner_intent_tests + owner_settings.merchant_sign present 2/2), skipping"; else echo "Applying migration 0048 to production D1 (paynex-db)..."; npx wrangler@4.173.0 d1 execute paynex-db --remote --file=./migrations/0048_merchant_sign_intent_tests.sql; fi
       - name: Verify production schema before Worker rollout
         run: |
           set -euo pipefail
